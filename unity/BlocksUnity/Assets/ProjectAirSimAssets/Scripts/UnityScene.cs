@@ -100,7 +100,6 @@ namespace UnityProjectAirSim
             var renderers = FindObjectsOfType<Renderer>();
             foreach (var r in renderers)
             {
-                var objectId = r.gameObject.GetInstanceID();
                 var objectName = r.gameObject.name;
                 // TODO Support use-owner-name to find root object name
                 // TODO Support ignore-existing to only set new IDs for un-set ones
