@@ -35,7 +35,7 @@ namespace UnityProjectAirSim.Sensors
             var mpb = new MaterialPropertyBlock();
             foreach (var r in renderers)
             {
-                var id = r.gameObject.GetInstanceID();
+                var id = r.gameObject.GetEntityId().GetHashCode();
                 var layer = r.gameObject.layer;
 
                 mpb.SetColor("_ObjectColor", ColorEncoding.EncodeIDAsColor(id));
@@ -126,8 +126,7 @@ namespace UnityProjectAirSim.Sensors
             var mpb = new MaterialPropertyBlock();
             foreach (var r in renderers)
             {
-                var id = r.gameObject.GetInstanceID();
-                segmentationIds.TryGetValue(r.gameObject.name, out id);
+                segmentationIds.TryGetValue(r.gameObject.name, out var id);
                 var layer = r.gameObject.layer;
 
                 mpb.SetColor("_ObjectColor", ColorEncoding.EncodeIDAsColor(id));

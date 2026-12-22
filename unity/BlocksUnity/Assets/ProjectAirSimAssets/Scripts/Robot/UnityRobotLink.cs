@@ -77,7 +77,7 @@ namespace UnityProjectAirSim.Robot
                 false;  // isKinematic must be false to get full collision info like
                         // normal and penetration
             rigidBody.useGravity = false;
-            rigidBody.angularDrag = 0;
+            rigidBody.angularDamping = 0;
             rigidBody.collisionDetectionMode =
                 CollisionDetectionMode.ContinuousDynamic;
             // TODO: I'm missing some collision settings from UE

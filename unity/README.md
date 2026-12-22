@@ -4,7 +4,7 @@
 
 The Unity integration in this directory is not actively maintained.
 
-The checked-in example project records Unity Editor version `2020.3.36f1`.
+The checked-in example project records Unity Editor version `6000.5.2f1` (Unity 6.5).
 
 ## Purpose
 
