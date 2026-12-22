@@ -110,7 +110,7 @@ Set `"segmentation"` in the Scene Config.
 
 **"Wind":**
 
-Not configurable. Use the `world.SetWindVelocity()` client API call.
+Use the **[Wind settings](config_scene.md#wind-settings)** in the scene config, or the `world.set_wind_velocity()` client API call.
 
 **"VehicleType":**
 

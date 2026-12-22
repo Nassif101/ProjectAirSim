@@ -159,7 +159,8 @@ class Robot : public Actor {
   // external components like the physics model or API calls?
   void UpdateKinematics(const Kinematics& kinematics,
                         TimeNano external_time_stamp = -1);
-  void UpdateEnvironment();
+  // Pass the time since the last update to move the gusts on.
+  void UpdateEnvironment(const TimeNano sim_dt_nanos = 0);
   void UpdateSensors(const TimeNano sim_time, const TimeNano sim_dt_nanos);
 
   std::vector<Wheel*> GetWheels() const;

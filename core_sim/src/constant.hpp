@@ -425,6 +425,10 @@ class Constant {
     static constexpr const char* home_geo_point = "home-geo-point";
     static constexpr const char* wind = "wind";
     static constexpr const char* velocity = "velocity";
+    static constexpr const char* height_exponent = "height-exponent";
+    static constexpr const char* reference_height = "reference-height";
+    static constexpr const char* turbulence = "turbulence";
+    static constexpr const char* turbulence_seed = "turbulence-seed";
     static constexpr const char* scene_type = "scene-type";
     static constexpr const char* enable_sim_topic_callback =
         "enable-sim-topic-callback";

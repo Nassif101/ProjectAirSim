@@ -190,6 +190,9 @@ class World(object):
     def set_wind_velocity(self, v_x: float, v_y: float, v_z: float) -> bool:
         """Set global wind velocity by specifying velocity vector components
 
+        If the scene's wind settings make the wind change with height, this is the wind
+        at their reference height. Turbulence is added to it.
+
         Args:
             v_x (float): the x-direction wind velocity in m/s
             v_y (float): the y-direction wind velocity in m/s
@@ -351,7 +354,8 @@ class World(object):
             dict with keys:
                 sim_time_ns (int): current sim time after the step
                 robots (dict): per-drone data keyed by drone ID, each containing:
-                    state (dict): position, orientation, linear_velocity, angular_velocity
+                    state (dict): position, orientation, linear_velocity,
+                        angular_velocity, wind_velocity (at the robot, with gusts)
                     events (list): collision and gate_pass events with sim_time_ns ordering
         """
         step_req: dict = {

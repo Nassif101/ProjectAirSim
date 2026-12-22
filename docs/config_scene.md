@@ -13,6 +13,7 @@ The scene is loaded from the JSONC file that is specified when the `World` objec
   "actors": [...],
   "clock": {...},
   "home-geo-point": {...},
+  "wind": {...},
   "segmentation": {...},
   "scene-type": "UnrealNative"
 }
@@ -24,6 +25,7 @@ The scene is loaded from the JSONC file that is specified when the `World` objec
 | `actors` | array of **[Actor settings](#actor-settings)** | Actor settings for each actor to spawn in the scene. |
 | `clock` | **[Clock settings](#clock-settings)** | Simulation clock settings. |
 | `home-geo-point` | **[Home GeoPoint settings](#home-geopoint-settings)** | GeoPoint coordinates (latitude, longitude, altitude) corresponding to the scene origin. |
+| `wind` | **[Wind settings](#wind-settings)** | (Optional) Wind, how it changes with height, and turbulence. Defaults to calm air. |
 | `segmentation` | **[Segmentation ID settings](#segmentation-settings)** | Segmentation ID settings for automatically assigning segmentation IDs to objects in the scene. |
 | `scene-type` | string | (Optional) Use 'CustomGIS' if you are running a geospecific GIS scenario. Defaults to 'UnrealNative' for non-GIS scenes. |
 | `tiles-dir` | string | (Optional) Local path containing the GIS tiles used when `scene-type` is set as `CustomGIS`. |
@@ -212,6 +214,32 @@ Vehicle substep sampler. Their existing clock scheduling remains unchanged.
 The home GeoPoint is used to correlate the simulation scene origin to a position on Earth to use as a reference point for GPS sensor values and for physics calculations such as air temperature, pressure, etc.
 
 The default value is set for the Microsoft Building 99 parking garage in Redmond, WA, but a new desired location's latitude/longitude values can be easily looked up by right-clicking anywhere on **[Bing maps](https://www.bing.com/maps/)**.
+
+## Wind settings
+
+```json
+"wind": {
+    "velocity": "5.0 0.0 0.0",
+    "height-exponent": 0.14,
+    "reference-height": 10.0,
+    "turbulence": "light",
+    "turbulence-seed": 1
+}
+```
+
+| Parameter | Value | Description |
+| --------- | ----- | ----------- |
+| `velocity` | string of 3 floats | Wind velocity "north east down" in SI **meters per second**: the direction that the air moves to. Defaults to calm air. It can be changed during a run with the client API's `world.set_wind_velocity()`. |
+| `height-exponent` | float | (Optional) How much the wind grows with height, by the power law *velocity* x (*height* / `reference-height`)^`height-exponent`. About 0.14 over open land and 0.3 to 0.4 over trees and buildings. Defaults to 0: the same wind at every height. |
+| `reference-height` | float | (Optional) Height in SI **meters** at which the wind is `velocity`. Only used with `height-exponent`. Defaults to 10. |
+| `turbulence` | `none`, `light`, `moderate`, `severe` | (Optional) Strength of the turbulence that is added to the wind. Defaults to `none`. |
+| `turbulence-seed` | integer | (Optional) Each number gives other gusts, and the same number gives the same gusts again. Defaults to 0. |
+
+The turbulence is the Dryden model with the low-altitude strengths and lengths of MIL-F-8785C, for a wind of 15, 30 or 45 knots at 20 ft. Its strength depends on `turbulence`, not on `velocity`. Each robot flies through its own gusts, so robots next to each other don't meet the same ones.
+
+Heights are measured from the scene's origin, not from the terrain below the robot. Above 1000 ft (305 m), the wind and the turbulence stay as they are at that height.
+
+`height-exponent` and `turbulence` act on robots with `fast-physics` and on the airspeed sensor. `jsbsim-physics` only uses `velocity`, as it is at the start.
 
 ## Segmentation settings
 

@@ -8,6 +8,7 @@
 
 #include "core_sim/earth_utils.hpp"
 #include "core_sim/math_utils.hpp"
+#include "core_sim/wind.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -21,7 +22,10 @@ struct Environment {
     float air_density = 0.0f;   // Air density (kg/m^3)
   };
 
+  // The scene's wind, at every height or at WindSettings::reference_height
   inline static Vector3 wind_velocity = Vector3::Zero();
+  inline static WindSettings wind_settings;
+  Turbulence turbulence;  // The gusts at this robot
   Vector3 position_ned = Vector3::Zero();
   HomeGeoPoint home_geo_point;  //These are the world origin coordinates (0,0,0), not the home position of the drone
   EnvInfo env_info;  // Current environmental condition that can vary (e.g., by
@@ -54,6 +58,23 @@ struct Environment {
 
     env_info.air_density =
         EarthUtils::GetAirDensity(env_info.air_pressure, env_info.temperature);
+  }
+
+  // Wind at this robot: the scene's wind at its height plus its gusts (NED,
+  // m/s)
+  Vector3 GetWindVelocity() const {
+    return GetSteadyWindVelocity() + turbulence.GetVelocity();
+  }
+
+  // Moves the gusts at this robot on by dt.
+  void UpdateWind(const Vector3& robot_velocity, TimeSec dt) {
+    turbulence.Update(wind_settings.turbulence_wind_speed, -position_ned.z(),
+                      robot_velocity - GetSteadyWindVelocity(), dt);
+  }
+
+  // The scene's wind at this robot's height above the scene's origin
+  Vector3 GetSteadyWindVelocity() const {
+    return wind_velocity * wind_settings.GetHeightFactor(-position_ned.z());
   }
 };
 

@@ -11,6 +11,7 @@
 
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/config_json.hpp"
+#include "core_sim/environment.hpp"
 #include "core_sim/error.hpp"
 #include "core_sim/logger.hpp"
 #include "core_sim/runtime_components.hpp"
@@ -290,6 +291,48 @@ TEST(Scene, RejectInvalidEngineFixedFps) {
 }
 
 // TODO Add tests for scene
+TEST(Scene, LoadWind) {
+  // General description:
+  // Verifies the wind settings, and that a scene without them has calm air.
+  using projectairsim::Environment;
+  auto scene = projectairsim::Simulator::MakeScene();
+  json windy = R"({"id": "a", "wind": {
+      "velocity": "3 4 0", "height-exponent": 0.16, "reference-height": 6.0,
+      "turbulence": "moderate", "turbulence-seed": 5}})"_json;
+  projectairsim::Simulator::LoadScene(scene, windy);
+  EXPECT_EQ(Environment::wind_velocity, projectairsim::Vector3(3, 4, 0));
+  EXPECT_FLOAT_EQ(Environment::wind_settings.height_exponent, 0.16f);
+  EXPECT_FLOAT_EQ(Environment::wind_settings.reference_height, 6.0f);
+  EXPECT_NEAR(Environment::wind_settings.turbulence_wind_speed, 15.43f, 0.01f);
+  EXPECT_EQ(Environment::wind_settings.turbulence_seed, 5u);
+
+  for (json config :
+       {R"({"id": "a", "wind": {"velocity": "3 4 0"}})"_json,
+        R"({"id": "a", "wind": {"turbulence": "none"}})"_json,
+        R"({"id": "a"})"_json}) {
+    Environment::wind_settings.turbulence_wind_speed = 9.0f;
+    Environment::wind_settings.height_exponent = 0.5f;
+    scene = projectairsim::Simulator::MakeScene();
+    projectairsim::Simulator::LoadScene(scene, config);
+    EXPECT_EQ(Environment::wind_settings.turbulence_wind_speed, 0.0f);
+    EXPECT_EQ(Environment::wind_settings.height_exponent, 0.0f);
+  }
+}
+
+TEST(Scene, RejectInvalidWind) {
+  // General description:
+  // Verifies that wrong wind settings are reported instead of ignored.
+  for (json config :
+       {R"({"id": "a", "wind": {"turbulence": "strong"}})"_json,
+        R"({"id": "a", "wind": {"height-exponent": -0.1}})"_json,
+        R"({"id": "a", "wind": {"reference-height": 0}})"_json}) {
+    auto scene = projectairsim::Simulator::MakeScene();
+    EXPECT_THROW(projectairsim::Simulator::LoadScene(scene, config),
+                 projectairsim::Error)
+        << config;
+  }
+}
+
 // TEST(Scene, SetCallbackPhysicsSetWrenches) {}
 // TEST(Scene, SetCallbackPhysicsStep) {}
 // TEST(Scene, GetClockSettings) {}

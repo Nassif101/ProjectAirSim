@@ -180,7 +180,7 @@ class Robot::Impl : public ActorImpl {
   void UpdateActuators(const TimeNano sim_time, const TimeNano sim_dt_nanos);
   void UpdateKinematics(const Kinematics& kinematics,
                         TimeNano external_time_stamp = -1);
-  void UpdateEnvironment();
+  void UpdateEnvironment(const TimeNano sim_dt_nanos = 0);
   void UpdateSensors(const TimeNano sim_time, const TimeNano sim_dt_nanos);
   void UpdateCameraPose(Camera* camera);
   void SetHomeGeoPoint(const HomeGeoPoint& home_geo_point);
@@ -578,8 +578,8 @@ void Robot::UpdateKinematics(const Kinematics& kinematics,
       ->UpdateKinematics(kinematics, external_time_stamp);
 }
 
-void Robot::UpdateEnvironment() {
-  static_cast<Robot::Impl*>(pimpl_.get())->UpdateEnvironment();
+void Robot::UpdateEnvironment(const TimeNano sim_dt_nanos) {
+  static_cast<Robot::Impl*>(pimpl_.get())->UpdateEnvironment(sim_dt_nanos);
 }
 
 void Robot::UpdateSensors(const TimeNano sim_time,
@@ -635,6 +635,8 @@ void Robot::Impl::Load(ConfigJson config_json) {
 
   // Update initial environment from initial kinematics position (home geo point
   // should have been set during robot construction in the scene).
+  environment_.turbulence.Start(Environment::wind_settings.turbulence_seed,
+                                id_);
   UpdateEnvironment();
 
   // Initialize Sensors
@@ -1528,9 +1530,13 @@ void Robot::Impl::UpdateKinematics(const Kinematics& kinematics,
   //                  kinematics_.pose.position.z());
 }
 
-void Robot::Impl::UpdateEnvironment() {
+void Robot::Impl::UpdateEnvironment(const TimeNano sim_dt_nanos) {
   std::lock_guard<std::mutex> lock(update_lock_);
   environment_.SetPosition(kinematics_.pose.position);
+  if (sim_dt_nanos > 0) {
+    environment_.UpdateWind(kinematics_.twist.linear,
+                            SimClock::Get()->NanosToSec(sim_dt_nanos));
+  }
 }
 
 void Robot::Impl::UpdateSensors(const TimeNano sim_time,

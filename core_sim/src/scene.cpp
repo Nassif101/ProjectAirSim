@@ -849,6 +849,7 @@ json Scene::Impl::Step(TimeNano dt_ns) {
     if (actor->GetType() == ActorType::kRobot) {
       auto& robot = static_cast<Robot&>(*actor);
       const auto& kin = robot.GetKinematics();
+      const Vector3 wind = robot.GetEnvironment().GetWindVelocity();
 
       json state = json{{"position",
                          {{"x", kin.pose.position.x()},
@@ -866,7 +867,9 @@ json Scene::Impl::Step(TimeNano dt_ns) {
                         {"angular_velocity",
                          {{"x", kin.twist.angular.x()},
                           {"y", kin.twist.angular.y()},
-                          {"z", kin.twist.angular.z()}}}};
+                          {"z", kin.twist.angular.z()}}},
+                        {"wind_velocity",
+                         {{"x", wind.x()}, {"y", wind.y()}, {"z", wind.z()}}}};
 
       json events = robot.DrainStepEvents();
 
@@ -1101,8 +1104,8 @@ bool Scene::Impl::SceneTick() {
           }
 
           // Kinematics -> Environment Conditions
-          // Don't pass time params, no time dependency for environment calcs
-          robot.UpdateEnvironment();
+          // Pass sim_dt_nanos to move the gusts at the robot on
+          robot.UpdateEnvironment(sim_dt_nanos);
 
           // Kin/Env -> Sensor Values
           // Pass sim_time_ for timestamps, sim_dt_nanos_ for filtering/noise
@@ -1397,6 +1400,7 @@ void Scene::Loader::LoadClockSettings(const json& json) {
 void Scene::Loader::LoadWindSettings(const json& json) {
   impl_.logger_.LogVerbose(impl_.name_, "[%s] Loading 'wind-settings'.",
                            impl_.id_.c_str());
+  Environment::wind_settings = WindSettings();
   auto wind_settings = JsonUtils::GetJsonObject(json, Constant::Config::wind);
   if (JsonUtils::IsEmpty(wind_settings)) {
     impl_.logger_.LogVerbose(impl_.name_,
@@ -1411,6 +1415,27 @@ void Scene::Loader::LoadWindSettings(const json& json) {
     auto wind_velocity =
         JsonUtils::GetVector3(wind_settings, Constant::Config::velocity);
     Environment::wind_velocity = wind_velocity;
+
+    WindSettings settings;
+    settings.height_exponent = JsonUtils::GetNumber<float>(
+        wind_settings, Constant::Config::height_exponent,
+        settings.height_exponent);
+    if (settings.height_exponent < 0.0f) {
+      throw Error("'wind.height-exponent' must not be negative.");
+    }
+    settings.reference_height = JsonUtils::GetNumber<float>(
+        wind_settings, Constant::Config::reference_height,
+        settings.reference_height);
+    if (settings.reference_height <= 0.0f) {
+      throw Error("'wind.reference-height' must be positive.");
+    }
+    settings.turbulence_wind_speed = WindSettings::GetTurbulenceWindSpeed(
+        JsonUtils::GetString(wind_settings, Constant::Config::turbulence,
+                             "none"));
+    settings.turbulence_seed = JsonUtils::GetNumber<uint32_t>(
+        wind_settings, Constant::Config::turbulence_seed,
+        settings.turbulence_seed);
+    Environment::wind_settings = settings;
   } catch (...) {
     throw;
   }
