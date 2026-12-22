@@ -638,6 +638,9 @@
         "max-rpm": { "type": "number" },
         "propeller-diameter": { "type": "number" },
         "smoothing-tc": { "type": "number" },
+        "coeff-of-inplane-drag": { "type": "number" },
+        "coeff-of-axial-inflow": { "type": "number" },
+        "coeff-of-translational-lift": { "type": "number" },
         "jsbsim-cmd": { "type": "string" },
         "jsbsim-state": { "type": "string" }
       }

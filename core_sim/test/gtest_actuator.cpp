@@ -6,6 +6,7 @@
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/actuators/actuator.hpp"
 #include "core_sim/actuators/lift_drag_control_surface.hpp"
+#include "core_sim/actuators/rotor.hpp"
 #include "core_sim/actuators/tilt.hpp"
 #include "core_sim/actuators/wheel.hpp"
 #include "core_sim/config_json.hpp"
@@ -145,6 +146,40 @@ TEST(Actuator, LoadsOneActuator) {
   auto& actuators = robot.GetActuators();
   // Assert: check result from `EXPECT_EQ(actuators.size(), 1);`.
   EXPECT_EQ(actuators.size(), 1);
+}
+
+TEST(Actuator, RotorLoadsAirflowCoefficients) {
+  // General description:
+  // Verifies the airflow coefficients are read from the config, and are zero
+  // when it leaves them out.
+  // Arrange: one rotor with the coefficients and one without.
+  auto without_json = projectairsim::Scene::get_actuator_config();
+  without_json["actuators"][0]["rotor-settings"] = {
+      {"normal-vector", "0.0 0.0 -1.0"}, {"propeller-diameter", 0.2286}};
+  auto with_json = without_json;
+  auto& settings = with_json["actuators"][0]["rotor-settings"];
+  settings["coeff-of-inplane-drag"] = 0.03;
+  settings["coeff-of-axial-inflow"] = 0.12;
+  settings["coeff-of-translational-lift"] = 0.04;
+
+  // Act: load both.
+  auto with = projectairsim::Scene::MakeRobot("With");
+  projectairsim::Scene::LoadRobot(with, with_json);
+  auto without = projectairsim::Scene::MakeRobot("Without");
+  projectairsim::Scene::LoadRobot(without, without_json);
+
+  // Assert: the settings hold what the configs say.
+  const auto& loaded =
+      dynamic_cast<projectairsim::Rotor&>(with.GetActuators().at(0).get())
+          .GetRotorSettings();
+  EXPECT_FLOAT_EQ(loaded.coeff_of_inplane_drag, 0.03f);
+  EXPECT_FLOAT_EQ(loaded.coeff_of_axial_inflow, 0.12f);
+  EXPECT_FLOAT_EQ(loaded.coeff_of_translational_lift, 0.04f);
+  EXPECT_TRUE(loaded.HasAirflowForce());
+  const auto& defaults =
+      dynamic_cast<projectairsim::Rotor&>(without.GetActuators().at(0).get())
+          .GetRotorSettings();
+  EXPECT_FALSE(defaults.HasAirflowForce());
 }
 
 TEST(Actuator, CachesControllerSignalIndex) {
