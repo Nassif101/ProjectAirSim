@@ -3,6 +3,7 @@
 // MIT License. All rights reserved.
 
 #include <string>
+#include <utility>
 
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/config_json.hpp"
@@ -177,4 +178,28 @@ TEST(BatterySensor, UpdateInSimpleModeReducesRemainingCharge) {
   EXPECT_EQ(data.at("estimated_time_remaining").get<uint32_t>(), 9U);
   EXPECT_EQ(data.at("battery_charge_state").get<std::string>(),
             "BATTERY_CHARGE_STATE_OK");
+}
+
+TEST(BatterySensor, ReportsLowAndThenCriticalCharge) {
+  // General description:
+  // Verifies the charge state at every level.
+  auto robot = projectairsim::Scene::MakeRobot("TestRobot");
+  auto config = projectairsim::Scene::GetEnergyConsumptionBatteryConfig();
+  projectairsim::Scene::LoadRobot(robot, config);
+  auto* battery = projectairsim::Scene::GetBatteryFromRobot(robot);
+  ASSERT_NE(battery, nullptr);
+  battery->BeginUpdate();
+  for (const auto& [percent, expected] :
+       {std::pair<float, std::string>{50.0f, "BATTERY_CHARGE_STATE_OK"},
+        {19.0f, "BATTERY_CHARGE_STATE_LOW"},
+        {4.0f, "BATTERY_CHARGE_STATE_CRITICAL"}}) {
+    battery->SetBatteryRemaining(percent);
+    battery->Update(3000000, 3000000, 0.001f);
+    EXPECT_EQ(battery->GetState()
+                  .getData()
+                  .at("battery_charge_state")
+                  .get<std::string>(),
+              expected);
+  }
+  battery->EndUpdate();
 }
