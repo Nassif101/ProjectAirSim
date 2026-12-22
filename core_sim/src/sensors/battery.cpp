@@ -60,7 +60,7 @@ struct BatteryData {
   float battery_remaining;
   float battery_pct_remaining;
   uint32_t estimated_time_remaining;
-  BatteryStatus battery_charge_state;
+  BatteryStatus battery_charge_state = BATTERY_CHARGE_STATE_OK;
 };
 
 class Battery::Impl : public SensorImpl {
@@ -232,11 +232,11 @@ void Battery::Impl::Update(const TimeNano sim_time,
   state_.estimated_time_remaining =
       state_.battery_remaining / battery_settings_.battery_drain_rate;
   if (state_.battery_charge_state != BATTERY_CHARGE_STATE_UNHEALTHY) {
-    if (state_.battery_pct_remaining < 20.0f) {
-      state_.battery_charge_state = BatteryStatus::BATTERY_CHARGE_STATE_LOW;
-    } else if (state_.battery_pct_remaining < 5.0f) {
+    if (state_.battery_pct_remaining < 5.0f) {
       state_.battery_charge_state =
           BatteryStatus::BATTERY_CHARGE_STATE_CRITICAL;
+    } else if (state_.battery_pct_remaining < 20.0f) {
+      state_.battery_charge_state = BatteryStatus::BATTERY_CHARGE_STATE_LOW;
     } else {
       state_.battery_charge_state = BatteryStatus::BATTERY_CHARGE_STATE_OK;
     }
