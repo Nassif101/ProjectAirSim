@@ -511,6 +511,20 @@ void Rotor::Loader::LoadRotorSetting(const json& json) {
         rotor_settings_json, Constant::Config::smoothing_tc,
         default_rotor_setting.smoothing_tc);
 
+    // Optional forces from air moving past the rotor
+    impl_.rotor_settings_.coeff_of_inplane_drag = JsonUtils::GetNumber<float>(
+        rotor_settings_json, Constant::Config::coeff_of_inplane_drag,
+        default_rotor_setting.coeff_of_inplane_drag);
+
+    impl_.rotor_settings_.coeff_of_axial_inflow = JsonUtils::GetNumber<float>(
+        rotor_settings_json, Constant::Config::coeff_of_axial_inflow,
+        default_rotor_setting.coeff_of_axial_inflow);
+
+    impl_.rotor_settings_.coeff_of_translational_lift =
+        JsonUtils::GetNumber<float>(
+            rotor_settings_json, Constant::Config::coeff_of_translational_lift,
+            default_rotor_setting.coeff_of_translational_lift);
+
     // Optional JSBSim bridge properties
     impl_.rotor_settings_.jsbsim_cmd = JsonUtils::GetString(
         rotor_settings_json, Constant::Config::jsbsim_cmd, "");

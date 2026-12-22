@@ -37,6 +37,9 @@ class TestFastPhysicsBody : public FastPhysicsBody {
   Wrench GetExternalWrench() { return external_wrench_; }
   Vector3 GetEnvGravity() { return env_gravity_; }
   float GetEnvAirDensity() { return env_air_density_; }
+  void SetEnvAirDensity(float air_density) { env_air_density_ = air_density; }
+  void SetEnvWindVelocity(Vector3 wind) { env_wind_velocity_ = wind; }
+  const std::vector<DragFace>& GetDragFaces() { return drag_faces_; }
 };
 
 }  // namespace projectairsim
@@ -675,6 +678,161 @@ TEST(FastPhysicsModel, CalcDragWrench) {
   ans_torque = {0., 0., 0.};
   EXPECT_EQ(wrench.force, ans_force);
   EXPECT_EQ(wrench.torque, ans_torque);
+}
+
+// The test quadrotor with airflow coefficients and its rotors at full speed, in
+// sea level air. For each rotor rho n D^3 = 1.225 * 106.6111 * 0.2286^3.
+class RotorAirflow : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    std::string config = physics_test_config;
+    const std::string anchor = "\"coeff-of-torque\": 0.040164,";
+    const std::string settings = anchor +
+                                 "\"coeff-of-inplane-drag\": 0.03,"
+                                 "\"coeff-of-axial-inflow\": 0.12,"
+                                 "\"coeff-of-translational-lift\": 0.04,";
+    for (size_t at = config.find(anchor); at != std::string::npos;
+         at = config.find(anchor, at + settings.size())) {
+      config.replace(at, anchor.size(), settings);
+    }
+    simulator_.LoadSceneWithJSON(config);
+    auto& robot = dynamic_cast<projectairsim::Robot&>(
+        simulator_.GetScene().GetActors().at(0).get());
+    for (auto& actuator : robot.GetActuators()) {
+      actuator.get().UpdateActuatorOutput({1.0f}, 1000000000);
+    }
+    body_ = std::make_shared<projectairsim::TestFastPhysicsBody>(robot);
+    body_->SetEnvGravity(projectairsim::Vector3::Zero());
+    body_->SetEnvAirDensity(1.225f);
+    body_->SetEnvWindVelocity(projectairsim::Vector3::Zero());
+    body_->SetExternalWrench(projectairsim::Wrench::Zero());
+    SetAttitude(0.0f, 0.0f, 0.0f);
+  }
+
+  void SetAttitude(float roll, float pitch, float yaw) {
+    projectairsim::Kinematics kin;
+    kin.pose.orientation =
+        projectairsim::TransformUtils::ToQuaternion(roll, pitch, yaw);
+    body_->SetKinematics(kin);
+  }
+
+  projectairsim::Wrench CalcWrench(const projectairsim::Vector3& vel_lin,
+                                   const projectairsim::Vector3& vel_ang) {
+    auto fp_body =
+        std::static_pointer_cast<projectairsim::FastPhysicsBody>(body_);
+    return projectairsim::FastPhysicsModel().CalcRotorAirflowWrench(
+        vel_lin, vel_ang, fp_body);
+  }
+
+  const float scale_ = 1.225f * 106.6111f * std::pow(0.2286f, 3.0f);
+  const projectairsim::Vector3 zero_ = projectairsim::Vector3::Zero();
+  projectairsim::Simulator simulator_;
+  std::shared_ptr<projectairsim::TestFastPhysicsBody> body_;
+};
+
+TEST_F(RotorAirflow, WindAcrossDragsAndLifts) {
+  // General description:
+  // Verifies wind along the rotors' plane pushes the vehicle along and up, at
+  // the height of the rotors.
+  // Arrange: 5 m/s of wind towards the north on a level vehicle.
+  body_->SetEnvWindVelocity(projectairsim::Vector3(5.0f, 0.0f, 0.0f));
+
+  // Act: calculate the wrench on the vehicle standing still.
+  auto wrench = CalcWrench(zero_, zero_);
+
+  // Assert: all four rotors add up. Their hubs are 0.01 m above the center.
+  const float drag = 4 * 0.03f * scale_ * 5.0f;
+  EXPECT_NEAR(wrench.force.x(), drag, 1e-3f);
+  EXPECT_NEAR(wrench.force.y(), 0.0f, 1e-4f);
+  EXPECT_NEAR(wrench.force.z(),
+              -4 * 0.04f * 1.225f * 0.2286f * 0.2286f * 25.0f, 1e-3f);
+  EXPECT_NEAR(wrench.torque.x(), 0.0f, 1e-4f);
+  EXPECT_NEAR(wrench.torque.y(), -0.01f * drag, 1e-4f);
+  EXPECT_NEAR(wrench.torque.z(), 0.0f, 1e-4f);
+}
+
+TEST_F(RotorAirflow, FlyingFeelsLikeWind) {
+  // General description:
+  // Verifies only the difference between the vehicle and the wind counts.
+  // Arrange: wind and a vehicle that drifts along with it.
+  const projectairsim::Vector3 wind(3.0f, -2.0f, 1.0f);
+  body_->SetEnvWindVelocity(wind);
+
+  // Act: calculate the wrench when drifting along.
+  auto drifting = CalcWrench(wind, zero_);
+
+  // Assert: there is no force.
+  EXPECT_NEAR(drifting.force.norm(), 0.0f, 1e-5f);
+
+  // Act: calculate the wrench when flying against no wind, and in wind.
+  auto in_wind = CalcWrench(zero_, zero_);
+  body_->SetEnvWindVelocity(zero_);
+  auto flying = CalcWrench(-wind, zero_);
+
+  // Assert: they are the same.
+  EXPECT_NEAR((in_wind.force - flying.force).norm(), 0.0f, 1e-4f);
+}
+
+TEST_F(RotorAirflow, WindThroughRotorsOfARolledVehicle) {
+  // General description:
+  // Verifies wind along the rotors' axis uses the axial coefficient only.
+  // Arrange: a vehicle rolled by 90 degrees in 5 m/s of wind towards the east.
+  SetAttitude(static_cast<float>(M_PI) / 2, 0.0f, 0.0f);
+  body_->SetEnvWindVelocity(projectairsim::Vector3(0.0f, 5.0f, 0.0f));
+
+  // Act: calculate the wrench on the vehicle standing still.
+  auto wrench = CalcWrench(zero_, zero_);
+
+  // Assert: the wind pushes it along, in the world frame.
+  EXPECT_NEAR(wrench.force.x(), 0.0f, 1e-3f);
+  EXPECT_NEAR(wrench.force.y(), 4 * 0.12f * scale_ * 5.0f, 1e-3f);
+  EXPECT_NEAR(wrench.force.z(), 0.0f, 1e-3f);
+}
+
+TEST_F(RotorAirflow, TurningIsDamped) {
+  // General description:
+  // Verifies each rotor feels the air of its own motion when the vehicle turns,
+  // which slows the turn down.
+  // Arrange: rotors at x and y of 0.253 m, in still air.
+  const float arm = 0.253f;
+
+  // Act: roll right and yaw right at 2 rad/s.
+  auto rolling = CalcWrench(zero_, projectairsim::Vector3(2.0f, 0.0f, 0.0f));
+  auto yawing = CalcWrench(zero_, projectairsim::Vector3(0.0f, 0.0f, 2.0f));
+
+  // Assert: rolling moves air through the rotors, and along them by their 0.01 m
+  // of height.
+  EXPECT_NEAR(rolling.torque.x(),
+              -4 * scale_ * (0.12f * arm * arm + 0.03f * 0.01f * 0.01f) * 2.0f,
+              1e-3f);
+  // Assert: yawing moves air along the rotors, which are arm * sqrt(2) away.
+  EXPECT_NEAR(yawing.torque.z(), -4 * scale_ * 0.03f * 2 * arm * arm * 2.0f,
+              1e-3f);
+  EXPECT_NEAR(yawing.force.x(), 0.0f, 1e-4f);
+  EXPECT_NEAR(yawing.force.y(), 0.0f, 1e-4f);
+}
+
+TEST_F(RotorAirflow, MovesTheVehicle) {
+  // General description:
+  // Verifies the airflow wrench is part of the vehicle's motion, next to the
+  // drag of its body.
+  // Arrange: 5 m/s of wind and no gravity or thrust.
+  const projectairsim::Vector3 wind(5.0f, 0.0f, 0.0f);
+  body_->SetEnvWindVelocity(wind);
+  auto fp_body =
+      std::static_pointer_cast<projectairsim::FastPhysicsBody>(body_);
+  projectairsim::FastPhysicsModel model;
+  auto body_drag = model.CalcDragFaceWrench(
+      zero_, zero_, body_->GetDragFaces(),
+      projectairsim::TransformUtils::ToQuaternion(0., 0., 0.), 1.225f, wind);
+  auto airflow = CalcWrench(zero_, zero_);
+
+  // Act: advance one step from rest.
+  auto next_kin = model.CalcNextKinematicsNoCollision(0.003, fp_body);
+
+  // Assert: both forces accelerate it.
+  auto expected = (body_drag.force + airflow.force) * body_->GetMassInv();
+  EXPECT_NEAR((next_kin.accels.linear - expected).norm(), 0.0f, 1e-4f);
 }
 
 TEST(FastPhysicsModel, CalcNextKinematicsGrounded) {

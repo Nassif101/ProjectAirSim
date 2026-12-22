@@ -443,6 +443,12 @@ class Constant {
     static constexpr const char* counter_clock_wise = "counter-clock-wise";
     static constexpr const char* coeff_of_thrust = "coeff-of-thrust";
     static constexpr const char* coeff_of_torque = "coeff-of-torque";
+    static constexpr const char* coeff_of_inplane_drag =
+        "coeff-of-inplane-drag";
+    static constexpr const char* coeff_of_axial_inflow =
+        "coeff-of-axial-inflow";
+    static constexpr const char* coeff_of_translational_lift =
+        "coeff-of-translational-lift";
     static constexpr const char* wheel_type = "wheel-type";
     static constexpr const char* coeff_of_wheel_torque =
         "coeff-of-wheel-torque";

@@ -55,6 +55,12 @@ struct RotorSetting {
   float propeller_diameter = 0.0f;  // m, default is for DJI Phantom 2
   float smoothing_tc = 0.0f;        // time constant for low pass filter
 
+  // Dimensionless coefficients of the forces from air moving past the spinning
+  // rotor, see CalcAirflowForce()
+  float coeff_of_inplane_drag = 0.0f;
+  float coeff_of_axial_inflow = 0.0f;
+  float coeff_of_translational_lift = 0.0f;
+
   std::string jsbsim_cmd;    // JSBSim property to write control signal to
   std::string jsbsim_state;  // JSBSim property to read actuator state from
 
@@ -91,6 +97,43 @@ struct RotorSetting {
     max_torque = (float)(coeff_of_torque * kBaseAirDensity * revs_per_second *
                          revs_per_second * std::pow(propeller_diameter, 5) /
                          (2 * M_PI));  // defaults to 0.055562f
+  }
+
+  bool HasAirflowForce() const {
+    return coeff_of_inplane_drag != 0.0f || coeff_of_axial_inflow != 0.0f ||
+           coeff_of_translational_lift != 0.0f;
+  }
+
+  // Force in Newton on the spinning rotor from air moving past it, on top of
+  // the thrust it has in still air:
+  //   in-plane drag = coeff_of_inplane_drag * \rho * n * D^3 * V_inplane
+  //   axial inflow = coeff_of_axial_inflow * \rho * n * D^3 * V_axial
+  //   translational lift = coeff_of_translational_lift * \rho * D^2 *
+  //                        V_inplane^2, along the normal
+  // where n = revolutions per sec and the rest is as above. The first two point
+  // along the air's motion, so axial inflow takes thrust away in a climb.
+  //
+  // Ref: Folk, Paulos, Kumar, "RotorPy: A Python-based Multirotor Simulator with
+  // Aerodynamics for Education and Research", https://arxiv.org/abs/2306.04485
+  //
+  // air_velocity (m/s, relative to the rotor) and normal (unit vector in the
+  // direction of thrust) can be in any frame, the force is in the same one.
+  Vector3 CalcAirflowForce(const Vector3& air_velocity, const Vector3& normal,
+                           float rotating_speed, float air_density) const {
+    if (rotating_speed <= 0.0f) return Vector3::Zero();
+
+    const float revs_per_second = rotating_speed / (2 * (float)M_PI);
+    const float diameter_square = propeller_diameter * propeller_diameter;
+    const float linear_scale =
+        air_density * revs_per_second * diameter_square * propeller_diameter;
+
+    const Vector3 axial = air_velocity.dot(normal) * normal;
+    const Vector3 inplane = air_velocity - axial;
+
+    return coeff_of_inplane_drag * linear_scale * inplane +
+           coeff_of_axial_inflow * linear_scale * axial +
+           coeff_of_translational_lift * air_density * diameter_square *
+               inplane.squaredNorm() * normal;
   }
 };
 

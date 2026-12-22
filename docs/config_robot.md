@@ -626,6 +626,17 @@ The settings for each actuator type is below.
 | `max-rpm` | float | Max rotation speed in **rotations-per-minute** units. |
 | `propeller-diameter` | float | Propeller diameter in **meter** units, used to calculate the rotor's max thrust and torque. |
 | `smoothing-tc` | float | Smoothing time constant used in a first-order filter to simulate actuator dynamics (inertia, delay). |
+| `coeff-of-inplane-drag` | float | Optional, default 0. Drag on the spinning propeller from air moving along its plane, CH. |
+| `coeff-of-axial-inflow` | float | Optional, default 0. Thrust lost when air moves through the propeller from above, as in a climb, and gained when it comes from below, CZ. |
+| `coeff-of-translational-lift` | float | Optional, default 0. Extra thrust from air moving along the propeller's plane, CL. |
+
+The last three are used by Fast Physics only. For most quadrotors the drag on the spinning propellers is much larger than the drag on the body at normal flight speeds. For each rotor, with the air density &rho; (kg/m^3), rotation speed n (rotations per **second**), propeller diameter D (m) and the speed V of the air relative to the rotor (m/s):
+
+- in-plane drag (N) = CH &rho; n D<sup>3</sup> V<sub>in-plane</sub>
+- change in thrust (N) = CZ &rho; n D<sup>3</sup> V<sub>axial</sub>
+- translational lift (N) = CL &rho; D<sup>2</sup> V<sub>in-plane</sub><sup>2</sup>
+
+To convert the per-rotor coefficients k<sub>d</sub> and k<sub>z</sub> (N per rad/s per m/s) used by [RotorPy](https://arxiv.org/abs/2306.04485), use CH = 2&pi; k<sub>d</sub> / (&rho; D<sup>3</sup>) and CZ = 2&pi; k<sub>z</sub> / (&rho; D<sup>3</sup>). For k<sub>h</sub> (N per (m/s)<sup>2</sup>), use CL = k<sub>h</sub> / (&rho; D<sup>2</sup>).
 
 ### Tilt actuator settings:
 

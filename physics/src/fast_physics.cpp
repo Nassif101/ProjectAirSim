@@ -40,6 +40,7 @@ void FastPhysicsBody::InitializeFastPhysicsBody() {
   // lift-drag control angles
   external_wrench_entries_.clear();
   lift_drag_control_angles_.clear();
+  airflow_rotors_.clear();
   for (auto& actuator_ref : actuators) {
     Actuator& actuator = actuator_ref.get();
 
@@ -49,6 +50,10 @@ void FastPhysicsBody::InitializeFastPhysicsBody() {
       external_wrench_entries_.emplace_back(
           &rotor_ref.GetWrenchPoint(),
           &static_cast<TransformTree::RefFrame&>(rotor_ref));
+
+      if (rotor_ref.GetRotorSettings().HasAirflowForce()) {
+        airflow_rotors_.emplace_back(rotor_ref);
+      }
     } else if (actuator.GetType() == ActuatorType::kWheel) {
       auto& wheel_ref = static_cast<Wheel&>(actuator);
 
@@ -521,9 +526,15 @@ Kinematics FastPhysicsModel::CalcNextKinematicsNoCollision(
       lift_drag_links, lift_drag_control_angles, cur_kin.pose.orientation,
       ave_vel_lin, env_air_density, env_wind_velocity);
 
+  //   Step 1d - Calculate wrench from air moving past the rotors
+
+  const Wrench rotor_airflow_wrench =
+      CalcRotorAirflowWrench(ave_vel_lin, ave_vel_ang, fp_body);
+
   // Step 2 - Calculate total wrench on body
 
-  const Wrench total_wrench = external_wrench + drag_wrench + lift_drag_wrench;
+  const Wrench total_wrench =
+      external_wrench + drag_wrench + lift_drag_wrench + rotor_airflow_wrench;
 
   // Step 3 - Calculate new linear and angular accels
 
@@ -729,7 +740,8 @@ Wrench FastPhysicsModel::CalcDragFaceWrench(
     if (vel_normal > kDragMinVelocity) {
       // Drag vector magnitude is proportional to v^2, with direction opposite
       // of velocity. Total drag = b*v + c*v*v but we ignore the first term as
-      // b << c (pg 44, Classical Mechanics, John Taylor).
+      // b << c (pg 44, Classical Mechanics, John Taylor). That is for the body,
+      // spinning rotors do have a large b, see CalcRotorAirflowWrench().
       const Vector3 drag_force = ave_vel_lin_body.stableNormalized() *
                                  (-drag_face.drag_factor * drag_face.area *
                                   air_density * vel_normal * vel_normal);
@@ -963,6 +975,49 @@ Wrench FastPhysicsModel::CalcLiftDragWrench(
   }
 
   return lift_drag_wrench;
+}
+
+Wrench FastPhysicsModel::CalcRotorAirflowWrench(
+    const Vector3& ave_vel_lin, const Vector3& ave_vel_ang,
+    std::shared_ptr<FastPhysicsBody>& fp_body) {
+  // Total force and torque on the body, both in the body frame until the end
+  Wrench airflow_wrench = Wrench::Zero();
+  if (fp_body->airflow_rotors_.empty()) return airflow_wrench;
+
+  const Quaternion& orientation = fp_body->kinematics_.pose.orientation;
+  const Vector3 air_vel_body = PhysicsUtils::TransformVectorToBodyFrame(
+      fp_body->env_wind_velocity_ - ave_vel_lin, orientation);
+
+  for (const Rotor& rotor : fp_body->airflow_rotors_) {
+    // The rotor's thrust points along its normal, including any tilt
+    const WrenchPoint& wrench_point = rotor.GetWrenchPoint();
+    const float thrust = wrench_point.wrench.force.norm();
+    if (thrust <= 0.0f) continue;
+
+    // Get the rotor's hub position and normal relative to the body
+    Pose pose;
+    const auto& refframe = static_cast<const TransformTree::RefFrame&>(rotor);
+    pose.position = wrench_point.position;
+    refframe.GetTransformTree()->Convert(pose, refframe, *fp_body, &pose);
+    const Vector3 normal = pose.orientation._transformVector(
+        wrench_point.wrench.force / thrust);
+
+    // The hub also moves when the body rotates
+    const Vector3 air_vel_hub = air_vel_body - ave_vel_ang.cross(pose.position);
+
+    const Vector3 force = rotor.GetRotorSettings().CalcAirflowForce(
+        air_vel_hub, normal, rotor.GetRotatingSpeed(),
+        fp_body->env_air_density_);
+
+    airflow_wrench.force += force;
+    airflow_wrench.torque += pose.position.cross(force);
+  }
+
+  // Forces are in world frame, moments are in body frame
+  airflow_wrench.force = PhysicsUtils::TransformVectorToWorldFrame(
+      airflow_wrench.force, orientation);
+
+  return airflow_wrench;
 }
 
 }  // namespace projectairsim

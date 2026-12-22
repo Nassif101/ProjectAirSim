@@ -10,6 +10,7 @@
 
 #include "base_physics.hpp"
 #include "core_sim/actor/robot.hpp"
+#include "core_sim/actuators/rotor.hpp"
 #include "core_sim/environment.hpp"
 #include "core_sim/math_utils.hpp"
 #include "core_sim/physics_common_types.hpp"
@@ -82,6 +83,7 @@ class FastPhysicsBody : public BasePhysicsBody {
   std::vector<DragFace> drag_faces_;
   std::vector<std::reference_wrapper<const Link>> lift_drag_links_;
   std::unordered_map<std::string, const float*> lift_drag_control_angles_;
+  std::vector<std::reference_wrapper<const Rotor>> airflow_rotors_;
   std::vector<ExternalWrenchEntry> external_wrench_entries_;
 
   CollisionInfo collision_info_;
@@ -129,6 +131,10 @@ class FastPhysicsModel {
           lift_drag_control_angles,
       const Quaternion& body_orientation, const Vector3& body_velocity,
       float air_density, const Vector3& wind_velocity);
+
+  Wrench CalcRotorAirflowWrench(const Vector3& ave_vel_lin,
+                                const Vector3& ave_vel_ang,
+                                std::shared_ptr<FastPhysicsBody>& fp_body);
 
  protected:
   static constexpr float kDragMinVelocity = 0.1f;
