@@ -6,7 +6,9 @@
 #include <utility>
 
 #include "core_sim/actor/robot.hpp"
+#include "core_sim/actuators/rotor.hpp"
 #include "core_sim/config_json.hpp"
+#include "core_sim/error.hpp"
 #include "core_sim/logger.hpp"
 #include "core_sim/sensors/battery.hpp"
 #include "core_sim/service_manager.hpp"
@@ -63,6 +65,37 @@ class Scene {
         "total-battery-capacity": 100.0,
         "battery-capacity-on-start": 100.0,
         "rotor-power-coefficient": 1.0
+      }]
+    })"_json;
+  }
+
+  // 10 Wh, from 20 V when empty to 26 V when full
+  static json GetVoltageBatteryConfig() {
+    return R"({
+      "links": [{"name": "Frame"}, {"name": "Prop"}],
+      "actuators": [{
+        "name": "Rotor", "type": "rotor", "enabled": true,
+        "parent-link": "Frame", "child-link": "Prop",
+        "rotor-settings": {"turning-direction": "clock-wise",
+                           "normal-vector": "0.0 0.0 -1.0",
+                           "coeff-of-thrust": 0.109919,
+                           "coeff-of-torque": 0.040164,
+                           "max-rpm": 6396.667,
+                           "propeller-diameter": 0.2286,
+                           "smoothing-tc": 0.005}
+      }],
+      "sensors": [{
+        "id": "BAT3",
+        "type": "battery",
+        "enabled": true,
+        "parent-link": "Frame",
+        "battery-mode": "rotor-power-discharge-mode",
+        "total-battery-capacity": 36000.0,
+        "battery-capacity-on-start": 36000.0,
+        "rotor-power-coefficient": 1.0,
+        "open-circuit-voltages": [20.0, 22.0, 26.0],
+        "internal-resistance": 0.1,
+        "motor-rated-voltage": 25.0
       }]
     })"_json;
   }
@@ -202,4 +235,165 @@ TEST(BatterySensor, ReportsLowAndThenCriticalCharge) {
               expected);
   }
   battery->EndUpdate();
+}
+
+// -----------------------------------------------------------------------------
+// Voltage
+
+class BatteryVoltage : public ::testing::Test {
+ protected:
+  void Load(const json& changes = json::object()) {
+    json config = projectairsim::Scene::GetVoltageBatteryConfig();
+    config["sensors"][0].update(changes);
+    projectairsim::Scene::LoadRobot(robot_, config);
+    battery_ = projectairsim::Scene::GetBatteryFromRobot(robot_);
+    robot_.BeginUpdate();
+  }
+  void TearDown() override { robot_.EndUpdate(); }
+
+  // Uses this much power for this long and returns the battery's state.
+  json Use(float watts, float seconds = 0.003f) {
+    battery_->Update(0, static_cast<int64_t>(seconds * 1e9),
+                     watts);
+    return battery_->GetState().getData();
+  }
+
+  // Uses this much power until the battery is empty. Returns how long it took
+  // and the energy that went out, including the battery's own heat.
+  std::pair<float, float> Drain(float watts, float resistance) {
+    const float step = 0.1f;
+    float seconds = 0.0f, energy = 0.0f;
+    for (; seconds < 200.0f; seconds += step) {
+      const json state = Use(watts, step);
+      if (state["battery_pct_remaining"].get<float>() <= 0.0f) break;
+      const float amps = state["battery_current"];
+      energy += (watts + resistance * amps * amps) * step;
+    }
+    return {seconds, energy};
+  }
+
+  projectairsim::Robot robot_ = projectairsim::Scene::MakeRobot("TestRobot");
+  projectairsim::Battery* battery_ = nullptr;
+};
+
+TEST_F(BatteryVoltage, FallsWithTheCurrent) {
+  Load();
+  json state = Use(0.0f);
+  EXPECT_NEAR(state["battery_voltage"].get<float>(), 26.0f, 1e-3f);
+  EXPECT_NEAR(state["battery_current"].get<float>(), 0.0f, 1e-3f);
+
+  state = Use(500.0f);
+  const float volts = state["battery_voltage"], amps = state["battery_current"];
+  EXPECT_NEAR(volts * amps, 500.0f, 0.1f);
+  EXPECT_NEAR(volts, 26.0f - 0.1f * amps, 1e-2f);
+}
+
+TEST_F(BatteryVoltage, FallsWithTheCharge) {
+  Load();
+  battery_->SetBatteryRemaining(75.0f);
+  EXPECT_NEAR(Use(0.0f)["battery_voltage"].get<float>(), 24.0f, 1e-3f);
+  battery_->SetBatteryRemaining(25.0f);
+  EXPECT_NEAR(Use(0.0f)["battery_voltage"].get<float>(), 21.0f, 1e-3f);
+}
+
+TEST_F(BatteryVoltage, LastsAsLongAsItsCapacity) {
+  Load({{"internal-resistance", 0.0f}});
+  const auto [seconds, energy] = Drain(360.0f, 0.0f);
+  EXPECT_NEAR(seconds, 100.0f, 0.5f);
+  EXPECT_NEAR(energy, 36000.0f, 200.0f);
+}
+
+TEST_F(BatteryVoltage, LosesHeatInItsResistance) {
+  Load();
+  const auto [seconds, energy] = Drain(360.0f, 0.1f);
+  EXPECT_LT(seconds, 97.0f);
+  EXPECT_NEAR(energy, 36000.0f, 200.0f);
+}
+
+TEST_F(BatteryVoltage, MotorsTurnAsFastAsTheVoltageLets) {
+  Load();
+  Use(500.0f);
+  const json state = battery_->GetState().getData();
+  EXPECT_NEAR(battery_->GetMotorSpeedRatio(),
+              state["battery_voltage"].get<float>() / 25.0f, 1e-4f);
+}
+
+TEST_F(BatteryVoltage, MotorsDoNotCareWithoutARatedVoltage) {
+  Load({{"motor-rated-voltage", 0.0f}});
+  Use(500.0f);
+  EXPECT_EQ(battery_->GetMotorSpeedRatio(), 1.0f);
+}
+
+TEST_F(BatteryVoltage, EmptyBatteryStopsTheMotors) {
+  Load();
+  battery_->SetBatteryRemaining(0.0f);
+  const json state = Use(500.0f);
+  EXPECT_EQ(state["battery_voltage"].get<float>(), 0.0f);
+  EXPECT_EQ(state["battery_current"].get<float>(), 0.0f);
+  EXPECT_EQ(battery_->GetMotorSpeedRatio(), 0.0f);
+}
+
+TEST_F(BatteryVoltage, GivesAtMostThePowerItCan) {
+  // The most is at half the voltage: 26^2 / (4 x 0.1) = 1690 W.
+  Load();
+  const json state = Use(5000.0f);
+  EXPECT_NEAR(state["battery_voltage"].get<float>(), 13.0f, 1e-3f);
+  EXPECT_NEAR(state["battery_current"].get<float>(), 130.0f, 1e-2f);
+}
+
+TEST_F(BatteryVoltage, ElectronicsUsePowerWithTheMotorsOff) {
+  Load({{"electronics-power", 20.0f}});
+  const json state = Use(0.0f);
+  EXPECT_NEAR(state["battery_voltage"].get<float>() *
+                  state["battery_current"].get<float>(),
+              20.0f, 1e-2f);
+}
+
+TEST_F(BatteryVoltage, SlowsTheRobotsRotors) {
+  // General description:
+  // Verifies the robot passes its battery's voltage on to its rotors.
+  Load();
+  auto& rotor =
+      dynamic_cast<projectairsim::Rotor&>(robot_.GetActuators().at(0).get());
+  rotor.UpdateActuatorOutput({0.5f}, 1000000000);
+  const float rated = rotor.GetRotatingSpeed();
+  ASSERT_GT(rated, 0.0f);
+
+  battery_->SetBatteryRemaining(0.1f);  // about 20 V
+  robot_.UpdateSensors(3000000, 3000000);
+  rotor.UpdateActuatorOutput({0.5f}, 1000000000);
+  EXPECT_NEAR(rotor.GetRotatingSpeed() / rated, 20.0f / 25.0f, 2e-3f);
+}
+
+TEST_F(BatteryVoltage, WithoutVoltageSettingsNothingChanges) {
+  auto robot = projectairsim::Scene::MakeRobot("TestRobot");
+  auto config = projectairsim::Scene::GetEnergyConsumptionBatteryConfig();
+  projectairsim::Scene::LoadRobot(robot, config);
+  auto* battery = projectairsim::Scene::GetBatteryFromRobot(robot);
+  battery->BeginUpdate();
+  battery->Update(0, 1000000000, 10.0f);
+  battery->EndUpdate();
+  const json state = battery->GetState().getData();
+  EXPECT_FLOAT_EQ(state["battery_pct_remaining"].get<float>(), 90.0f);
+  EXPECT_EQ(state["battery_voltage"].get<float>(), 0.0f);
+  EXPECT_FLOAT_EQ(battery->GetBatteryDrainRate(), 10.0f);
+  EXPECT_EQ(battery->GetMotorSpeedRatio(), 1.0f);
+  Load();
+}
+
+TEST(BatterySensor, RejectsImpossibleVoltageSettings) {
+  for (const json& changes :
+       {json{{"open-circuit-voltages", {24.0f}}},
+        json{{"open-circuit-voltages", {24.0f, 22.0f}}},
+        json{{"open-circuit-voltages", {0.0f, 22.0f}}},
+        json{{"internal-resistance", -0.1f}},
+        json{{"electronics-power", -1.0f}},
+        json{{"motor-rated-voltage", -1.0f}}}) {
+    json config = projectairsim::Scene::GetVoltageBatteryConfig();
+    config["sensors"][0].update(changes);
+    auto robot = projectairsim::Scene::MakeRobot("TestRobot");
+    EXPECT_THROW(projectairsim::Scene::LoadRobot(robot, config),
+                 projectairsim::Error)
+        << changes;
+  }
 }

@@ -32,7 +32,7 @@ TEST(BatteryStateMessage, SerializeDeserializeRoundTripPreservesFields) {
   // Arrange: prepare context for `projectairsim::BatteryStateMessage original(timestamp, battery_pct_remaining,`.
   projectairsim::BatteryStateMessage original(timestamp, battery_pct_remaining,
                                               estimated_time_remaining,
-                                              charge_state);
+                                              charge_state, 22.8f, 21.5f);
 
   // Act: run `const std::string packed = original.Serialize();`.
   const std::string packed = original.Serialize();
@@ -52,6 +52,8 @@ TEST(BatteryStateMessage, SerializeDeserializeRoundTripPreservesFields) {
   EXPECT_EQ(data.at("estimated_time_remaining").get<uint32_t>(),
             estimated_time_remaining);
   EXPECT_EQ(data.at("battery_charge_state").get<std::string>(), charge_state);
+  EXPECT_FLOAT_EQ(data.at("battery_voltage").get<float>(), 22.8f);
+  EXPECT_FLOAT_EQ(data.at("battery_current").get<float>(), 21.5f);
 }
 
 TEST(BatteryStateMessage, SerializationIsDeterministic) {

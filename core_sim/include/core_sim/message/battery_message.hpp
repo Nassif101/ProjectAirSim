@@ -21,7 +21,9 @@ class BatteryStateMessage : public Message {
 
   BatteryStateMessage(TimeNano time_stamp, float battery_pct_remaining,
                       uint32_t estimated_time_remaining,
-                      const std::string& battery_charge_state);
+                      const std::string& battery_charge_state,
+                      float battery_voltage = 0.0f,
+                      float battery_current = 0.0f);
 
   ~BatteryStateMessage() override;
 

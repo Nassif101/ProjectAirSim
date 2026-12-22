@@ -245,6 +245,31 @@ TEST(Actuator, RotorPowerScalesWithAirDensity) {
   EXPECT_NEAR(rotor.GetPowerConsumption(), 0.5f * sea_level_power, 1e-2f);
 }
 
+TEST(Actuator, RotorSlowsDownWithItsMotorSpeedRatio) {
+  // General description:
+  // Verifies the same control signal gives less speed, thrust, torque and power
+  // when a drained battery slows the motor down.
+  auto config_json = projectairsim::Scene::get_rotor_config();
+  auto robot = projectairsim::Scene::MakeRobot("TestRobot");
+  projectairsim::Scene::LoadRobot(robot, config_json);
+  auto& rotor =
+      dynamic_cast<projectairsim::Rotor&>(robot.GetActuators().at(0).get());
+  rotor.UpdateActuatorOutput({0.6f}, 1000000000);
+  const float speed = rotor.GetRotatingSpeed();
+  const float thrust = rotor.GetThrust();
+  const float torque = rotor.GetTorque();
+  const float power = rotor.GetPowerConsumption();
+  ASSERT_GT(power, 0.0f);
+
+  rotor.SetMotorSpeedRatio(0.8f);
+  rotor.UpdateActuatorOutput({0.6f}, 1000000000);
+
+  EXPECT_NEAR(rotor.GetRotatingSpeed() / speed, 0.8f, 1e-3f);
+  EXPECT_NEAR(rotor.GetThrust() / thrust, 0.64f, 1e-3f);
+  EXPECT_NEAR(rotor.GetTorque() / torque, 0.64f, 1e-3f);
+  EXPECT_NEAR(rotor.GetPowerConsumption() / power, 0.512f, 1e-3f);
+}
+
 TEST(Actuator, CachesControllerSignalIndex) {
   auto config_json = projectairsim::Scene::get_actuator_config();
   auto robot = projectairsim::Scene::MakeRobot("TestRobot");

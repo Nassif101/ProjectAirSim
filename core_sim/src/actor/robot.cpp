@@ -1554,6 +1554,13 @@ void Robot::Impl::UpdateSensors(const TimeNano sim_time,
         auto& battery_ref = static_cast<Battery&>(*sensor);
         battery_ref.Update(sim_time, sim_dt_nanos, total_power_);
         total_power_ = 0;
+        // The motors turn slower as the battery's voltage falls
+        for (auto& actuator : actuators_) {
+          if (actuator->GetType() == ActuatorType::kRotor) {
+            static_cast<Rotor&>(*actuator).SetMotorSpeedRatio(
+                battery_ref.GetMotorSpeedRatio());
+          }
+        }
       } else {
         // TODO: Comment this out when Gimbal is implemented using Transform
         // tree
