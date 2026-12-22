@@ -39,6 +39,7 @@ class TestFastPhysicsBody : public FastPhysicsBody {
   float GetEnvAirDensity() { return env_air_density_; }
   void SetEnvAirDensity(float air_density) { env_air_density_ = air_density; }
   void SetEnvWindVelocity(Vector3 wind) { env_wind_velocity_ = wind; }
+  Vector3 GetEnvWindVelocity() { return env_wind_velocity_; }
   const std::vector<DragFace>& GetDragFaces() { return drag_faces_; }
 };
 
@@ -393,6 +394,44 @@ TEST(FastPhysicsBody, InitializeDragFaces) {
       EXPECT_FLOAT_EQ(drag_faces[5].drag_factor, 0.162499994f);
     }
   }
+}
+
+TEST(FastPhysicsBody, ReadsWindAtTheRobot) {
+  // General description:
+  // Verifies the body feels the wind at the robot's height plus its gusts.
+  using projectairsim::Environment;
+  projectairsim::Simulator simulator;
+  simulator.LoadSceneWithJSON(physics_test_config);
+  auto& scene = simulator.GetScene();
+  auto& robot =
+      dynamic_cast<projectairsim::Robot&>(scene.GetActors().at(0).get());
+  projectairsim::TestFastPhysicsBody body(robot);
+  const projectairsim::Vector3 wind(5, 0, 0);
+
+  Environment::wind_velocity = wind;
+  robot.UpdateEnvironment(3000000);
+  body.ReadRobotData();
+  EXPECT_EQ(body.GetEnvWindVelocity(), wind);
+
+  // The robot is 4 m high.
+  Environment::wind_settings.height_exponent = 0.5f;
+  Environment::wind_settings.reference_height = 16.0f;
+  body.ReadRobotData();
+  EXPECT_LT((body.GetEnvWindVelocity() - wind / 2).norm(), 1e-5f);
+
+  Environment::wind_settings.turbulence_wind_speed = 10.0f;
+  robot.UpdateEnvironment(3000000);
+  body.ReadRobotData();
+  const projectairsim::Vector3 gust = body.GetEnvWindVelocity() - wind / 2;
+  EXPECT_GT(gust.norm(), 0.01f);
+
+  // Updates without a time step, such as from a changed pose, keep the gusts.
+  robot.UpdateEnvironment();
+  body.ReadRobotData();
+  EXPECT_LT((body.GetEnvWindVelocity() - wind / 2 - gust).norm(), 1e-5f);
+
+  Environment::wind_velocity = projectairsim::Vector3::Zero();
+  Environment::wind_settings = projectairsim::WindSettings();
 }
 
 TEST(FastPhysicsBody, ReadWriteRobotData) {

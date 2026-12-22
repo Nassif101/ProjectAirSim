@@ -235,7 +235,7 @@ void AirspeedSensor::Impl::Update(const TimeNano sim_time,
   // of (position - position_last_) / dtSec?
   velocity_in_air_true =
       (position - position_last_) / dtSec -
-      ground_truth_.environment->wind_velocity;  // Get true air velocity
+      ground_truth_.environment->GetWindVelocity();  // Get true air velocity
   position_last_ = position;  // Save position for next update
 
   // Rotate forward dir in sensor frame to world frame using body orientation

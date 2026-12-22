@@ -422,6 +422,37 @@
                 }
             }
         },
+        "wind": {
+            "type": "object",
+            "description": "Wind, how it changes with height, and turbulence",
+            "properties": {
+                "velocity": {
+                    "type": "string",
+                    "description": "Wind velocity 'north east down' in m/s"
+                },
+                "height-exponent": {
+                    "type": "number",
+                    "minimum": 0
+                },
+                "reference-height": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMinimum": true
+                },
+                "turbulence": {
+                    "enum": [
+                        "none",
+                        "light",
+                        "moderate",
+                        "severe"
+                    ]
+                },
+                "turbulence-seed": {
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
         "segmentation": {
             "type": "object",
             "required": [

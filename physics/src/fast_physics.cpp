@@ -270,7 +270,7 @@ void FastPhysicsBody::ReadRobotData() {
   const auto& cur_env_info = cur_env.env_info;
   env_gravity_ = cur_env_info.gravity;
   env_air_density_ = cur_env_info.air_density;
-  env_wind_velocity_ = cur_env.wind_velocity;
+  env_wind_velocity_ = cur_env.GetWindVelocity();
 }
 
 void FastPhysicsBody::WriteRobotData(const Kinematics& kinematics,
