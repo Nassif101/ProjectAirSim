@@ -83,6 +83,8 @@ class Rotor::Impl : public ActuatorImpl {
 
   void SetAirDensityRatio(float air_density_ratio);
 
+  void SetMotorSpeedRatio(float motor_speed_ratio);
+
   void SetTilt(Quaternion quat);
 
   void SetJSBSimModel(std::shared_ptr<JSBSim::FGFDMExec> model);
@@ -97,6 +99,7 @@ class Rotor::Impl : public ActuatorImpl {
   Rotor::Loader loader_;
   RotorSetting rotor_settings_;
   float air_density_ratio_;
+  float motor_speed_ratio_ = 1.0f;
   FirstOrderFilter<float> first_order_filter_;
   float thrust_scalar_;
   float torque_scalar_;
@@ -192,6 +195,11 @@ void Rotor::UpdateActuatorOutput(const ControlSignals& control_signals,
 void Rotor::SetAirDensityRatio(float air_density_ratio) {
   static_cast<Rotor::Impl*>(pimpl_.get())
       ->SetAirDensityRatio(air_density_ratio);
+}
+
+void Rotor::SetMotorSpeedRatio(float motor_speed_ratio) {
+  static_cast<Rotor::Impl*>(pimpl_.get())
+      ->SetMotorSpeedRatio(motor_speed_ratio);
 }
 
 void Rotor::SetTilt(Quaternion quat) {
@@ -301,6 +309,10 @@ void Rotor::Impl::SetAirDensityRatio(float air_density_ratio) {
   air_density_ratio_ = air_density_ratio;
 }
 
+void Rotor::Impl::SetMotorSpeedRatio(float motor_speed_ratio) {
+  motor_speed_ratio_ = motor_speed_ratio;
+}
+
 void Rotor::Impl::SetTilt(Quaternion quat) { quat_tilt_ = quat; }
 
 void Rotor::Impl::SetJSBSimModel(
@@ -354,7 +366,9 @@ void Rotor::Impl::UpdateActuatorOutput(const ControlSignals& control_signals,
     control_signal_filtered = state;
   } else {
     // Apply first order filter to simulate actuator hardware dynamics
-    first_order_filter_.SetInput(std::clamp(control_signal, 0.0f, 1.0f));
+    // The signal stands for the thrust, which grows with the speed squared.
+    first_order_filter_.SetInput(std::clamp(control_signal, 0.0f, 1.0f) *
+                                 motor_speed_ratio_ * motor_speed_ratio_);
     first_order_filter_.UpdateOutput(dt_sec);  // do filtering
     auto control_signal_input = first_order_filter_.GetInput();
     control_signal_filtered = first_order_filter_.GetOutput();

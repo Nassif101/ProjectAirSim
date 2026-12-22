@@ -6,6 +6,7 @@
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/actuators/actuator.hpp"
 #include "core_sim/actuators/lift_drag_control_surface.hpp"
+#include "core_sim/actuators/rotor.hpp"
 #include "core_sim/actuators/tilt.hpp"
 #include "core_sim/actuators/wheel.hpp"
 #include "core_sim/config_json.hpp"
@@ -51,6 +52,20 @@ class Scene {  // : public ::testing::Test {
                 }
             ]
         })"_json;
+    return config;
+  }
+
+  static json get_rotor_config() {
+    json config = get_actuator_config();
+    config["actuators"][0]["rotor-settings"] = R"({
+        "turning-direction": "clockwise",
+        "normal-vector": "0.0 0.0 -1.0",
+        "coeff-of-thrust": 0.109919,
+        "coeff-of-torque": 0.040164,
+        "max-rpm": 6396.667,
+        "propeller-diameter": 0.2286,
+        "smoothing-tc": 0.005
+      })"_json;
     return config;
   }
 };
@@ -145,6 +160,31 @@ TEST(Actuator, LoadsOneActuator) {
   auto& actuators = robot.GetActuators();
   // Assert: check result from `EXPECT_EQ(actuators.size(), 1);`.
   EXPECT_EQ(actuators.size(), 1);
+}
+
+TEST(Actuator, RotorSlowsDownWithItsMotorSpeedRatio) {
+  // General description:
+  // Verifies the same control signal gives less speed, thrust, torque and power
+  // when a drained battery slows the motor down.
+  auto config_json = projectairsim::Scene::get_rotor_config();
+  auto robot = projectairsim::Scene::MakeRobot("TestRobot");
+  projectairsim::Scene::LoadRobot(robot, config_json);
+  auto& rotor =
+      dynamic_cast<projectairsim::Rotor&>(robot.GetActuators().at(0).get());
+  rotor.UpdateActuatorOutput({0.6f}, 1000000000);
+  const float speed = rotor.GetRotatingSpeed();
+  const float thrust = rotor.GetThrust();
+  const float torque = rotor.GetTorque();
+  const float power = rotor.GetPowerConsumption();
+  ASSERT_GT(power, 0.0f);
+
+  rotor.SetMotorSpeedRatio(0.8f);
+  rotor.UpdateActuatorOutput({0.6f}, 1000000000);
+
+  EXPECT_NEAR(rotor.GetRotatingSpeed() / speed, 0.8f, 1e-3f);
+  EXPECT_NEAR(rotor.GetThrust() / thrust, 0.64f, 1e-3f);
+  EXPECT_NEAR(rotor.GetTorque() / torque, 0.64f, 1e-3f);
+  EXPECT_NEAR(rotor.GetPowerConsumption() / power, 0.512f, 1e-3f);
 }
 
 TEST(Actuator, CachesControllerSignalIndex) {

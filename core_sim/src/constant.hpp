@@ -292,6 +292,11 @@ class Constant {
         "battery-drain-rate-on-start";
     static constexpr const char* rotor_power_coefficient =
         "rotor-power-coefficient";
+    static constexpr const char* electronics_power = "electronics-power";
+    static constexpr const char* open_circuit_voltages =
+        "open-circuit-voltages";
+    static constexpr const char* internal_resistance = "internal-resistance";
+    static constexpr const char* motor_rated_voltage = "motor-rated-voltage";
     static constexpr const char* battery_simple_discharge_mode =
         "simple-discharge-mode";
     static constexpr const char* battery_rotor_power_discharge =

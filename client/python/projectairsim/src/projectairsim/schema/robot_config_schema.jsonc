@@ -347,6 +347,27 @@
           "rotor-power-coefficient": {
             "type": "number",
             "description": "Required for rotor-power-discharge-mode. Used to scale the rotor-power estimates by a constant, default is one."
+          },
+          "electronics-power": {
+            "type": "number",
+            "description": "For rotor-power-discharge-mode. Power in watts for everything but the motors, default is zero.",
+            "minimum": 0
+          },
+          "open-circuit-voltages": {
+            "type": "array",
+            "description": "For rotor-power-discharge-mode. Voltages in volts of the battery at rest, in equal steps of charge from empty to full. Turns on the voltage model.",
+            "items": { "type": "number", "minimum": 0 },
+            "minItems": 2
+          },
+          "internal-resistance": {
+            "type": "number",
+            "description": "For the voltage model. Resistance in ohms of the battery and its cables, default is zero.",
+            "minimum": 0
+          },
+          "motor-rated-voltage": {
+            "type": "number",
+            "description": "For the voltage model. Voltage in volts at which the rotors reach their max-rpm. Without it, or with zero, the voltage doesn't affect the rotors.",
+            "minimum": 0
           }
           // "mode": {"type":"number", "description": "Int that specifies the mode of battery simuator should use"}
 

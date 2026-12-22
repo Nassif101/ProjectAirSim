@@ -5,11 +5,16 @@
 
 #include "core_sim/sensors/battery.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <string>
+#include <vector>
 
 #include "constant.hpp"
+#include "core_sim/error.hpp"
 #include "core_sim/logger.hpp"
 #include "json.hpp"
 #include "sensor_impl.hpp"
@@ -27,6 +32,8 @@ class Battery::Loader {
 
  private:
   void LoadBatterySettings(const json& json);
+
+  void LoadVoltageSettings(const json& json);
 
   Battery::Impl& impl;
 };
@@ -61,6 +68,8 @@ struct BatteryData {
   float battery_pct_remaining;
   uint32_t estimated_time_remaining;
   BatteryStatus battery_charge_state = BATTERY_CHARGE_STATE_OK;
+  float voltage = 0.0f;  // V
+  float current = 0.0f;  // A
 };
 
 class Battery::Impl : public SensorImpl {
@@ -97,9 +106,17 @@ class Battery::Impl : public SensorImpl {
 
   float GetBatteryDrainRate();
 
+  float GetMotorSpeedRatio() const;
+
   bool SetBatteryHealthStatus(bool battery_health_indicator);
 
  private:
+  // Voltage at rest at the current charge (V)
+  float GetOpenCircuitVoltage() const;
+
+  // Finds the voltage and current that give this much power (W).
+  void UpdateVoltage(float power);
+
   friend class Battery::Loader;
 
   Battery::Loader loader;
@@ -165,6 +182,10 @@ bool Battery::SetBatteryDrainRate(float desired_drain_rate) {
 
 float Battery::GetBatteryDrainRate() {
   return static_cast<Battery::Impl*>(pimpl.get())->GetBatteryDrainRate();
+}
+
+float Battery::GetMotorSpeedRatio() const {
+  return static_cast<Battery::Impl*>(pimpl.get())->GetMotorSpeedRatio();
 }
 
 bool Battery::SetBatteryHealthStatus(bool battery_health_indicator) {
@@ -245,7 +266,8 @@ void Battery::Impl::Update(const TimeNano sim_time,
   BatteryStateMessage battery_msg(state_.time_stamp,
                                   state_.battery_pct_remaining,
                                   state_.estimated_time_remaining,
-                                  enum_to_string(state_.battery_charge_state));
+                                  enum_to_string(state_.battery_charge_state),
+                                  state_.voltage, state_.current);
 
   //! Publish battery output msg (should we make this less frequent?)
   topic_manager_.PublishTopic(battery_topic, (Message&)battery_msg);
@@ -254,9 +276,18 @@ void Battery::Impl::Update(const TimeNano sim_time,
 void Battery::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos,
                            float power) {
   if (battery_settings_.mode == BatteryMode::kEnergyConsumption) {
-    // Might need to add a constant to account for sensors/other equipment on
-    // board
-    battery_settings_.battery_drain_rate = power * battery_settings_.power_coefficient;
+    std::lock_guard<std::mutex> lock(update_lock_);
+    power = power * battery_settings_.power_coefficient +
+            battery_settings_.electronics_power;
+    if (battery_settings_.open_circuit_voltages.empty()) {
+      battery_settings_.battery_drain_rate = power;
+    } else {
+      // Batteries hold a charge, so count the current. The capacity is in
+      // joules: the charge times the average voltage.
+      UpdateVoltage(power);
+      battery_settings_.battery_drain_rate =
+          state_.current * battery_settings_.average_voltage;
+    }
   }
   Update(sim_time, sim_dt_nanos);
 }
@@ -264,7 +295,8 @@ void Battery::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos,
 BatteryStateMessage Battery::Impl::GetState() {
   return BatteryStateMessage(state_.time_stamp, state_.battery_pct_remaining,
                              state_.estimated_time_remaining,
-                             enum_to_string(state_.battery_charge_state));
+                             enum_to_string(state_.battery_charge_state),
+                             state_.voltage, state_.current);
 }
 
 bool Battery::Impl::SetBatteryRemaining(float desired_battery_remaining) {
@@ -292,6 +324,43 @@ bool Battery::Impl::SetBatteryDrainRate(float desired_drain_rate) {
 
 float Battery::Impl::GetBatteryDrainRate() {
   return battery_settings_.battery_drain_rate;
+}
+
+float Battery::Impl::GetOpenCircuitVoltage() const {
+  const auto& voltages = battery_settings_.open_circuit_voltages;
+  const float place =
+      std::clamp(state_.battery_remaining / battery_settings_.battery_capacity,
+                 0.0f, 1.0f) *
+      (voltages.size() - 1);
+  const size_t below =
+      std::min(static_cast<size_t>(place), voltages.size() - 2);
+  return voltages[below] +
+         (place - below) * (voltages[below + 1] - voltages[below]);
+}
+
+void Battery::Impl::UpdateVoltage(float power) {
+  if (state_.battery_remaining <= 0.0f) {
+    state_.voltage = 0.0f;
+    state_.current = 0.0f;
+    return;
+  }
+  // power = voltage * current, voltage = at_rest - resistance * current. The
+  // battery can't give more power than at half its voltage at rest.
+  const float at_rest = GetOpenCircuitVoltage();
+  const float resistance = battery_settings_.internal_resistance;
+  const float root = std::sqrt(
+      std::max(at_rest * at_rest - 4.0f * resistance * power, 0.0f));
+  state_.voltage = 0.5f * (at_rest + root);
+  state_.current = resistance > 0.0f ? (at_rest - state_.voltage) / resistance
+                                     : power / at_rest;
+}
+
+float Battery::Impl::GetMotorSpeedRatio() const {
+  if (battery_settings_.open_circuit_voltages.empty() ||
+      battery_settings_.motor_rated_voltage <= 0.0f) {
+    return 1.0f;
+  }
+  return state_.voltage / battery_settings_.motor_rated_voltage;
 }
 
 bool Battery::Impl::SetBatteryHealthStatus(bool battery_health_indicator) {
@@ -390,8 +459,41 @@ void Battery::Loader::LoadBatterySettings(const json& json) {
   else if (impl.battery_settings_.mode == BatteryMode::kEnergyConsumption) {
     impl.battery_settings_.power_coefficient = JsonUtils::GetNumber<float>(
         json, Constant::Config::rotor_power_coefficient, 1.00f);
+    LoadVoltageSettings(json);
   }
   impl.logger_.LogVerbose(impl.name_, "Loaded Battery");
+}
+
+void Battery::Loader::LoadVoltageSettings(const json& json) {
+  auto& settings = impl.battery_settings_;
+  auto get_positive = [&json](const char* key) {
+    const float value = JsonUtils::GetNumber<float>(json, key, 0.0f);
+    if (value < 0.0f) {
+      throw Error(std::string("Battery '") + key + "' must not be negative.");
+    }
+    return value;
+  };
+  settings.electronics_power = get_positive(Constant::Config::electronics_power);
+  settings.internal_resistance =
+      get_positive(Constant::Config::internal_resistance);
+  settings.motor_rated_voltage =
+      get_positive(Constant::Config::motor_rated_voltage);
+
+  auto& voltages = settings.open_circuit_voltages;
+  voltages = json.value(Constant::Config::open_circuit_voltages,
+                        std::vector<float>());
+  if (voltages.empty()) return;
+  if (voltages.size() < 2 || voltages.front() <= 0.0f ||
+      !std::is_sorted(voltages.begin(), voltages.end())) {
+    throw Error(
+        "Battery 'open-circuit-voltages' must be two or more positive "
+        "voltages, from empty to full.");
+  }
+  const float ends = 0.5f * (voltages.front() + voltages.back());
+  settings.average_voltage =
+      (std::accumulate(voltages.begin(), voltages.end(), 0.0f) - ends) /
+      (voltages.size() - 1);
+  impl.UpdateVoltage(0.0f);
 }
 
 }  // namespace projectairsim

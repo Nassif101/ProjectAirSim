@@ -124,6 +124,10 @@ class Rotor : public Actuator {
 
   void SetAirDensityRatio(float air_density_ratio);
 
+  // How fast the motor turns compared with its speed at its rated voltage, for
+  // the same control signal
+  void SetMotorSpeedRatio(float motor_speed_ratio);
+
   void SetTilt(Quaternion quat);
 
   void SetJSBSimModel(std::shared_ptr<::JSBSim::FGFDMExec> model);
