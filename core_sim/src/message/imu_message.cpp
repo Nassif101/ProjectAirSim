@@ -28,6 +28,7 @@ class ImuMessage::Impl : public MessageImpl {
 
   ~Impl() override {}
 
+  TimeNano GetTimeStamp() const { return time_stamp; }
   const Quaternion GetOrientation() const;
   const Vector3 GetAngularVelocity() const;
   const Vector3 GetLinearAcceleration() const;
@@ -57,6 +58,10 @@ ImuMessage::ImuMessage(TimeNano time_stamp_val, Quaternion orientation_val,
           linear_acceleration_val)) {}
 
 ImuMessage::~ImuMessage() {}
+
+TimeNano ImuMessage::GetTimeStamp() const {
+  return static_cast<ImuMessage::Impl*>(pimpl_.get())->GetTimeStamp();
+}
 
 const Quaternion ImuMessage::GetOrientation() const {
   return static_cast<ImuMessage::Impl*>(pimpl_.get())->GetOrientation();

@@ -53,6 +53,8 @@ class Magnetometer::Impl : public SensorImpl {
     return magnetometer_settings_;
   }
 
+  Vector3 GetReferenceField(const GeoPoint& geo_point) const;
+
   void Initialize(const Kinematics&, const Environment&);
 
   void OnBeginUpdate() override;
@@ -110,6 +112,11 @@ void Magnetometer::Load(ConfigJson config_json) {
 const MagnetometerParams& Magnetometer::GetMagnetometerSettings() const {
   return static_cast<Magnetometer::Impl*>(pimpl.get())
       ->GetMagnetometerSettings();
+}
+
+Vector3 Magnetometer::GetReferenceField(const GeoPoint& geo_point) const {
+  return static_cast<Magnetometer::Impl*>(pimpl.get())
+      ->GetReferenceField(geo_point);
 }
 
 void Magnetometer::Initialize(const Kinematics& kinematics,
@@ -179,6 +186,22 @@ void Magnetometer::Impl::OnBeginUpdate() {
   RegisterServiceMethod();
 }
 
+Vector3 Magnetometer::Impl::GetReferenceField(const GeoPoint& geo_point) const {
+  constexpr float kGaussPerTesla = 1e4f;
+  switch (magnetometer_settings_.ref_source) {
+    case MagnetometerParams::ReferenceSource::kReferenceSourceConstant:
+      // Constant magnetic field for Seattle
+      // TODO: This can also be configurable?
+      return Vector3(0.34252f, 0.9805f, 0.93438f);
+    case MagnetometerParams::ReferenceSource::kReferenceSourceDipoleModel:
+      return EarthUtils::GetMagneticField(geo_point) * kGaussPerTesla;
+    case MagnetometerParams::ReferenceSource::kReferenceSourceWmmTable:
+      return EarthUtils::GetMagneticFieldFromTable(geo_point) * kGaussPerTesla;
+    default:
+      throw Error("Magnetometer sensor ReferenceSource is invalid");
+  }
+}
+
 void Magnetometer::Impl::Update(const TimeNano sim_time,
                                 const TimeNano sim_dt_nanos) {
   std::lock_guard<std::mutex> lock(update_lock_);
@@ -190,27 +213,8 @@ void Magnetometer::Impl::Update(const TimeNano sim_time,
   TimeSec dt = sim_dt_nanos / 1.0e9;
   // TimeSec dt = (current_time - last_update_time_) / 1.0e9;
 
-  switch (magnetometer_settings_.ref_source) {
-    case MagnetometerParams::ReferenceSource::kReferenceSourceConstant:
-      // Constant magnetic field for Seattle
-      // TODO: This can also be configurable?
-      magnetic_field_true_ = Vector3(0.34252f, 0.9805f, 0.93438f);
-      break;
-    case MagnetometerParams::ReferenceSource::kReferenceSourceDipoleModel:
-      magnetic_field_true_ =
-          EarthUtils::GetMagneticField(
-              ground_truth_.environment->env_info.geo_point) *
-          1e4f;  // Convert units from Tesla to Gauss
-      break;
-    case MagnetometerParams::ReferenceSource::kReferenceSourceWmmTable:
-      magnetic_field_true_ =
-          EarthUtils::GetMagneticFieldFromTable(
-              ground_truth_.environment->env_info.geo_point) *
-          1e4f;  // Convert units from Tesla to Gauss
-      break;
-    default:
-      throw Error("Magnetometer sensor ReferenceSource is invalid");
-  }
+  magnetic_field_true_ =
+      GetReferenceField(ground_truth_.environment->env_info.geo_point);
 
   // TODO Use transform tree to convert magnetic_field_true_ from world frame to
   // sensor frame instead of manually rotating by (body kinematic orientation +

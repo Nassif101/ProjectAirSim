@@ -56,6 +56,8 @@ def test_load_scene_config_respects_caller_sim_config_path():
     [
         ({"precise-control": True}, True),
         ({"precise-control": "yes"}, False),
+        ({"fly-on-sensors": True}, True),
+        ({"fly-on-sensors": "yes"}, False),
         ({"parameters": {"MC_YAW_P": 0.5}}, True),
         ({"parameters": {"MC_YAW_P": "0.5"}}, False),
     ],

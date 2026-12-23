@@ -412,7 +412,7 @@ We `await` takeoff_async, which retrieves an asychronous task. We then execute t
 #### Sensors and Ground Truth
 | AirSim OSS      | Project AirSim | Observations |
 | ----------- | ----------- | ----------- |
-| client.getMultirotorState()      | No equivalent.       | The API for estimated kinematics is not implemented yet. Use GetGroundTruthKinematics for now; it's the same unless a flight controller with estimation such as PX4 is in use. Collision info can be obtained by using self.client.subscribe() to subscribe to the collision sensor.       |
+| client.getMultirotorState()      | drone.get_estimated_kinematics()       | Collision info can be obtained by using self.client.subscribe() to subscribe to the collision sensor.       |
 | client.getImuData()      | drone.get_imu_data(sensor_name)       |        |
 | client.getBarometerData()      | drone.get_barometer_data(sensor_name)       |        |
 | client.getMagnetometerData()      | drone.get_magnetometer_data(sensor_name)       |        |

@@ -239,6 +239,7 @@ The next commands are for programs that do the first stages of the flight contro
 ### State API
 
 - [`get_ground_truth_kinematics()`]()
+- [`get_estimated_kinematics()`]() - What the flight controller believes. With Simple Flight this is the truth, unless the drone [flies on its sensors](controllers/simple_flight.md#flying-on-sensors).
 - [`get_ground_truth_pose()`]()
 - [`set_pose(pose, reset_kinematics)`]()
 - [`set_mission_mode(callback)`]()

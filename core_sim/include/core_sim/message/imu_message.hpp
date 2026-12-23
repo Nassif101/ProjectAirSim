@@ -26,6 +26,7 @@ class ImuMessage : public Message {
 
   ~ImuMessage() override;
 
+  TimeNano GetTimeStamp() const;
   const Quaternion GetOrientation() const;
   const Vector3 GetAngularVelocity() const;
   const Vector3 GetLinearAcceleration() const;

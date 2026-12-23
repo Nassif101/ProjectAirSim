@@ -24,6 +24,8 @@ class BarometerMessage : public Message {
 
   ~BarometerMessage() override;
 
+  float GetAltitude() const;  // From the pressure (m)
+
   std::string Serialize() const override;
 
   void Deserialize(const std::string& buffer) override;

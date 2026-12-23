@@ -124,6 +124,29 @@ class EarthUtils {
     }
   }
 
+  // The other way round: where a point lies, seen from home (m)
+  static Vector3 GeodeticToNed(const GeoPoint& geo_point,
+                               const HomeGeoPoint& home_geo_point) {
+    const double lat = TransformUtils::ToRadians(geo_point.latitude);
+    const double turn =
+        TransformUtils::ToRadians(geo_point.longitude) - home_geo_point.lon_rad;
+    const double sin_lat = std::sin(lat), cos_lat = std::cos(lat);
+
+    // The part of the way to the north and to the east, times sin(c), where c
+    // is the angle between both points, seen from the center of the Earth
+    const double north = home_geo_point.cos_lat * sin_lat -
+                         home_geo_point.sin_lat * cos_lat * std::cos(turn);
+    const double east = cos_lat * std::sin(turn);
+    const double cos_c = home_geo_point.sin_lat * sin_lat +
+                         home_geo_point.cos_lat * cos_lat * std::cos(turn);
+    const double sin_c = std::hypot(north, east);
+    const double scale =
+        kEarthRadius * (sin_c > 0 ? std::atan2(sin_c, cos_c) / sin_c : 1);
+    return Vector3(static_cast<float>(scale * north),
+                   static_cast<float>(scale * east),
+                   home_geo_point.geo_point.altitude - geo_point.altitude);
+  }
+
   static float GetGeopotential(float altitude_km) {
     static constexpr float radius_km = kEarthRadius / 1000.0f;
     return radius_km * altitude_km / (radius_km + altitude_km);

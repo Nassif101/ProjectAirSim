@@ -335,7 +335,8 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
     const int64_t now = clock_->Micros();
     if (is_first_update_) {
       is_first_update_ = false;
-      stood_at_ = last_position_ = position;
+      stood_at_ = position.Z();
+      last_position_ = position;
       last_heading_ = heading;
       last_time_ = now;
     }
@@ -351,7 +352,10 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
     last_heading_ = heading;
     last_time_ = now;
 
-    if (speed > kMoving || GetDistance(position, stood_at_) > kAway)
+    // Only the height counts, because the rest of the position can drift while
+    // it stands there, if it comes from a GPS
+    if (was_moved && landed_) stood_at_ = position.Z();
+    if (speed > kMoving || std::abs(position.Z() - stood_at_) > kAway)
       has_left_ground_ = true;
 
     // A ship or a car that it stands on does not speed up downwards like this
@@ -422,7 +426,7 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
         landed_ = true;
         takenoff_ = false;
         has_left_ground_ = false;
-        stood_at_ = state_estimator_->GetPosition();
+        stood_at_ = state_estimator_->GetPosition().Z();
       }
     }
   }
@@ -503,7 +507,7 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
   int64_t last_time_;
   TReal last_sinking_;
   uint64_t falls_since_;
-  Axis3r stood_at_;  // before it left the ground
+  TReal stood_at_;  // height (down) before it left the ground
   bool has_left_ground_;
   uint64_t standing_since_;
   TReal asked_throttle_;

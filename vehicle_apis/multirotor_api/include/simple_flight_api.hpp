@@ -14,6 +14,7 @@
 #include "core_sim/runtime_components.hpp"
 #include "core_sim/service_method.hpp"
 #include "core_sim/transforms/transform_tree.hpp"
+#include "sensor_estimator.hpp"
 #include "simple_flight/AirSimSimpleFlightBoard.hpp"
 #include "simple_flight/AirSimSimpleFlightCommLink.hpp"
 #include "simple_flight/AirSimSimpleFlightEstimator.hpp"
@@ -178,6 +179,9 @@ class SimpleFlightApi : public VTOLFWApiBase {
   std::unique_ptr<AirSimSimpleFlightCommLink> comm_link_;
   std::unique_ptr<AirSimSimpleFlightEstimator> estimator_;
   std::unique_ptr<AirSimSimpleFlightEstimatorFW> estimator_fw_;
+  // Only if it flies on its sensors. Otherwise it knows the truth.
+  std::unique_ptr<SensorEstimator> sensor_estimator_;
+  const Kinematics* true_kinematics_ = nullptr;
   std::unique_ptr<simple_flight::IFirmware> firmware_;
   uint64_t millis_rc_input_last_update_ =
       0;                // Timestamp of when RC input was last received

@@ -70,6 +70,9 @@ void SimpleFlightApi::LoadSettings(const Robot& robot) {
     precise_control_ = false;
   }
 
+  if (simple_flight_api_settings_json.value("fly-on-sensors", false))
+    sensor_estimator_ = std::make_unique<SensorEstimator>(sim_robot_);
+
   // Get SimpleFlight parameters and store in map
   const json& params_json =
       simple_flight_api_settings_json.value("parameters", "{ }"_json);
@@ -167,11 +170,19 @@ void SimpleFlightApi::EndUpdate() {
 void SimpleFlightApi::Reset() { firmware_->Reset(); }
 
 void SimpleFlightApi::SetKinematics(const Kinematics* kinematics) {
+  true_kinematics_ = kinematics;
+  if (sensor_estimator_ != nullptr) {
+    sensor_estimator_->Start(*kinematics);
+    kinematics = &sensor_estimator_->GetKinematics();
+  }
   board_->SetGroundTruthKinematics(kinematics);
   estimator_->SetGroundTruthKinematics(kinematics);
 }
 
 void SimpleFlightApi::Update() {
+  if (sensor_estimator_ != nullptr)
+    sensor_estimator_->Update(*true_kinematics_);
+
   // The running move gives its commands here, so they come in the same steps in
   // every flight, however busy the computer is
   if (!GetCancelToken().RunInStep(kMaxTurn)) {
@@ -274,7 +285,8 @@ bool SimpleFlightApi::CanArm() const { return true; }
 
 ReadyState SimpleFlightApi::GetReadyState() const {
   ReadyState state;
-  state.ReadyVal = true;
+  state.ReadyVal = sensor_estimator_ == nullptr || sensor_estimator_->IsReady();
+  if (!state.ReadyVal) state.ReadyMessage = "The GPS has no position yet.";
   return state;
 }
 
@@ -564,7 +576,11 @@ LandedState SimpleFlightApi::GetLandedState() const {
 }
 
 GeoPoint SimpleFlightApi::GetGpsLocationEstimated() const {
-  return sim_robot_.GetEnvironment().env_info.geo_point;
+  const Environment& environment = sim_robot_.GetEnvironment();
+  if (sensor_estimator_ == nullptr) return environment.env_info.geo_point;
+  return EarthUtils::NedToGeodetic(
+      sensor_estimator_->GetKinematics().pose.position,
+      environment.home_geo_point);
 }
 
 float SimpleFlightApi::GetCommandPeriod() const {

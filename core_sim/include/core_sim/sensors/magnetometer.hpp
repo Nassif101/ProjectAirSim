@@ -58,6 +58,9 @@ class Magnetometer : public Sensor {
 
   const MagnetometerParams& GetMagnetometerSettings() const;
 
+  // The field at a place according to its reference (north, east, down, Gauss)
+  Vector3 GetReferenceField(const GeoPoint& geo_point) const;
+
   void BeginUpdate();
   void Update(const TimeNano, const TimeNano) override;
   MagnetometerMessage getOutput() const;

@@ -1,0 +1,315 @@
+// Copyright (C) 2026 IAMAI CONSULTING CORP
+// MIT License. All rights reserved.
+
+#include "sensor_estimator.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+#include "core_sim/error.hpp"
+
+namespace microsoft {
+namespace projectairsim {
+
+namespace {
+
+using Vector = NavigationFilter::Vector;
+using Rotation = NavigationFilter::Rotation;
+
+constexpr double kDegrees = M_PI / 180;
+constexpr double kMetersPerPascal = 0.0832;  // At sea level
+constexpr int k3dFix = 3;
+
+// The filter expects at least this much noise (standard deviations), because it
+// does not know everything about the sensors and the flight
+constexpr double kGpsNoise = 0.01;              // m
+constexpr double kGpsSpeedNoise = 0.02;         // m/s
+constexpr double kBarometerNoise = 0.05;        // m
+constexpr double kHeadingNoise = 2 * kDegrees;  // for each reading
+constexpr double kRestNoise = 0.01;             // m/s, for each step
+
+// A fix changes the position over this time instead of at once. Otherwise it
+// would look as if the robot jumped.
+constexpr double kBlendTime = 0.25;  // s
+constexpr double kFarOff = 1;        // m, then it jumps after all
+
+// The motors shake the IMU, and that should not make the controllers nervous.
+// They get the turn rate without what is faster than this, as in PX4. A turn to
+// another heading takes the most power for the least effect and is slow anyway.
+constexpr double kTurnRateCutoff[] = {40, 40, 10};  // Hz
+
+// What the IMU does not feel is told to the filter if it is more than this
+constexpr float kUnfeltSpeed = 0.05f;           // m/s
+constexpr double kUnfeltTurn = 0.5 * kDegrees;  // rad
+constexpr float kJump = 0.1f;                   // m, was put somewhere else
+
+// It rests if it is slower than this for a while
+constexpr float kRestSpeed = 0.001f;  // m/s
+constexpr TimeNano kRestTime = 200'000'000;
+
+// How far something with this standard deviation wanders in the first second,
+// if it changes over `time_constant` seconds
+double GetWalk(double sigma, double time_constant) {
+  return sigma * std::sqrt(2 / std::max(time_constant, 1.0));
+}
+
+double GetWorst(const Vector3& bias, double sigma) {
+  return std::hypot(bias.cwiseAbs().maxCoeff(), sigma);
+}
+
+Rotation ToRotation(const Vector& turn) {
+  const double angle = turn.norm();
+  if (angle == 0) return Rotation::Identity();
+  return Rotation(Eigen::AngleAxisd(angle, turn / angle));
+}
+
+}  // namespace
+
+SensorEstimator::SensorEstimator(const Robot& robot)
+    : robot_(robot), filter_(NavigationFilter::Errors()) {
+  for (const auto& sensor_ref : robot.GetSensors()) {
+    const Sensor& sensor = sensor_ref.get();
+    if (!sensor.IsEnabled()) continue;
+    // The first one of each kind
+    if (sensor.GetType() == SensorType::kImu && imu_ == nullptr)
+      imu_ = static_cast<const Imu*>(&sensor);
+    else if (sensor.GetType() == SensorType::kGps && gps_ == nullptr)
+      gps_ = static_cast<const Gps*>(&sensor);
+    else if (sensor.GetType() == SensorType::kBarometer &&
+             barometer_ == nullptr)
+      barometer_ = static_cast<const Barometer*>(&sensor);
+    else if (sensor.GetType() == SensorType::kMagnetometer &&
+             magnetometer_ == nullptr)
+      magnetometer_ = static_cast<const Magnetometer*>(&sensor);
+  }
+  if (imu_ == nullptr || gps_ == nullptr) {
+    throw Error("'fly-on-sensors' needs an IMU and a GPS, but robot '" +
+                robot.GetID() + "' has no enabled " +
+                (imu_ == nullptr ? "IMU" : "GPS") + " in its 'sensors'.");
+  }
+  filter_ = NavigationFilter(GetErrors());
+}
+
+NavigationFilter::Errors SensorEstimator::GetErrors() const {
+  NavigationFilter::Errors errors;
+  const auto at_least = [](double& error, double setting) {
+    error = std::max(error, setting);
+  };
+  const auto& accelerometer = imu_->GetImuSettings().accelerometer;
+  at_least(errors.acceleration_noise, accelerometer.velocity_random_walk);
+  at_least(
+      errors.acceleration_bias,
+      GetWorst(accelerometer.turn_on_bias, accelerometer.turn_on_bias_sigma));
+  at_least(errors.acceleration_bias_walk,
+           accelerometer.bias_stability / std::sqrt(accelerometer.tau));
+  const auto& gyro = imu_->GetImuSettings().gyro;
+  at_least(errors.turn_rate_noise, gyro.angle_random_walk);
+  at_least(errors.turn_rate_bias,
+           GetWorst(gyro.turn_on_bias, gyro.turn_on_bias_sigma));
+  at_least(errors.turn_rate_bias_walk,
+           gyro.bias_stability / std::sqrt(gyro.tau));
+
+  const auto& gps = gps_->GetGpsSettings();
+  at_least(errors.gps_walk, GetWalk(gps.horizontal_drift_sigma,
+                                    gps.horizontal_drift_time_constant));
+  errors.gps_height_drift = gps.vertical_drift_sigma;
+  errors.gps_height_drift_time = gps.vertical_drift_time_constant;
+  errors.longest_delay = gps.update_latency + 0.1;
+
+  if (barometer_ != nullptr) {
+    const auto& barometer = barometer_->GetBarometerSettings();
+    at_least(errors.barometer_walk,
+             GetWalk(barometer.pressure_factor_sigma *
+                         EarthUtils::kSeaLevelPressure * kMetersPerPascal,
+                     barometer.pressure_factor_tau));
+  }
+  return errors;
+}
+
+void SensorEstimator::Start(const Kinematics& truth) {
+  now_ = SimClock::Get()->NowSimNanos();
+  start_time_ = moved_at_ = now_;
+  last_truth_ = truth;
+
+  NavigationFilter::State state;
+  state.position = truth.pose.position.cast<double>();
+  state.velocity = truth.twist.linear.cast<double>();
+  state.acceleration = truth.accels.linear.cast<double>();
+  state.orientation = truth.pose.orientation.cast<double>().normalized();
+  state.angular_velocity = truth.twist.angular.cast<double>();
+  filter_.Start(now_, state);
+  turn_rate_ = state.angular_velocity;
+  turn_rate_change_.setZero();
+
+  if (magnetometer_ != nullptr) {
+    const Vector3 field = magnetometer_->GetReferenceField(
+        robot_.GetEnvironment().env_info.geo_point);
+    magnetic_heading_ = std::atan2(field.y(), field.x());
+    const auto& settings = magnetometer_->GetMagnetometerSettings();
+    const double noise =
+        GetWorst(settings.noise_bias, settings.noise_sigma.maxCoeff());
+    compass_noise_ =
+        std::max(kHeadingNoise, noise / std::hypot(field.x(), field.y()));
+  }
+  WriteEstimate(true);
+}
+
+void SensorEstimator::Update(const Kinematics& truth) {
+  const TimeNano now = SimClock::Get()->NowSimNanos();
+  if (now <= now_) return;
+  step_ = now - now_;
+  now_ = now;
+
+  const float dt = step_ * 1e-9f;
+  const Vector3 way = (last_truth_.twist.linear + truth.twist.linear) / 2 * dt;
+  if ((truth.pose.position - last_truth_.pose.position - way).norm() > kJump)
+    Start(truth);
+  else
+    AddUnfeltMotion(truth);
+  last_truth_ = truth;
+
+  ReadImu();
+  ReadGps();
+  if (barometer_ != nullptr) ReadBarometer();
+  if (magnetometer_ != nullptr) ReadMagnetometer();
+  NoticeRest(truth);
+  WriteEstimate(false);
+}
+
+// The physics stops a robot within one step when it touches the ground or hits
+// something, and on the ground it also makes it level at once. The simulated
+// IMU does not feel that, but a real one would.
+void SensorEstimator::AddUnfeltMotion(const Kinematics& truth) {
+  const float dt = step_ * 1e-9f;
+  const Vector3 change =
+      truth.twist.linear - last_truth_.twist.linear - truth.accels.linear * dt;
+  const Rotation felt =
+      last_truth_.pose.orientation.cast<double>() *
+      ToRotation(truth.twist.angular.cast<double>() * static_cast<double>(dt));
+  const Rotation turn =
+      felt.conjugate() * truth.pose.orientation.cast<double>();
+  if (change.norm() > kUnfeltSpeed ||
+      turn.angularDistance(Rotation::Identity()) > kUnfeltTurn)
+    filter_.AddUnfeltMotion(change.cast<double>(), turn);
+}
+
+void SensorEstimator::ReadImu() {
+  const ImuMessage reading = imu_->getOutput();
+  if (reading.GetTimeStamp() == last_imu_time_) return;
+  last_imu_time_ = reading.GetTimeStamp();
+
+  // It comes out in the first step after its latency
+  const double latency = imu_->GetImuSettings().update_latency * 1e9;
+  const TimeNano measured =
+      last_imu_time_ -
+      static_cast<TimeNano>(std::ceil(latency / step_ - 1e-3)) * step_;
+  filter_.AddMotion(measured, reading.GetLinearAcceleration().cast<double>(),
+                    reading.GetAngularVelocity().cast<double>());
+  if (measured > last_turn_time_) {
+    SmoothTurnRate(filter_.GetState(measured).angular_velocity,
+                   (measured - last_turn_time_) * 1e-9);
+    last_turn_time_ = measured;
+  }
+
+  if (magnetometer_ == nullptr) {
+    const Rotation error = reading.GetOrientation().cast<double>() *
+                           filter_.GetState(measured).orientation.conjugate();
+    const Eigen::AngleAxisd turn(error);
+    filter_.AddHeadingError(
+        turn.angle() * turn.axis().z(),
+        std::max<double>(kHeadingNoise,
+                         imu_->GetImuSettings().orientation.heading_error));
+  }
+}
+
+// A Butterworth filter of second order. This is what it does while the turn
+// rate stays the same for `dt` seconds.
+void SensorEstimator::SmoothTurnRate(const Vector& turn_rate, double dt) {
+  for (int axis = 0; axis < 3; ++axis) {
+    const double speed = std::sqrt(2) * M_PI * kTurnRateCutoff[axis];  // rad/s
+    const double fading = std::exp(-speed * dt);
+    const double cosine = std::cos(speed * dt), sine = std::sin(speed * dt);
+    const double off = turn_rate_[axis] - turn_rate[axis];
+    const double change = turn_rate_change_[axis] / speed;
+    turn_rate_[axis] =
+        turn_rate[axis] + fading * (off * (cosine + sine) + change * sine);
+    turn_rate_change_[axis] =
+        fading * speed * (change * (cosine - sine) - 2 * sine * off);
+  }
+}
+
+void SensorEstimator::ReadGps() {
+  const GpsMessage fix = gps_->getOutput();
+  if (fix.GetTimeStamp() == last_gps_time_) return;
+  last_gps_time_ = fix.GetTimeStamp();
+  const TimeNano measured =
+      static_cast<TimeNano>(fix.GetTimeUtcMillis()) * 1'000'000;
+  if (fix.GetFixType() < k3dFix || measured < start_time_) return;
+
+  const auto& settings = gps_->GetGpsSettings();
+  const Vector position =
+      EarthUtils::GeodeticToNed(fix.GetGeoPoint(),
+                                robot_.GetEnvironment().home_geo_point)
+          .cast<double>();
+  filter_.AddGpsPosition(
+      measured, position.x(), position.y(),
+      std::max<double>(kGpsNoise, settings.horizontal_noise_sigma));
+  filter_.AddGpsHeight(
+      measured, position.z(),
+      std::max<double>(kGpsNoise, settings.vertical_noise_sigma));
+  filter_.AddVelocity(
+      measured, fix.GetVelocity().cast<double>(),
+      std::max<double>(kGpsSpeedNoise, settings.velocity_noise_sigma));
+  is_ready_ = true;
+}
+
+void SensorEstimator::ReadBarometer() {
+  const double noise =
+      barometer_->GetBarometerSettings().uncorrelated_noise_sigma;
+  filter_.AddBarometerHeight(
+      now_, -barometer_->getOutput().GetAltitude(),
+      std::max(kBarometerNoise, noise * kMetersPerPascal));
+}
+
+void SensorEstimator::ReadMagnetometer() {
+  const auto& mount = magnetometer_->GetMagnetometerSettings().origin_setting;
+  const Vector3 field =
+      mount.rotation_ * magnetometer_->getOutput().GetMagneticFieldBody();
+  // Along north and east, if the estimated orientation is right
+  const Vector seen = filter_.GetState(now_).orientation * field.cast<double>();
+  const double error = std::remainder(
+      magnetic_heading_ - std::atan2(seen.y(), seen.x()), 2 * M_PI);
+  filter_.AddHeadingError(error, compass_noise_);
+}
+
+// Real flight controllers notice that they rest on the ground because nothing
+// moves them, while in flight there is always some shaking. The simulated IMU
+// feels no difference between standing and a calm hover.
+void SensorEstimator::NoticeRest(const Kinematics& truth) {
+  if (truth.twist.linear.norm() > kRestSpeed) moved_at_ = now_;
+  if (now_ - moved_at_ >= kRestTime)
+    filter_.AddVelocity(now_, Vector::Zero(), kRestNoise);
+}
+
+void SensorEstimator::WriteEstimate(bool jumps) {
+  const NavigationFilter::State last = state_;
+  state_ = filter_.GetState(now_);
+  if (!jumps) {
+    const double dt = step_ * 1e-9;
+    const Vector expected =
+        last.position + (last.velocity + state_.velocity) / 2 * dt;
+    const Vector correction = state_.position - expected;
+    if (correction.norm() < kFarOff)
+      state_.position = expected + std::min(dt / kBlendTime, 1.0) * correction;
+  }
+
+  estimate_.pose.position = state_.position.cast<float>();
+  estimate_.pose.orientation = state_.orientation.cast<float>();
+  estimate_.twist.linear = state_.velocity.cast<float>();
+  estimate_.twist.angular = turn_rate_.cast<float>();
+  estimate_.accels.linear = state_.acceleration.cast<float>();
+  estimate_.accels.angular = Vector3::Zero();  // No sensor tells it
+}
+
+}  // namespace projectairsim
+}  // namespace microsoft
