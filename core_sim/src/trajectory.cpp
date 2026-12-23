@@ -5,6 +5,7 @@
 
 #include "core_sim/trajectory.hpp"
 
+#include <algorithm>
 #include <memory>
 
 #include "actor_impl.hpp"
@@ -171,10 +172,11 @@ void Trajectory::Impl::KinematicsUpdate(TimeSec curr_time,
   // In between, kinematics is calculated by interpolating between the two
   // relevant values.
   if (curr_time >= time_sec_.front() && curr_time <= time_sec_.back()) {
-    auto lower_index =
+    auto upper_index =
         std::lower_bound(time_sec_.begin(), time_sec_.end(), curr_time);
-    lower = lower_index - time_sec_.begin() - 1;
-    upper = lower + 1;
+    upper = upper_index - time_sec_.begin();
+    // There is no waypoint before the first one
+    lower = std::max(upper - 1, 0);
 
     float x = Interpolate(time_sec_, pose_x_, upper, lower, curr_time) +
               traj_kinematics.traj_params.x_offset;
