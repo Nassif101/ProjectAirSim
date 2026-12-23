@@ -6,11 +6,9 @@
 #ifndef SAMPLES_PROJECTAIRSIM_RUNTIME_GROUND_COLLISION_HOST_HPP_
 #define SAMPLES_PROJECTAIRSIM_RUNTIME_GROUND_COLLISION_HOST_HPP_
 
-#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -40,6 +38,11 @@ class GroundCollisionHost {
   void LoadScene(Scene& scene);
   void UnloadScene();
 
+  // Finds out which robots touch the ground where they are now. It has to run
+  // in the thread of the simulation, before and after each physics step, so
+  // that the same flight always touches the ground in the same step.
+  void UpdateCollisions();
+
  private:
   struct ContactProbe {
     std::string name;
@@ -63,19 +66,13 @@ class GroundCollisionHost {
       Robot& robot, TransformTree& transform_tree) const;
   void QueueKinematics(RobotCollisionModel& model, const Kinematics& kinematics,
                        TimeNano time_stamp);
-  void StartWorker();
-  void StopWorker();
-  void WorkerLoop();
   void UpdateCollision(RobotCollisionModel& model, const Kinematics& kinematics,
                        TimeNano time_stamp) const;
 
   Settings settings_;
   std::vector<std::unique_ptr<RobotCollisionModel>> robot_models_;
   std::mutex pending_mutex_;
-  std::condition_variable pending_condition_;
   std::unordered_map<RobotCollisionModel*, PendingKinematics> pending_updates_;
-  std::thread worker_;
-  bool stop_worker_ = false;
 };
 
 }  // namespace projectairsim

@@ -274,22 +274,15 @@ TEST(MatlabPhysicsBody, RuntimeGroundContactReachesPhysicsInput) {
     projectairsim::TestMatlabPhysicsBody body(robot);
     projectairsim::Kinematics kinematics;
     kinematics.pose.position = {0.0f, 0.0f, 0.0f};
-    auto wait_for_contact = [&](bool has_collided, TimeNano time_stamp) {
-      const auto deadline =
-          std::chrono::steady_clock::now() + std::chrono::seconds(2);
-      while (std::chrono::steady_clock::now() < deadline) {
-        body.ReadRobotData();
-        if (body.collision_info_.has_collided == has_collided &&
-            (!has_collided || body.collision_info_.time_stamp == time_stamp)) {
-          return true;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      }
-      return false;
+    auto has_contact = [&]() {
+      host.UpdateCollisions();
+      body.ReadRobotData();
+      return body.collision_info_.has_collided;
     };
 
     robot.UpdateKinematics(kinematics, 100);
-    ASSERT_TRUE(wait_for_contact(true, 100));
+    ASSERT_TRUE(has_contact());
+    EXPECT_EQ(body.collision_info_.time_stamp, 100);
     EXPECT_FLOAT_EQ(body.collision_info_.normal.z(), -1.0f);
     EXPECT_FLOAT_EQ(body.collision_info_.impact_point.z(), 0.0f);
     EXPECT_GT(body.collision_info_.penetration_depth, 0.0f);
@@ -303,11 +296,12 @@ TEST(MatlabPhysicsBody, RuntimeGroundContactReachesPhysicsInput) {
 
     kinematics.pose.position.z() = -10.0f;
     robot.UpdateKinematics(kinematics, 200);
-    ASSERT_TRUE(wait_for_contact(false, 200));
+    ASSERT_FALSE(has_contact());
 
     kinematics.pose.position.z() = 0.0f;
     robot.UpdateKinematics(kinematics, 300);
-    ASSERT_TRUE(wait_for_contact(true, 300));
+    ASSERT_TRUE(has_contact());
+    EXPECT_EQ(body.collision_info_.time_stamp, 300);
     EXPECT_FLOAT_EQ(body.collision_info_.normal.z(), -1.0f);
     EXPECT_FLOAT_EQ(body.collision_info_.impact_point.z(), 0.0f);
     EXPECT_GT(body.collision_info_.penetration_depth, 0.0f);

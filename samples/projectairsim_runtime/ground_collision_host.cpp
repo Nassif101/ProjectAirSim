@@ -46,10 +46,8 @@ void GroundCollisionHost::LoadScene(Scene& scene) {
     robot_models_.push_back(BuildRobotModel(robot, *scene.GetTransformTree()));
   }
 
-  StartWorker();
-
   // Like Unreal, the kinematics callback only copies the new state. Collision
-  // evaluation happens outside Robot's update mutex in the host worker.
+  // evaluation happens outside Robot's update mutex in UpdateCollisions().
   for (auto& model : robot_models_) {
     auto* model_ptr = model.get();
     model->robot->SetCallbackKinematicsUpdated(
@@ -69,7 +67,7 @@ void GroundCollisionHost::UnloadScene() {
       model->robot->SetCallbackKinematicsUpdated(Robot::KinematicsCallback());
     }
   }
-  StopWorker();
+  pending_updates_.clear();
   robot_models_.clear();
 }
 
@@ -133,48 +131,18 @@ GroundCollisionHost::BuildRobotModel(Robot& robot,
 void GroundCollisionHost::QueueKinematics(RobotCollisionModel& model,
                                           const Kinematics& kinematics,
                                           TimeNano time_stamp) {
-  {
-    std::lock_guard<std::mutex> lock(pending_mutex_);
-    if (stop_worker_) return;
-    pending_updates_[&model] = PendingKinematics{kinematics, time_stamp};
-  }
-  pending_condition_.notify_one();
+  std::lock_guard<std::mutex> lock(pending_mutex_);
+  pending_updates_[&model] = PendingKinematics{kinematics, time_stamp};
 }
 
-void GroundCollisionHost::StartWorker() {
-  if (worker_.joinable()) return;
+void GroundCollisionHost::UpdateCollisions() {
+  std::unordered_map<RobotCollisionModel*, PendingKinematics> updates;
   {
     std::lock_guard<std::mutex> lock(pending_mutex_);
-    stop_worker_ = false;
-    pending_updates_.clear();
+    updates.swap(pending_updates_);
   }
-  worker_ = std::thread(&GroundCollisionHost::WorkerLoop, this);
-}
-
-void GroundCollisionHost::StopWorker() {
-  {
-    std::lock_guard<std::mutex> lock(pending_mutex_);
-    stop_worker_ = true;
-    pending_updates_.clear();
-  }
-  pending_condition_.notify_all();
-  if (worker_.joinable()) worker_.join();
-}
-
-void GroundCollisionHost::WorkerLoop() {
-  while (true) {
-    std::unordered_map<RobotCollisionModel*, PendingKinematics> updates;
-    {
-      std::unique_lock<std::mutex> lock(pending_mutex_);
-      pending_condition_.wait(
-          lock, [this] { return stop_worker_ || !pending_updates_.empty(); });
-      if (stop_worker_) return;
-      updates.swap(pending_updates_);
-    }
-
-    for (const auto& [model, update] : updates) {
-      UpdateCollision(*model, update.kinematics, update.time_stamp);
-    }
+  for (const auto& [model, update] : updates) {
+    UpdateCollision(*model, update.kinematics, update.time_stamp);
   }
 }
 
