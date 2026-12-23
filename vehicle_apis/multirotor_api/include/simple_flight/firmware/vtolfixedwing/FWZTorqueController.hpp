@@ -65,7 +65,7 @@ class FWZTorqueController : public IAxisController {
     // re-create axis controllers if goal mode was changed since last time
     if (goal_mode[IAxisController::kXRoll] !=
             last_goal_mode_[IAxisController::kXRoll] ||
-        params_->gains_changed == true) {
+        params_->HaveGainsChanged(seen_gains_)) {
       axis_controllers_[IAxisController::kXRoll].reset();
 
       switch (goal_mode[IAxisController::kXRoll]) {
@@ -166,6 +166,7 @@ class FWZTorqueController : public IAxisController {
   FixedGoal fixed_goal_;     // Goal when there's no controller otherwise
   const IGoal* goal_;        // External goals
   GoalMode last_goal_mode_;  // Previous goal modes
+  int seen_gains_ = 0;       // see Params::HaveGainsChanged()
   Axis4r last_goal_val_;     // Previous goal values
   TReal output_;             // Our current output
   Params* params_;           // External parameters

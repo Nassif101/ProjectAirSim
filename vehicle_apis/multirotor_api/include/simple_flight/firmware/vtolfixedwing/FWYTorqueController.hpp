@@ -86,10 +86,10 @@ class FWYTorqueController : public IAxisController, private IGoal {
                                            state_estimator_);
     }
 
+    const bool gains_changed = params_->HaveGainsChanged(seen_gains_);
     // re-create axis controllers if goal mode was changed since last time
     for (int axis = 0, caxis = Axis4r::AxisCount(); axis < caxis; ++axis) {
-      if (goal_mode[axis] != last_goal_mode_[axis] ||
-          params_->gains_changed == true) {
+      if (goal_mode[axis] != last_goal_mode_[axis] || gains_changed) {
         axis_controllers_[axis].reset(nullptr);
         fwangle_controllers_[axis].reset(nullptr);
 
@@ -253,6 +253,7 @@ class FWYTorqueController : public IAxisController, private IGoal {
   GoalMode goal_mode_child_;  // Goal modes for angle_level_controller_
   Axis4r goal_value_child_;   // Goal values for angle_level_controller_
   GoalMode last_goal_mode_;   // Previous goal modes
+  int seen_gains_ = 0;        // see Params::HaveGainsChanged()
   Axis4r last_goal_val_;      // Previous goal values
   TReal output_;              // Our current output
   std::unique_ptr<AngleLevelControllerFW>

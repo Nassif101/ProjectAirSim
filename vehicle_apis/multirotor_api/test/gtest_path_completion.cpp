@@ -61,6 +61,34 @@ class PathFollower : public projectairsim::SimpleFlightApi {
   ManualClock& clock_;
 };
 
+// Runs the real controller of a drone that is held in place in the air
+class HeldDrone : public projectairsim::SimpleFlightApi {
+ public:
+  HeldDrone(const projectairsim::Robot& robot, ManualClock& clock)
+      : SimpleFlightApi(robot, nullptr), clock_(clock) {
+    BeginUpdate();
+    SetKinematics(&state_);
+    EnableApiControl();
+    Arm(0);
+  }
+  ~HeldDrone() { EndUpdate(); }
+
+  // Power of the first rotor, 0 to 1, after it has tried to climb at 0.05 m/s
+  // for this many more steps
+  float Climb(int steps) {
+    for (int i = 0; i < steps; ++i) {
+      CommandVelocity(0, 0, -0.05f, true, 0);
+      clock_.now += 3'000'000;
+      Update();
+    }
+    return GetControlSignals(0).at(0);
+  }
+
+ private:
+  projectairsim::Kinematics state_{};
+  ManualClock& clock_;
+};
+
 class PathCompletion : public ::testing::Test {
  protected:
   void SetUp() override { projectairsim::SimClock::Get(clock); }
@@ -100,4 +128,18 @@ TEST_F(PathCompletion, CancelledTakeoffDoesNotReportSuccess) {
   EXPECT_EQ(api.commands, 5);
   EXPECT_LT(clock->now, 1'000'000'000);
 }
+
+using SimpleFlightGains = PathCompletion;
+
+TEST_F(SimpleFlightGains, KeepWorkingAfterTheyWereChanged) {
+  HeldDrone drone(robot, *clock);
+  drone.Climb(300);
+  // For along, across and down: the push for a speed error, and the one that
+  // grows as long as there is an error
+  drone.SetVelocityControllerGains({0.2f, 0.2f, 4}, {0, 0, 4}, {0, 0, 0});
+  const float at_first = drone.Climb(1);
+  EXPECT_NEAR(at_first, 0.5f * (1 + 4 * 0.05f), 0.005f);
+  EXPECT_GT(drone.Climb(300), at_first + 0.05f);
+}
+
 }  // namespace
