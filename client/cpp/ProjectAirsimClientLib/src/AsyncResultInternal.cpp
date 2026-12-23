@@ -79,8 +79,8 @@ Status AsyncResultProviderMessageConverter::Wait(void) {
     ResponseMessage rm;
 
     rm.Deserialize(message);
+    auto json_result = rm.GetResult();
     if (rm.GetErrorCode() != 0) {
-      auto json_result = rm.GetResult();
       json json_message = json_result["message"];
 
       if (json_message.is_string())
@@ -88,6 +88,10 @@ Status AsyncResultProviderMessageConverter::Wait(void) {
                           static_cast<std::string>(json_message).c_str());
 
       status = Status::RejectedByServer;
+    } else if (json_result.is_boolean() && !json_result.get<bool>()) {
+      // The vehicle tells whether it finished the move. It does not when the
+      // time runs out or another move takes over.
+      status = Status::Failed;
     }
 
     return (status);

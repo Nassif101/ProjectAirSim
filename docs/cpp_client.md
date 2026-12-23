@@ -272,7 +272,9 @@ int main() {
 ## Async operations
 
 Movement APIs return `AsyncResult`. Call `Wait()` to block until the operation is
-complete and retrieve its `Status`.
+complete and retrieve its `Status`. The status is `Status::OK` if the vehicle
+finished the move, and `Status::Failed` if it did not, for example because the
+time ran out or another move took over.
 
 ```cpp
 auto takeoff = drone->TakeoffAsync();
