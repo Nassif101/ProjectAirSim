@@ -1666,6 +1666,39 @@ def test_get_kinematics(client):
 
 
 @pytest.mark.runtime
+def test_kinematics_topics(client):
+    world = World(client, "scene_test_drone.jsonc", 1)
+    drone = Drone(client, world, "Drone1")
+    actual, estimated = [], []
+    client.subscribe(
+        drone.robot_info["actual_kinematics"], lambda _, msg: actual.append(msg)
+    )
+    client.subscribe(
+        drone.robot_info["estimated_kinematics"], lambda _, msg: estimated.append(msg)
+    )
+    drone.enable_api_control()
+    drone.arm()
+
+    async def climb():
+        move = await drone.move_by_velocity_async(
+            v_north=0.0, v_east=0.0, v_down=-2.0, duration=2.0
+        )
+        await move
+
+    asyncio.run(climb())
+    client.unsubscribe_all()
+
+    for messages in (actual, estimated):
+        times = [msg["time_stamp"] for msg in messages]
+        assert len(times) > 100
+        assert times == sorted(set(times))
+        start = messages[0]["kinematics"]
+        climbing = messages[len(messages) * 3 // 4]["kinematics"]
+        assert climbing["twist"]["linear"]["z"] == pytest.approx(-2.0, abs=0.5)
+        assert climbing["pose"]["position"]["z"] < start["pose"]["position"]["z"]
+
+
+@pytest.mark.runtime
 def test_set_kinematics(client):
     try:
         world = World(client, "scene_test_drone.jsonc", 1)

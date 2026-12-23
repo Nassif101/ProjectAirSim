@@ -49,6 +49,13 @@ class IController : public IRuntimeComponent {
  public:
   virtual void SetKinematics(const Kinematics* kinematics) = 0;
 
+  // Where the vehicle is and how it moves according to the controller itself,
+  // which can differ from the truth. Returns false if the controller has no
+  // such estimate (yet).
+  virtual bool GetEstimatedKinematics(Kinematics* kinematics) const {
+    return false;
+  }
+
   // TODO: Should this be in the base IRuntimeComponent?
   virtual void Update() = 0;
 

@@ -72,6 +72,7 @@ class SimpleDriveApi : public AckermannApiBase {
   void EndUpdate(void) override;
   void Reset(void) override;
   void SetKinematics(const Kinematics* kinematics) override;
+  bool GetEstimatedKinematics(Kinematics* kinematics) const override;
   void Update(void) override;
   int GetControlSignalIndex(const std::string& actuator_id) override;
   int GetControlSignalIndex(const std::string& actuator_id,
