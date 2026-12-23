@@ -297,6 +297,19 @@ class MultirotorApiBase : public IController,
                                  float min_factor = 30) const;
   virtual float GetObsAvoidanceVelocity(float risk_dist,
                                         float max_obs_avoidance_vel) const;
+  // True if the flight controller holds a position exactly, also after the last
+  // command. Moves then keep the height of their path and stay at its end.
+  virtual bool CanHoldPosition() const { return false; }
+  // For such controllers: how fast to fly at this distance from the end of a
+  // path (m), so that the drone comes to a stop there. The end is `down` meters
+  // lower than the drone.
+  virtual float GetApproachVelocity(float distance, float down) const {
+    return MathUtils::Max<float>();
+  }
+  // The same for turning to a heading, in rad/s at this angle from it (rad)
+  virtual float GetApproachYawRate(float angle) const {
+    return MathUtils::Max<float>();
+  }
 
   // below methods gets called by default implementations of move-related
   // commands that would use a long running loop. These can be used by derived

@@ -11,11 +11,13 @@
 
 #include <mutex>
 
+#include "core_sim/actuators/rotor.hpp"
 #include "core_sim/message/flight_control_rc_input_message.hpp"
 #include "core_sim/message/flight_control_setpoint_message.hpp"
 #include "core_sim/transforms/transform_tree.hpp"
 #include "core_sim/transforms/transform_utils.hpp"
 #include "json.hpp"
+#include "simple_flight/firmware/SimpleFlightCommonUtils.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -54,6 +56,16 @@ void SimpleFlightApi::LoadSettings(const Robot& robot) {
   const json& simple_flight_api_settings_json =
       controller_settings_json.value("simple-flight-api-settings", "{ }"_json);
 
+  precise_control_ =
+      simple_flight_api_settings_json.value("precise-control", false);
+  if (precise_control_ && vehicle_kind_ != VehicleKind::Multirotor) {
+    robot.GetLogger().LogWarning(
+        GetControllerName(),
+        "'precise-control' only works for multirotors, ignoring it for '%s'.",
+        airframe_setup.c_str());
+    precise_control_ = false;
+  }
+
   // Get SimpleFlight parameters and store in map
   const json& params_json =
       simple_flight_api_settings_json.value("parameters", "{ }"_json);
@@ -86,6 +98,18 @@ void SimpleFlightApi::BeginUpdate() {
 
   params_.reset(new simple_flight::Params);
   params_->motor.motor_count = num_motors_;
+  if (precise_control_) {
+    // It needs to know the limits. They are loaded again below, together with
+    // the gains, because gains in the settings come first.
+    params_->LoadParams(params_map_);
+    const float turning_power = GetTurningPower();
+    const float hover_throttle = GetHoverThrottle();
+    if (turning_power > 0 && hover_throttle > 0)
+      params_->UsePreciseControl(turning_power, hover_throttle,
+                                 GetTurningDrag(hover_throttle));
+    else
+      params_->UsePreciseControl();
+  }
 
   if (!params_map_.empty()) {
     params_->LoadParams(params_map_);
@@ -532,6 +556,101 @@ float SimpleFlightApi::GetTakeoffZ() const {
 float SimpleFlightApi::GetDistanceAccuracy() const {
   return 0.5f;  // measured in simulator by firing commands "MoveToLocation -x 0
                 // -y 0" multiple times and looking at distance traveled
+}
+
+float SimpleFlightApi::GetApproachVelocity(float distance, float down) const {
+  // Near the end as fast as the position controller, which takes over there
+  const float gain = params_->position_pid.p.X() *
+                     params_->velocity_pid.max_limit.X();  // m/s for each m
+  // Before that it brakes with half of the lean it may use. The other half is
+  // left for wind.
+  const auto& max_lean = params_->angle_level_pid.max_limit;
+  const float lean = std::min({max_lean.Roll(), max_lean.Pitch(), 1.0f});
+  float braking = std::tan(lean) / 2;  // in g
+  if (down > 0) {
+    // On the way down it brakes with the thrust that its weight leaves over. A
+    // quarter of it stays in reserve.
+    const float upwards =
+        0.75f * std::max(1 / params_->hover_throttle - 1, 0.02f);
+    braking = std::min(braking, upwards * std::max(distance / down, 1.0f));
+  }
+  return simple_flight::GetApproachSpeed(distance, gain,
+                                         EarthUtils::kGravity * braking);
+}
+
+float SimpleFlightApi::GetApproachYawRate(float angle) const {
+  return simple_flight::AngleLevelController::GetApproachYawRate(
+      angle, *params_, estimator_->GetAngles());
+}
+
+float SimpleFlightApi::GetAirDensityRatio() const {
+  const float ratio = sim_robot_.GetEnvironment().env_info.air_density /
+                      EarthUtils::kSeaLevelAirDensity;
+  return ratio > 0 ? ratio : 1;
+}
+
+float SimpleFlightApi::GetHoverThrottle() const {
+  float thrust = 0;
+  for (const auto& actuator_ref : sim_robot_.GetActuators()) {
+    const Actuator& actuator = actuator_ref.get();
+    if (actuator.GetType() == ActuatorType::kRotor)
+      thrust +=
+          static_cast<const Rotor&>(actuator).GetRotorSettings().max_thrust;
+  }
+  thrust *= GetAirDensityRatio();
+
+  float mass = 0;
+  for (const auto& link : sim_robot_.GetLinks())
+    mass += link.GetInertial().GetMass();
+  return thrust > 0 ? mass * EarthUtils::kGravity / thrust : 0;
+}
+
+float SimpleFlightApi::GetTurningPower() const {
+  float torque = 0;
+  for (const auto& actuator_ref : sim_robot_.GetActuators()) {
+    const Actuator& actuator = actuator_ref.get();
+    if (actuator.GetType() == ActuatorType::kRotor)
+      torque +=
+          static_cast<const Rotor&>(actuator).GetRotorSettings().max_torque;
+  }
+
+  // The same as FastPhysicsBody::CalculateInertia()
+  float inertia = 0;
+  const auto& links = sim_robot_.GetLinks();
+  for (const auto& link : links) {
+    const auto& inertial = link.GetInertial();
+    Pose pose;
+    if (&link != &links.front() && psim_transformtree_ != nullptr)
+      psim_transformtree_->Convert(pose, link, sim_robot_, &pose);
+    inertia += inertial.GetInertia()(2, 2) +
+               inertial.GetMass() * pose.position.head<2>().squaredNorm();
+  }
+  return inertia > 0 ? torque * GetAirDensityRatio() / inertia : 0;
+}
+
+float SimpleFlightApi::GetTurningDrag(float hover_throttle) const {
+  // Turning at 1 rad/s moves the rotors sideways through the air. In thin air
+  // that takes less, but then the rotors also turn the drone less strongly.
+  const Vector3 turning(0, 0, 1);
+  float drag = 0, torque = 0;
+  for (const auto& actuator_ref : sim_robot_.GetActuators()) {
+    const Actuator& actuator = actuator_ref.get();
+    if (actuator.GetType() != ActuatorType::kRotor) continue;
+    const Rotor& rotor = static_cast<const Rotor&>(actuator);
+    const RotorSetting& settings = rotor.GetRotorSettings();
+    Pose pose;
+    if (psim_transformtree_ != nullptr)
+      psim_transformtree_->Convert(pose, rotor, sim_robot_, &pose);
+    // The thrust grows with the square of the speed
+    const float speed = settings.max_rpm * 2 * static_cast<float>(M_PI) / 60 *
+                        std::sqrt(std::min(hover_throttle, 1.0f));
+    const Vector3 force = settings.CalcAirflowForce(
+        -turning.cross(pose.position), settings.normal_vector, speed,
+        EarthUtils::kSeaLevelAirDensity);
+    drag -= pose.position.cross(force).z();
+    torque += settings.max_torque;
+  }
+  return torque > 0 ? drag / torque : 0;
 }
 
 bool SimpleFlightApi::MoveByVelocityBodyFrame(

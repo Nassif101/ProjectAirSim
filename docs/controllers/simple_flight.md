@@ -23,6 +23,53 @@ To use Simple Flight to fly a robot programmatically with a Python mission scrip
 
 To use Simple Flight to fly a robot manually with a manual controller like an Xbox game controller, see [Using an Xbox controller](#using-an-xbox-controller), below.
 
+## Precise control
+
+By default, Simple Flight does not correct what is left of an error.  A drone that is told to fly at 5 m/s flies more slowly, climbs while it leans, and drifts away in wind.  This is enough for many tests, and existing setups rely on it.
+
+With `precise-control` a quadrotor or hexarotor flies as accurately as its rotors allow:
+
+``` json
+"simple-flight-api-settings": {
+  "precise-control": true,
+  "actuator-order": [
+    ...
+  ]
+}
+```
+
+- It reaches the commanded speed and yaw rate and keeps its height, in wind too.
+- It starts to brake early enough for the end of a move, and stays there.  The `MC_*BRK*` parameters have no effect.
+- It turns to a heading without swinging past it.  Turning only gets the power that lifting and leaning leave over.
+- It fits itself to the drone: from the masses of the links and from the rotors in the robot config it works out which throttle holds the drone up and how quickly the drone can turn.
+- A yaw rate of 0 means to keep the heading.
+- When commands stop, it brakes and stays where it comes to a stop.  `hover_async()` does the same.  If the last command was a position less than 1 m away, it still flies there.
+- After `set_pose()` it stays where it was put.
+- `go_home_async()` ends at take-off height above the home position, not on the ground.
+- After landing it reports the landed state, and its rotors idle until the next command.
+
+It does not affect VTOL airframes.  Its limits are those of the drone.  When the wind takes more lean than `MC_ROLL_MAX` and `MC_PITCH_MAX` allow, the drone is blown away.  Moves brake with half of that lean, so with a tail wind that takes the other half, they end too far.
+
+## Parameters
+
+The `parameters` in the [Simple Flight settings](../config_robot.md#simple-flight-settings) change the limits and gains of the controller.  These are the most useful ones for multirotors:
+
+| Parameter | Default | With precise control | Description |
+| --------- | ------- | -------------------- | ----------- |
+| `MC_ROLL_MAX`, `MC_PITCH_MAX` | 0.571 | 0.571 | Greatest lean (radians).  Leaning further needs more thrust to keep the height. |
+| `MC_YAWRATE_MAX` | 2.5 | 2.5 | Fastest turn to a commanded heading (radians/second) |
+| `MC_TKO_Z` | -2 | -2 | Take-off height (meters, negative is up) |
+| `MPC_MIN_THR` | 0.3 | 0.4 times the throttle for hovering | Least throttle in flight (0 to 1).  A drone that hovers with less than this can't come down. |
+| `MPC_XY_VEL_MAX`, `MPC_Z_VEL_MAX` | 6 | 6 | Fastest way back to a position or height (meters/second).  Speeds in commands are not limited. |
+| `MPC_XY_P` | 0.25 | 0.2 | Horizontal position error to speed.  The value times `MPC_XY_VEL_MAX` is the speed for each meter of error. |
+| `MPC_Z_P` | 0.25 | 0.25 | The same for the height, with `MPC_Z_VEL_MAX` |
+| `MPC_XY_VEL_P` | 0.2 | 0.455 | Horizontal speed error to lean.  The value times `MC_ROLL_MAX` or `MC_PITCH_MAX` is the lean for each meter/second of error. |
+| `MPC_XY_VEL_I` | 0 | 0.271 | How fast it learns to lean against wind.  0 turns this off. |
+| `MC_YAW_P` | 2.5 | 0.6 | Heading error to turn rate.  The value times `MC_YAWRATE_MAX` is the turn rate for each radian of error. |
+| `MC_YAWRATE_P` | 0.25 | 6 divided by how quickly the drone can turn (radians/second^2) | Turn rate error to rotor power |
+
+Values from the robot config replace the defaults in both columns.  With precise control, changing a limit (`..._MAX`) also changes the default of the gain that belongs to it, so that the drone still stops in time.
+
 ## Using an Xbox controller
 
 Simple Flight supports using a PC game controller as a manual remote control input device as if it were a remote control transmitter in a radio link to the flight controller on the vehicle.  Run the example script `client\python\example_user_scripts\xbox_rc.py` to use an Xbox game controller connected to the PC as an RC controller for Simple Flight.  By default, the Xbox controls are mapped to the following Simple Flight functions:

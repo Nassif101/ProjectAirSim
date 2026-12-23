@@ -304,6 +304,11 @@ bool MultirotorApiBase::Land(float timeout_sec,
                              int64_t command_start_time_nanos) {
   SingleTaskCall lock(this);
 
+  // Precise control notices the ground by itself
+  const auto has_landed = [&]() {
+    return CanHoldPosition() && GetLandedState() == LandedState::Landed;
+  };
+
   // Start moving down
   MoveByVelocityInternal(0, 0, landing_vel_, true, 0.0);
 
@@ -316,15 +321,21 @@ bool MultirotorApiBase::Land(float timeout_sec,
         (landing_vel_ > 1.0f) ? 0.1f : (landing_vel_ / 10.0f);
 
     (void)RunFlightCommand(
-        [&]() { return (GetVelocity().z() > vel_landing_started); },
+        [&]() {
+          // It would stay in place without a command
+          if (CanHoldPosition())
+            MoveByVelocityInternal(0, 0, landing_vel_, true, 0.0);
+          return (GetVelocity().z() > vel_landing_started) || has_landed();
+        },
         (GetVelocity().z() < 0.5) ? 10 : 1, command_start_time_nanos);
   }
 
   // Wait until we stop moving vertically
   {
-    static const float kSecNearZeroVelRequired =
-        1.0f;  // Touchdown confirmed if near zero velocity for at least this
-               // long (seconds)
+    const float kSecNearZeroVelRequired =
+        CanHoldPosition() ? 4.0f : 1.0f;  // Touchdown confirmed if near zero
+                                          // velocity for at least this long
+                                          // (seconds)
     int near_zero_vel_count_required =
         (int)(kSecNearZeroVelRequired / GetCommandPeriod() +
               0.5f);  // Confirm touchdown if near zero velocity for this many
@@ -343,7 +354,8 @@ bool MultirotorApiBase::Land(float timeout_sec,
                  } else {
                    near_zero_vel_count = 0;
                  }
-                 if (near_zero_vel_count > near_zero_vel_count_required) {
+                 if (near_zero_vel_count > near_zero_vel_count_required ||
+                     has_landed()) {
                    return true;  // Confirmed landing
                  } else {
                    MoveByVelocityInternal(0.0, 0.0, landing_vel_, true, 0.0);
@@ -373,6 +385,8 @@ bool MultirotorApiBase::GoHome(float timeout_sec, float velocity,
         "Failed to map from vehicle home coordinates to global coordinates");
   else {
     auto& position = poseHome.position;
+    // It would really get down to the ground, and could not turn there
+    if (CanHoldPosition()) position.z() += GetTakeoffZ();
     auto radiansYawHome =
         poseHome.orientation.toRotationMatrix().eulerAngles(0, 1, 2).z();
 
@@ -390,8 +404,14 @@ bool MultirotorApiBase::GoHome(float timeout_sec, float velocity,
                                      0.0, -1.0, 1.0, command_start_time_nanos))
                    return (false);
 
-                 return (RotateToYaw(radiansYawHome, timeout_sec, 0.05f, 0.0f,
-                                     command_start_time_nanos));
+                 if (!RotateToYaw(radiansYawHome, timeout_sec, 0.05f, 0.0f,
+                                  command_start_time_nanos))
+                   return (false);
+
+                 // It turned where it was, which is close to home
+                 if (CanHoldPosition())
+                   MoveToPositionInternal(position, false, radiansYawHome);
+                 return (true);
                },
                timeout_sec, command_start_time_nanos)
                .IsComplete();
@@ -407,6 +427,12 @@ bool MultirotorApiBase::HoverServiceMethod(
 
 bool MultirotorApiBase::Hover(int64_t command_start_time_nanos) {
   SingleTaskCall lock(this);
+
+  if (CanHoldPosition()) {
+    // It stays where it comes to a stop
+    MoveByVelocityInternal(0, 0, 0, true, 0);
+    return true;
+  }
 
   return MoveToZ(GetPosition().z(), 0.5f, MathUtils::Max<float>(), true, 0.0,
                  1.0f, false, command_start_time_nanos);
@@ -814,11 +840,21 @@ bool MultirotorApiBase::MoveOnPathInternal(
   float overshoot = 0;
   float goal_dist = 0;
   while (!function_caller.IsTimeout() && !GetCancelToken().IsCancelled()) {
+    const Vector3 to_end = path3d.back() - GetPosition();
+    const float end_dist = to_end.norm();
     if (next_path_loc.seg_index == path_segs.size() - 1 &&
-        (GetPosition() - path3d.back()).norm() <= GetDistanceAccuracy()) {
-      // Stop the last velocity command before reporting success.
-      MoveToPathPosition(path3d.back(), 0.0f, drivetrain, yaw_is_rate, yaw,
-                         path3d.back().z());
+        end_dist <= GetDistanceAccuracy() &&
+        // The flight controller does the rest, but not faster than asked for
+        (!CanHoldPosition() ||
+         GetApproachVelocity(end_dist, to_end.z()) <= velocity)) {
+      if (CanHoldPosition()) {
+        AdjustYaw(path3d.back() - GetPosition(), drivetrain, yaw_is_rate, yaw);
+        MoveToPositionInternal(path3d.back(), yaw_is_rate, yaw);
+      } else {
+        // Stop the last velocity command before reporting success.
+        MoveToPathPosition(path3d.back(), 0.0f, drivetrain, yaw_is_rate, yaw,
+                           path3d.back().z());
+      }
       function_caller.Complete();
       break;
     }
@@ -827,8 +863,14 @@ bool MultirotorApiBase::MoveOnPathInternal(
     float path_length_remaining =
         path_length - path_segs.at(cur_path_loc.seg_index).seg_path_length -
         cur_path_loc.offset;
-    if (seg_velocity > GetMultirotorApiParams().min_vel_for_braking &&
-        path_length_remaining <= braking_dist) {
+    if (CanHoldPosition()) {
+      // Behind the end or beside the path, the way back counts
+      seg_velocity =
+          std::min(seg_velocity,
+                   GetApproachVelocity(
+                       std::max(path_length_remaining, end_dist), to_end.z()));
+    } else if (seg_velocity > GetMultirotorApiParams().min_vel_for_braking &&
+               path_length_remaining <= braking_dist) {
       seg_velocity = GetMultirotorApiParams().braking_vel;
     }
 
@@ -1034,6 +1076,11 @@ bool MultirotorApiBase::RotateToYaw(float yaw, float timeout_sec, float margin,
                                dyaw -= k2PI;
                              else if (dyaw < -kPI)
                                dyaw += k2PI;
+                             // The next stage slows down in time
+                             if (CanHoldPosition() &&
+                                 GetApproachYawRate(fabs(dyaw)) <
+                                     fabs(yaw_rate))
+                               return true;
                              if (fabs(dyaw) < kPIHalf) {
                                if ((dyaw > 0) != (yaw_rate > 0))
                                  return (
@@ -1063,7 +1110,11 @@ bool MultirotorApiBase::RotateToYaw(float yaw, float timeout_sec, float margin,
                            //      rotation");
 
                            // Set yaw rate=0 to try to stop rotation
-                           MoveToPositionInternal(start_pos, true, 0);
+                           if (CanHoldPosition())
+                             MoveToPositionInternal(start_pos, false,
+                                                    yaw_target);
+                           else
+                             MoveToPositionInternal(start_pos, true, 0);
                            auto yaw_rate =
                                GetKinematicsEstimated().twist.angular.z();
 
@@ -1317,8 +1368,8 @@ void MultirotorApiBase::MoveToPathPosition(const Vector3& dest, float velocity,
 
   // find velocity vector
   Vector3 velocity_vect;
-  if (cur_dest_norm <
-      GetDistanceAccuracy())  // our dest is approximately same as current
+  if (cur_dest_norm < (CanHoldPosition() ? 0.001f : GetDistanceAccuracy()))
+  // our dest is approximately same as current
   {
     velocity_vect = Vector3::Zero();
   } else if (cur_dest_norm >= expected_dist) {
@@ -1336,6 +1387,20 @@ void MultirotorApiBase::MoveToPathPosition(const Vector3& dest, float velocity,
   }
 
   // send commands
+  if (CanHoldPosition()) {
+    // The flight controller keeps to the height of the path, but it must not
+    // get there faster than asked for
+    const float height_off = std::abs(cur_dest.z());
+    if (height_off <= GetDistanceAccuracy() &&
+        GetApproachVelocity(height_off, cur_dest.z()) <= velocity)
+      MoveByVelocityZInternal(velocity_vect.x(), velocity_vect.y(), dest.z(),
+                              yaw_is_rate, yaw);
+    else
+      MoveByVelocityInternal(velocity_vect.x(), velocity_vect.y(),
+                             velocity_vect.z(), yaw_is_rate, yaw);
+    return;
+  }
+
   // try to maintain altitude if path was in XY plan only, velocity based
   // control is not as good
   if (std::abs(cur.z() - dest.z()) <=

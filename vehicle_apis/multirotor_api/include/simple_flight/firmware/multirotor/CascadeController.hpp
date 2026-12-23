@@ -16,6 +16,7 @@
 #include "AngleLevelController.hpp"
 #include "AngleRateController.hpp"
 #include "ConstantOutputController.hpp"
+#include "LevelVelocityController.hpp"
 #include "PassthroughController.hpp"
 #include "PositionController.hpp"
 #include "VelocityController.hpp"
@@ -38,6 +39,8 @@ class CascadeController : public IController {
     IController::Reset();
 
     last_goal_mode_ = GoalMode::GetUnknown();
+    // It starts with the throttle that it needs to hover, see SetThrottle()
+    learned_push_ = LearnedPush(0, 0, 1 - 2 * params_->hover_throttle);
     output_ = AxisNr();
 
     for (unsigned int axis = 0; axis < Axis4r::AxisCount(); ++axis) {
@@ -64,6 +67,10 @@ class CascadeController : public IController {
       last_goal_val_ = goal_val;
     }
 
+    // On the ground it can't lean into the wind. Trying to would take so much
+    // power that it might not lift off again.
+    if (goal_->IsOnGround()) learned_push_.X() = learned_push_.Y() = 0;
+
     const bool gains_changed = params_->HaveGainsChanged(seen_gains_);
     for (unsigned int axis = 0; axis < Axis4r::AxisCount(); ++axis) {
       // re-create axis controllers if goal mode was changed since last time
@@ -78,16 +85,16 @@ class CascadeController : public IController {
                 new AngleLevelController(params_, clock_));
             break;
           case GoalModeType::kVelocityWorld:
-            axis_controllers_[axis].reset(
-                new VelocityController(params_, clock_));
+            axis_controllers_[axis] =
+                MakeVelocityController(VelocityFrameType::kWorld);
             break;
           case GoalModeType::kVelocityBody:
-            axis_controllers_[axis].reset(new VelocityController(
-                params_, clock_, VelocityFrameType::kBody));
+            axis_controllers_[axis] =
+                MakeVelocityController(VelocityFrameType::kBody);
             break;
           case GoalModeType::kPositionWorld:
             axis_controllers_[axis].reset(
-                new PositionController(params_, clock_));
+                new PositionController(params_, clock_, &learned_push_));
             break;
           case GoalModeType::kPassthrough:
             axis_controllers_[axis].reset(new PassthroughController());
@@ -126,6 +133,15 @@ class CascadeController : public IController {
   const AxisNr& GetOutput() override { return output_; }
 
  private:
+  std::unique_ptr<IAxisController> MakeVelocityController(
+      VelocityFrameType frame) {
+    if (params_->precise_control)
+      return std::unique_ptr<IAxisController>(
+          new LevelVelocityController(params_, clock_, &learned_push_, frame));
+    return std::unique_ptr<IAxisController>(
+        new VelocityController(params_, clock_, frame));
+  }
+
   Params* params_;
   const IBoardClock* clock_;
 
@@ -134,6 +150,7 @@ class CascadeController : public IController {
   ICommLink* comm_link_;
 
   AxisNr output_;
+  LearnedPush learned_push_;  // kept when the goal mode changes
 
   GoalMode last_goal_mode_;
   int seen_gains_ = 0;  // see Params::HaveGainsChanged()

@@ -13,6 +13,7 @@
 #include "../interfaces/IBoardClock.hpp"
 #include "../interfaces/IGoal.hpp"
 #include "../interfaces/IUpdatable.hpp"
+#include "LevelVelocityController.hpp"
 #include "VelocityController.hpp"
 
 namespace simple_flight {
@@ -21,8 +22,10 @@ class PositionController : public IAxisController,
                            public IGoal  // for internal child controller
 {
  public:
-  PositionController(Params* params, const IBoardClock* clock = nullptr)
-      : params_(params), clock_(clock) {}
+  // `learned` is only needed for precise control, see LevelVelocityController
+  PositionController(Params* params, const IBoardClock* clock = nullptr,
+                     LearnedPush* learned = nullptr)
+      : params_(params), clock_(clock), learned_(learned) {}
 
   void Initialize(unsigned int axis, const IGoal* goal,
                   const IStateEstimator* state_estimator) override {
@@ -55,7 +58,11 @@ class PositionController : public IAxisController,
     }
 
     // initialize child controller
-    velocity_controller_.reset(new VelocityController(params_, clock_));
+    if (params_->precise_control)
+      velocity_controller_.reset(
+          new LevelVelocityController(params_, clock_, learned_));
+    else
+      velocity_controller_.reset(new VelocityController(params_, clock_));
     velocity_controller_->Initialize(axis, this, state_estimator_);
   }
 
@@ -111,8 +118,9 @@ class PositionController : public IAxisController,
 
   Params* params_;
   const IBoardClock* clock_;
+  LearnedPush* learned_;
   std::unique_ptr<PidController<float>> pids_[4];  // only those it needs
-  std::unique_ptr<VelocityController> velocity_controller_;
+  std::unique_ptr<IAxisController> velocity_controller_;
 };
 
 }  // namespace simple_flight

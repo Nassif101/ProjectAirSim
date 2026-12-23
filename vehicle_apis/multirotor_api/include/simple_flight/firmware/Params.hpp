@@ -6,6 +6,7 @@
 #ifndef MULTIROTOR_API_SIMPLE_FLIGHT_FIRMWARE_PARAMS_HPP_
 #define MULTIROTOR_API_SIMPLE_FLIGHT_FIRMWARE_PARAMS_HPP_
 
+#include <algorithm>
 #include <utility>
 
 #include "interfaces/CommonStructs.hpp"
@@ -17,6 +18,45 @@ struct Params {
   static float MinArmedThrottle() {
     static float val = 0.1f;
     return val;
+  }
+
+  // Fly at the speed and stay at the place that were asked for, in wind too.
+  // `turning` tells how strongly the drone can turn around its own axis: how
+  // much faster it turns after each second at full power (rad/s^2). `throttle`
+  // is what it needs to hover. `drag` is the share of its turning power that it
+  // takes to turn at 1 rad/s against the drag of its rotors. The defaults are
+  // those of the sample drone.
+  // The gains it brings fit the limits in these settings, so change the limits
+  // before and other gains afterwards.
+  void UsePreciseControl(float turning = 7.0f, float throttle = 0.72f,
+                         float drag = 0.0f) {
+    precise_control = true;
+    turning_power = turning;
+    hover_throttle = throttle;
+    turning_drag = drag;
+
+    // The controllers multiply these gains by the limit of what they control.
+    // Without dividing by it here, a drone that may fly faster or lean less
+    // would not stop where it should.
+    const auto divide = [](float gain, float limit) {
+      return gain / std::max(limit, 0.001f);
+    };
+    for (unsigned int axis : {0, 1}) {
+      // For each m/s of speed error the drone leans by 0.26 rad, so it speeds
+      // up by 2.5 m/s^2. For each meter of position error it flies 1.2 m/s.
+      const float max_lean = angle_level_pid.max_limit[axis];
+      velocity_pid.p[axis] = divide(0.26f, max_lean);
+      velocity_pid.i[axis] = divide(0.155f, max_lean);
+      position_pid.p[axis] = divide(1.2f, velocity_pid.max_limit[axis]);
+    }
+    position_pid.p.Throttle() = divide(1.5f, velocity_pid.max_limit.Throttle());
+    // For each radian of heading error it turns 1.5 rad/s, for each rad/s that
+    // it turns too slowly it gains 6 rad/s^2.
+    angle_level_pid.p.Yaw() = divide(1.5f, angle_rate_pid.max_limit.Yaw());
+    angle_rate_pid.p.Yaw() = 6.0f / turning_power;
+    // Enough to stay in control on the way down. A fixed value would keep a
+    // drone with strong rotors from ever coming down.
+    velocity_pid.min_throttle = 0.4f * hover_throttle;
   }
 
   void LoadParams(const std::unordered_map<std::string, float>& params_map) {
@@ -480,6 +520,10 @@ struct Params {
   VehicleStateType default_vehicle_state = VehicleStateType::kInactive;
   uint64_t api_goal_timeout = 60;  // milliseconds
   ControllerType controller_type = ControllerType::kCascade;
+  bool precise_control = false;  // see UsePreciseControl()
+  float turning_power = 0;       // see UsePreciseControl()
+  float hover_throttle = 0;      // see UsePreciseControl()
+  float turning_drag = 0;        // see UsePreciseControl()
   int gains_version = 0;  // goes up with every change of the gains
 
   // True once for every caller after the gains have changed. `seen` belongs to

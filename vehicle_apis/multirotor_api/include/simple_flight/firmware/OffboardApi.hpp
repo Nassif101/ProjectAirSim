@@ -6,6 +6,8 @@
 #ifndef MULTIROTOR_API_SIMPLE_FLIGHT_FIRMWARE_OFFBOARDAPI_HPP_
 #define MULTIROTOR_API_SIMPLE_FLIGHT_FIRMWARE_OFFBOARDAPI_HPP_
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <mutex>
 
@@ -46,16 +48,26 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
     UpdateGoalFromRc();
     Ask(goal_, goal_mode_);
     TakeOverAskedGoal();
+    is_first_update_ = true;
+    has_left_ground_ = false;
+    is_heading_kept_ = false;
+    asked_throttle_ = 0;
+    standing_since_ = goal_timestamp_;
+    falls_since_ = goal_timestamp_;
+    last_sinking_ = 0;
   }
 
   void Update() override {
     IUpdatable::Update();
 
     rc_.Update();
-    TakeOverAskedGoal();
+    const bool is_new_goal = TakeOverAskedGoal();
+    const bool was_moved = params_->precise_control && WatchMotion();
     if (!has_api_control_)
       UpdateGoalFromRc();
-    else {
+    else if (params_->precise_control) {
+      AdaptGoal(is_new_goal, was_moved);
+    } else {
       if (takenoff_ && !waits_for_command_ &&
           (clock_->Millis() - goal_timestamp_ > params_->api_goal_timeout)) {
         if (!is_api_timedout_) {
@@ -79,6 +91,12 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
   const Axis4r& GetGoalValue() const override { return goal_; }
 
   const GoalMode& GetGoalMode() const override { return goal_mode_; }
+
+  bool IsOnGround() const override { return !has_left_ground_; }
+
+  // The controllers ask for this much throttle. The rotors may work harder than
+  // that on average, if the drone wants to lean at the same time.
+  void SetAskedThrottle(TReal throttle) { asked_throttle_ = throttle; }
 
   bool CanRequestApiControl(std::string& message) override {
     if (rc_.AllowApiControl())
@@ -211,15 +229,172 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
     is_asked_ = true;
   }
 
-  void TakeOverAskedGoal() {
+  bool TakeOverAskedGoal() {
     std::lock_guard<std::mutex> lock(asked_mutex_);
-    if (!is_asked_) return;
+    if (!is_asked_) return false;
     goal_ = asked_goal_;
     goal_mode_ = asked_goal_mode_;
     goal_timestamp_ = asked_timestamp_;
     waits_for_command_ = asked_to_wait_;
     is_api_timedout_ = false;
     is_asked_ = false;
+    return true;
+  }
+
+  // Precise control: what it makes of the goal between and after the commands
+  void AdaptGoal(bool is_new_goal, bool was_moved) {
+    // On the ground it can't turn. It keeps the heading that it takes off with.
+    if (was_moved || landed_) is_heading_kept_ = false;
+
+    const bool is_quiet =
+        clock_->Millis() - goal_timestamp_ > params_->api_goal_timeout;
+    // A goal from before it was moved does not count anymore
+    if (!waits_for_command_ && (is_quiet || (was_moved && !is_new_goal)))
+      ContinueAlone(was_moved);
+
+    if (is_new_goal || (takenoff_ && goal_mode_[2] == GoalModeType::kAngleRate))
+      KeepHeading();
+  }
+
+  // Turning at 0 rad/s means to keep the heading. Otherwise every gust would
+  // turn the drone a little further.
+  void KeepHeading() {
+    if (goal_mode_[2] != GoalModeType::kAngleRate || goal_[2] != 0) {
+      is_heading_kept_ = false;
+      return;
+    }
+    if (!is_heading_kept_) {
+      // It has to stop turning first
+      if (std::abs(state_estimator_->GetAngularVelocity().Yaw()) > kNotTurning)
+        return;
+      is_heading_kept_ = true;
+      heading_ = state_estimator_->GetAngles().Yaw();
+    }
+    goal_mode_[2] = GoalModeType::kAngleLevel;
+    goal_[2] = heading_;
+  }
+
+  // Without commands, the drone rests on the ground. In the air it finishes the
+  // last bit to its goal and stays there. If the goal is far away, as after a
+  // cancelled move, or if the drone was moved by hand, it brakes and stays
+  // where it comes to a stop.
+  void ContinueAlone(bool was_moved) {
+    const bool is_armed = vehicle_state_.GetState() == VehicleStateType::kArmed;
+    if (landed_ && is_armed && clock_->Millis() - falls_since_ >= kFallTime) {
+      // The ground is gone, for example because set_pose() put it in the air
+      SetFlying();
+      is_api_timedout_ = false;
+    }
+    if (landed_) {
+      goal_ =
+          Axis4r(0, 0, 0, is_armed ? params_->rc.min_angling_throttle : 0.0f);
+      goal_mode_ = GoalMode::GetAllRateMode();
+      return;
+    }
+    // Perhaps it has just touched the ground. That will be clear in a moment.
+    if (IsStanding()) return;
+
+    const Axis4r position =
+        Axis4r::XyzToAxis4(state_estimator_->GetPosition(), true);
+    if (!is_api_timedout_ || was_moved) {
+      if (!was_moved)
+        comm_link_->Log("API call was not received, staying in place");
+      is_api_timedout_ = true;
+      for (const int axis : {0, 1, 3}) {
+        if (goal_mode_[axis] == GoalModeType::kPositionWorld && !was_moved &&
+            std::abs(goal_[axis] - position[axis]) < kNear)
+          continue;
+        goal_mode_[axis] = GoalModeType::kVelocityWorld;
+        goal_[axis] = 0;
+      }
+      const TReal turn = GetTurn(state_estimator_->GetAngles().Yaw(), goal_[2]);
+      if (goal_mode_[2] != GoalModeType::kAngleLevel || was_moved ||
+          (!is_heading_kept_ && std::abs(turn) > kNearHeading)) {
+        goal_mode_[2] = GoalModeType::kAngleRate;
+        goal_[2] = 0;
+      }
+    }
+
+    if (GetSpeed() > kStopped) return;
+    for (const int axis : {0, 1, 3}) {
+      if (goal_mode_[axis] == GoalModeType::kPositionWorld) continue;
+      goal_mode_[axis] = GoalModeType::kPositionWorld;
+      goal_[axis] = position[axis];
+    }
+  }
+
+  // Notices when the drone leaves the ground. Returns true if it is suddenly
+  // somewhere else or faces another way, as after set_pose().
+  bool WatchMotion() {
+    const Axis3r position = state_estimator_->GetPosition();
+    const Axis3r spin = state_estimator_->GetAngularVelocity();
+    const TReal heading = state_estimator_->GetAngles().Yaw();
+    const TReal speed = GetSpeed();
+    const int64_t now = clock_->Micros();
+    if (is_first_update_) {
+      is_first_update_ = false;
+      stood_at_ = last_position_ = position;
+      last_heading_ = heading;
+      last_time_ = now;
+    }
+
+    // It can have flown this far and turned this much by itself
+    const TReal dt = (now - last_time_) * 1E-6f;
+    const TReal way = speed * dt;
+    const TReal turn = std::hypot(spin.X(), spin.Y(), spin.Z()) * dt;
+    const bool was_moved =
+        GetDistance(position, last_position_) > way + kJump ||
+        std::abs(GetTurn(last_heading_, heading)) > turn + kTurnJump;
+    last_position_ = position;
+    last_heading_ = heading;
+    last_time_ = now;
+
+    if (speed > kMoving || GetDistance(position, stood_at_) > kAway)
+      has_left_ground_ = true;
+
+    // A ship or a car that it stands on does not speed up downwards like this
+    const TReal sinking = state_estimator_->GetLinearVelocity().Z();
+    if (sinking - last_sinking_ <= kFalling * dt) falls_since_ = now / 1000;
+    last_sinking_ = sinking;
+    return was_moved;
+  }
+
+  static TReal GetDistance(const Axis3r& a, const Axis3r& b) {
+    return std::hypot(a.X() - b.X(), a.Y() - b.Y(), a.Z() - b.Z());
+  }
+
+  // The shorter way round, to the right if it is positive
+  static TReal GetTurn(TReal from_heading, TReal to_heading) {
+    return std::remainder(to_heading - from_heading, 2 * kPI);
+  }
+
+  TReal GetSpeed() const {
+    const Axis3r velocity = state_estimator_->GetLinearVelocity();
+    return std::hypot(velocity.X(), velocity.Y(), velocity.Z());
+  }
+
+  bool IsStill() const {
+    // and we are not currently moving (based on current velocities)
+    auto angular = state_estimator_->GetAngularVelocity();
+    auto velocity = state_estimator_->GetLinearVelocity();
+    return IsAlmostZero(angular.Roll()) && IsAlmostZero(angular.Pitch()) &&
+           IsAlmostZero(angular.Yaw()) && IsAlmostZero(velocity.X()) &&
+           IsAlmostZero(velocity.Y()) && IsAlmostZero(velocity.Z());
+  }
+
+  // Precise control: true if the drone is sent down, but does not sink as fast
+  // as it should. If this lasts, the ground holds it.
+  bool IsStanding() const {
+    const TReal asked = goal_mode_[3] == GoalModeType::kPositionWorld
+                            ? (goal_[3] - state_estimator_->GetPosition().Z()) *
+                                  params_->position_pid.p.Throttle() *
+                                  params_->velocity_pid.max_limit.Throttle()
+                        : goal_mode_[3] == GoalModeType::kVelocityWorld ||
+                                goal_mode_[3] == GoalModeType::kVelocityBody
+                            ? goal_[3]
+                            : 0;
+    const TReal sinking = state_estimator_->GetLinearVelocity().Z();
+    return asked > kHeld + std::max(sinking, TReal(0)) && IsStill();
   }
 
   void DetectLanding() {
@@ -227,17 +402,25 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
     if (takenoff_) {
       // if (!isGreaterThanArmedThrottle(goal_.throttle())) {
       float checkThrottle = rc_.GetMotorOutput();
-      if (!IsGreaterThanArmedThrottle(checkThrottle)) {
-        // and we are not currently moving (based on current velocities)
-        auto angular = state_estimator_->GetAngularVelocity();
-        auto velocity = state_estimator_->GetLinearVelocity();
-        if (IsAlmostZero(angular.Roll()) && IsAlmostZero(angular.Pitch()) &&
-            IsAlmostZero(angular.Yaw()) && IsAlmostZero(velocity.X()) &&
-            IsAlmostZero(velocity.Y()) && IsAlmostZero(velocity.Z())) {
-          // then we must be landed...
-          landed_ = true;
-          takenoff_ = false;
-        }
+      bool is_landed = !IsGreaterThanArmedThrottle(checkThrottle) && IsStill();
+      if (params_->precise_control) {
+        // It could also be about to fall
+        const uint64_t now = clock_->Millis();
+        if (!is_landed && !IsStanding()) standing_since_ = now;
+        // Coming down slowly in rising air looks the same for a moment, but
+        // hardly ever with the lowest throttle
+        const bool is_sure =
+            is_landed ||
+            asked_throttle_ < 1.01f * params_->velocity_pid.min_throttle;
+        is_landed = now - standing_since_ >=
+                    (is_sure ? kStandingTime : kLongStandingTime);
+      }
+      if (is_landed) {
+        // then we must be landed...
+        landed_ = true;
+        takenoff_ = false;
+        has_left_ground_ = false;
+        stood_at_ = state_estimator_->GetPosition();
       }
     }
   }
@@ -247,21 +430,47 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
     if (!takenoff_) {
       float checkThrottle = rc_.GetMotorOutput();
       // TODO: better handling of landed & takenoff states
-      if (IsGreaterThanArmedThrottle(checkThrottle) &&
-          std::abs(state_estimator_->GetLinearVelocity().Z()) > 0.01f) {
-        takenoff_ = true;
-        landed_ = false;
-      }
+      // With precise control, it must have moved away or be about to lift off.
+      // Shaking a little on the ground is not enough, or it would never stay
+      // landed.
+      const bool is_moving =
+          params_->precise_control
+              ? has_left_ground_ ||
+                    asked_throttle_ >
+                        std::max(0.9f * params_->hover_throttle,
+                                 1.2f * params_->velocity_pid.min_throttle)
+              : std::abs(state_estimator_->GetLinearVelocity().Z()) > 0.01f;
+      if (IsGreaterThanArmedThrottle(checkThrottle) && is_moving) SetFlying();
     }
   }
 
-  bool IsAlmostZero(float v) { return std::abs(v) < kMovementTolerance; }
+  void SetFlying() {
+    takenoff_ = true;
+    landed_ = false;
+    standing_since_ = clock_->Millis();
+  }
+
+  bool IsAlmostZero(float v) const { return std::abs(v) < kMovementTolerance; }
   bool IsGreaterThanArmedThrottle(float throttle) {
     return throttle > params_->MinArmedThrottle();
   }
 
  private:
   const TReal kMovementTolerance = (TReal)0.08;
+  // With precise control:
+  static constexpr TReal kStopped = 0.3f;         // m/s
+  static constexpr TReal kNotTurning = 0.1f;      // rad/s
+  static constexpr TReal kNear = 1.0f;            // m, moves end 0.5 m before
+  static constexpr TReal kNearHeading = 0.3f;     // rad
+  static constexpr TReal kJump = 0.1f;            // m
+  static constexpr TReal kTurnJump = 0.05f;       // rad
+  static constexpr TReal kMoving = 0.1f;          // m/s
+  static constexpr TReal kAway = 0.1f;            // m
+  static constexpr TReal kHeld = 0.02f;           // m/s, too slow by this much
+  static constexpr uint64_t kStandingTime = 500;  // milliseconds
+  static constexpr uint64_t kLongStandingTime = 3000;
+  static constexpr TReal kFalling = 5.0f;     // m/s^2, half of gravity
+  static constexpr uint64_t kFallTime = 100;  // milliseconds
   const Params* params_;
   RemoteControl rc_;
   IStateEstimator* state_estimator_;
@@ -282,6 +491,20 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
   uint64_t asked_timestamp_;
   bool asked_to_wait_;
   bool is_asked_ = false;
+
+  // Only used with precise control
+  bool is_heading_kept_;
+  TReal heading_;  // the one it keeps
+  bool is_first_update_;
+  Axis3r last_position_;
+  TReal last_heading_;
+  int64_t last_time_;
+  TReal last_sinking_;
+  uint64_t falls_since_;
+  Axis3r stood_at_;  // before it left the ground
+  bool has_left_ground_;
+  uint64_t standing_since_;
+  TReal asked_throttle_;
 
   bool has_api_control_;
   bool is_api_timedout_;
