@@ -9,6 +9,7 @@
 #include <LVMon/lvmon.h>
 #endif  // LVMON_REPORTING
 
+#include <chrono>
 #include <mutex>
 
 #include "core_sim/message/flight_control_rc_input_message.hpp"
@@ -19,6 +20,9 @@
 
 namespace microsoft {
 namespace projectairsim {
+
+// How long the simulation waits for the running move at most
+static constexpr std::chrono::seconds kMaxTurn(1);
 
 // -----------------------------------------------------------------------------
 // class SimpleFlightApi
@@ -118,6 +122,7 @@ void SimpleFlightApi::BeginUpdate() {
   }
 
   Reset();
+  GetCancelToken().BeginSteps();
 
 #ifdef LVMON_REPORTING
   LVMon::Set("Params/vtol/enable_fixed_wing",
@@ -126,6 +131,11 @@ void SimpleFlightApi::BeginUpdate() {
 }
 
 void SimpleFlightApi::EndUpdate() {
+  // A move must not go on when the drone is gone
+  if (!GetCancelToken().EndSteps(kMaxTurn)) {
+    GetLogger().LogWarning(GetControllerName(),
+                           "The last move command has not ended in time.");
+  }
   MultirotorApiBase::EndUpdate();
   // TODO: Do we need any clean-up of the board, firmware?
 }
@@ -138,6 +148,14 @@ void SimpleFlightApi::SetKinematics(const Kinematics* kinematics) {
 }
 
 void SimpleFlightApi::Update() {
+  // The running move gives its commands here, so they come in the same steps in
+  // every flight, however busy the computer is
+  if (!GetCancelToken().RunInStep(kMaxTurn)) {
+    GetLogger().LogWarning(GetControllerName(),
+                           "A move command takes too long, the simulation goes "
+                           "on without waiting for it.");
+  }
+
   // If RC is connected, mark as disconnected if there's no update
   // before the timeout
   if (board_->IsRcConnected()) {

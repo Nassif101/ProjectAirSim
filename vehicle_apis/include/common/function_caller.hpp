@@ -47,10 +47,16 @@ class FunctionCaller {
     TimeSec remaining_sec =
         function_call_interval_sec_ - function_call_run_time;
     if (remaining_sec > 0) {
-      while (cancel_token_.IsCancelled() == false && IsTimeout() == false &&
-             ((Clock()->NowSimNanos() - cur_wait_start) / 1.0E9) <
-                 remaining_sec) {
-        std::this_thread::yield();
+      auto is_over = [&] {
+        return IsTimeout() || ((Clock()->NowSimNanos() - cur_wait_start) /
+                               1.0E9) >= remaining_sec;
+      };
+      if (cancel_token_.IsInStep()) {
+        cancel_token_.WaitForTurn(is_over);
+      } else {
+        while (cancel_token_.IsCancelled() == false && !is_over()) {
+          std::this_thread::yield();
+        }
       }
     }
 

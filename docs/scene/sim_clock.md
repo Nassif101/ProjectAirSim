@@ -30,6 +30,9 @@ The `real-time-update-rate` sets the actual real-time period between each execut
   "pause-on-start": true|false
 }
 ```
+
+With the Simple Flight controller, a flight can be repeated exactly. Set `pause-on-start` to `true`, and advance the clock yourself with `world.step()` or `world.continue_for_sim_time()` between the commands. The same commands at the same sim times then give the same flight every time, no matter how fast or how busy the computer is. If the clock runs freely, each command arrives at a slightly different sim time in every run.
+
 #### #2 - Real-time simulation to run everything by actual time (can't pause/resume/scale), such as for non-physics mode
 
 For running the simulation in a non-deterministic way where the sim clock is just stepped by the amount of actual time that passed between each execution loop, the `real-time` clock type can be used.
