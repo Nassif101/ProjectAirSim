@@ -7,6 +7,7 @@
 #define MULTIROTOR_API_SIMPLE_FLIGHT_AIRSIMSIMPLEFLIGHTCOMMLINK_HPP_
 
 #include <exception>
+#include <mutex>
 #include <vector>
 
 #include "firmware/SimpleFlightCommonUtils.hpp"
@@ -15,9 +16,11 @@
 namespace microsoft {
 namespace projectairsim {
 
+// Collects messages. API calls write them on other threads than Update() does.
 class AirSimSimpleFlightCommLink : public simple_flight::ICommLink {
  public:  // derived class specific methods
   void GetStatusMessages(std::vector<std::string>& messages) {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (messages_.size() > 0) {
       messages.insert(messages.end(), messages_.begin(), messages_.end());
       messages_.clear();
@@ -27,6 +30,7 @@ class AirSimSimpleFlightCommLink : public simple_flight::ICommLink {
  public:  // implement CommLink interface
   virtual void Reset() {
     simple_flight::ICommLink::Reset();
+    std::lock_guard<std::mutex> lock(mutex_);
     messages_.clear();
   }
 
@@ -37,10 +41,12 @@ class AirSimSimpleFlightCommLink : public simple_flight::ICommLink {
     unused_simpleflight(log_level);
     // if (log_level > 0)
     //    Utils::DebugBreak();
+    std::lock_guard<std::mutex> lock(mutex_);
     messages_.push_back(std::string(message));
   }
 
  private:
+  std::mutex mutex_;
   std::vector<std::string> messages_;
 };
 

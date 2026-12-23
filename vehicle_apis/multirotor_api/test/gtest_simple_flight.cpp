@@ -4,6 +4,9 @@
 // MIT License. All rights reserved.
 
 #include <memory>
+#include <string>
+#include <thread>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "simple_flight/AirSimSimpleFlightBoard.hpp"
@@ -33,4 +36,20 @@ TEST(SimpleFlight, Constructor) {
       state_estimator_fw.get());
   // Assert: check result from `EXPECT_NE(firmware, nullptr);`.
   EXPECT_NE(firmware, nullptr);
+}
+
+// The API and the simulation run on different threads, and both write messages
+TEST(SimpleFlightCommLink, KeepsAllMessagesOfTwoThreads) {
+  projectairsim::AirSimSimpleFlightCommLink comm_link;
+  constexpr size_t kMessages = 100000;
+  const auto write = [&comm_link] {
+    for (size_t i = 0; i < kMessages; ++i) comm_link.Log("Vehicle is armed");
+  };
+  std::thread other(write);
+  write();
+  other.join();
+
+  std::vector<std::string> messages;
+  comm_link.GetStatusMessages(messages);
+  EXPECT_EQ(messages.size(), 2 * kMessages);
 }
