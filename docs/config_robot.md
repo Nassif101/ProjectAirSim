@@ -341,6 +341,10 @@ The `simple-flight-api-settings` collection contains the settings for the Simple
 
 ``` json
 "simple-flight-api-settings": {
+  "precise-control": false,
+  "parameters": {
+    "MC_YAWRATE_MAX": 1.5
+  },
   "actuator-order": [
     ...
   ]
@@ -350,6 +354,8 @@ The `simple-flight-api-settings` collection contains the settings for the Simple
 | Parameter | Value | Description |
 | --------- | ----- | ----------- |
 | `actuator-order` | Array of actuator `id` tags | The actuator name identifiers to link to the controller's commanded outputs.  See [Actuator order settings](#actuator-order-settings) below for the order. |
+| `precise-control` | bool | When true, a quadrotor or hexarotor flies at the speed and stays at the position that were commanded, in wind too.  Defaults to false.  See [Precise control](controllers/simple_flight.md#precise-control). |
+| `parameters` | object | Optional controller limits and gains, each a name and a number.  See [Parameters](controllers/simple_flight.md#parameters). |
 
 ### ArduPilot settings
 

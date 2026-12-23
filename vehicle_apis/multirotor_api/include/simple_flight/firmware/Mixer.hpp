@@ -135,13 +135,16 @@ namespace simple_flight {
       if (ccontrol < cinput_active) cinput_active = ccontrol;
       if (cmotor < coutput_active) coutput_active = cmotor;
 
-      // Calculate outputs by applying mixer matrix to inputs
+      // Calculate outputs by applying mixer matrix to inputs. Precise control
+      // adds the turning at the end.
       for (int ioutput = 0; ioutput < coutput_active; ++ioutput) {
         float output = 0.0f;
         const float* rgr_coefficient = mixer_matrix.GetOutputMixer(ioutput);
 
-        for (int iinput = 0; iinput < cinput_active; ++iinput)
+        for (int iinput = 0; iinput < cinput_active; ++iinput) {
+          if (iinput == kYaw && params_->precise_control) continue;
           output += controls[iinput] * rgr_coefficient[iinput];
+        }
         motor_outputs[ioutput] = output;
       }
 
@@ -177,6 +180,9 @@ namespace simple_flight {
         }
       }
 
+      if (params_->precise_control)
+        AddTurning(controls[kYaw], motor_outputs, crotor, mixer_matrix);
+
       // Clip all non-rotor outputs to minimum and maximum allowed
       for (int imotor = cmotor; imotor < cmotor; ++imotor) {
         motor_outputs[imotor] = std::max(
@@ -185,7 +191,28 @@ namespace simple_flight {
       }
     }
 
+    // Turns the drone with the power that lifting and leaning leave over. If
+    // turning came first, the drone would sink meanwhile.
+    void AddTurning(float yaw, std::vector<float>& motor_outputs, int crotor,
+                    const MixerMatrix& mixer_matrix) const {
+      float share = 1.0f;
+      for (int irotor = 0; irotor < crotor; ++irotor) {
+        const float change = yaw * mixer_matrix.GetOutputMixer(irotor)[kYaw];
+        const float room =
+            change > 0
+                ? params_->motor.max_motor_output - motor_outputs[irotor]
+                : motor_outputs[irotor] - params_->motor.min_motor_output;
+        if (std::abs(change) > room)
+          share = std::min(share, std::max(room, 0.0f) / std::abs(change));
+      }
+      for (int irotor = 0; irotor < crotor; ++irotor)
+        motor_outputs[irotor] +=
+            share * yaw * mixer_matrix.GetOutputMixer(irotor)[kYaw];
+    }
+
  protected:
+  static constexpr int kYaw = 2;  // its place in the inputs
+
   // only thing that this matrix does is change the sign
   const TMixerMatrix<4, 4, 4> mixermatrixQuadX {
       // QuadX config

@@ -1,9 +1,12 @@
 // Copyright (C) 2026 IAMAI CONSULTING CORP
 // MIT License. All rights reserved.
 
+#include <optional>
+
 #include "core_sim/clock.hpp"
 #include "core_sim/config_json.hpp"
 #include "core_sim/service_manager.hpp"
+#include "flown_quad.hpp"
 #include "gtest/gtest.h"
 #include "json.hpp"
 #include "simple_flight_api.hpp"
@@ -13,14 +16,57 @@
 namespace microsoft { namespace projectairsim {
 class Scene {
  public:
-  static Robot MakePathTestRobot() {
+  // `settings` are the simple-flight-api-settings, `propeller_mass` in kg. It
+  // has the size and the rotors of the sample drone. With a `strength` of 2 the
+  // rotors push and turn it twice as strongly. Its home is `height` meters up.
+  static Robot MakePathTestRobot(const char* settings = "{}",
+                                 const char* airframe = "quadrotor-x",
+                                 float propeller_mass = 0.055f,
+                                 float strength = 1, float height = 0,
+                                 float drag = 0) {
     Logger logger([](const std::string&, LogLevel, const std::string&) {});
-    Robot robot("path_test", {{0, 0, 0}, {1, 0, 0, 0}}, logger,
+    Robot robot("path_test", {{0, 0, -height}, {1, 0, 0, 0}}, logger,
                 TopicManager(logger), "", ServiceManager(logger),
                 StateManager(logger), "");
     auto config = nlohmann::json::parse(R"({"physics-type":"non-physics",
       "links":[{"name":"body"}],"controller":{"type":"simple-flight-api",
       "airframe-setup":"quadrotor-x"}})");
+    config["controller"]["airframe-setup"] = airframe;
+    config["controller"]["simple-flight-api-settings"] =
+        nlohmann::json::parse(settings);
+    config["links"][0]["inertial"] = nlohmann::json::parse(
+        R"({"mass": 1, "inertia": {"type": "geometry",
+            "geometry": {"box": {"size": "0.18 0.11 0.04"}}}})");
+    for (const char* place : {"0.253 0.253 0", "-0.253 -0.253 0",
+                              "0.253 -0.253 0", "-0.253 0.253 0"}) {
+      const std::string name =
+          "Propeller_" + std::to_string(config["links"].size());
+      const nlohmann::json origin = {{"xyz", place}, {"rpy-deg", "0 0 0"}};
+      config["links"].push_back({{"name", name},
+                                 {"inertial",
+                                  {{"origin", origin},
+                                   {"mass", propeller_mass},
+                                   {"inertia", {{"type", "point-mass"}}}}}});
+      config["joints"].push_back({{"id", name + "_joint"},
+                                  {"type", "fixed"},
+                                  {"parent-link", "body"},
+                                  {"child-link", name},
+                                  {"axis", "0 0 1"}});
+      config["actuators"].push_back({{"name", name + "_motor"},
+                                     {"type", "rotor"},
+                                     {"parent-link", "body"},
+                                     {"child-link", name},
+                                     {"origin", origin},
+                                     {"rotor-settings",
+                                      {{"turning-direction", "clock-wise"},
+                                       {"normal-vector", "0 0 -1"},
+                                       {"coeff-of-thrust", 0.109919 * strength},
+                                       {"coeff-of-torque", 0.040164 * strength},
+                                       {"coeff-of-inplane-drag", drag},
+                                       {"max-rpm", 6396.667},
+                                       {"propeller-diameter", 0.2286},
+                                       {"smoothing-tc", 0.005}}}});
+    }
     robot.Load(config);
     return robot;
   }
@@ -43,49 +89,40 @@ class PathFollower : public projectairsim::SimpleFlightApi {
   projectairsim::Vector3 GetPosition() const override { return state.pose.position; }
   projectairsim::Kinematics state{};
   projectairsim::Vector3 last_velocity = projectairsim::Vector3::Zero();
+  // Set if the last command was to fly to a position or a height
+  std::optional<projectairsim::Vector3> last_position;
+  std::optional<float> last_height;
+  float accuracy = 0.001f;
   bool stalled = false;
   int cancel_after = 0;
   int commands = 0;
 
  protected:
   float GetCommandPeriod() const override { return 1.0f / 128; }
-  float GetDistanceAccuracy() const override { return 0.001f; }
+  float GetDistanceAccuracy() const override { return accuracy; }
   float GetTakeoffZ() const override { return -2.0f; }
   void CommandVelocity(float x, float y, float z, bool, float) override {
-    last_velocity = {x, y, z};
+    last_position.reset();
+    last_height.reset();
+    Fly({x, y, z});
+  }
+  void CommandVelocityZ(float x, float y, float z, bool, float) override {
+    last_position.reset();
+    last_height = z;
+    Fly({x, y, z - state.pose.position.z()});
+  }
+  void CommandPosition(float x, float y, float z, bool, float) override {
+    last_position = projectairsim::Vector3(x, y, z);
+  }
+
+ private:
+  void Fly(const projectairsim::Vector3& velocity) {
+    last_velocity = velocity;
     if (!stalled) state.pose.position += last_velocity * GetCommandPeriod();
     clock_.now += 7'812'500;
     if (++commands == cancel_after) CancelLastTask();
   }
- private:
-  ManualClock& clock_;
-};
 
-// Runs the real controller of a drone that is held in place in the air
-class HeldDrone : public projectairsim::SimpleFlightApi {
- public:
-  HeldDrone(const projectairsim::Robot& robot, ManualClock& clock)
-      : SimpleFlightApi(robot, nullptr), clock_(clock) {
-    BeginUpdate();
-    SetKinematics(&state_);
-    EnableApiControl();
-    Arm(0);
-  }
-  ~HeldDrone() { EndUpdate(); }
-
-  // Power of the first rotor, 0 to 1, after it has tried to climb at 0.05 m/s
-  // for this many more steps
-  float Climb(int steps) {
-    for (int i = 0; i < steps; ++i) {
-      CommandVelocity(0, 0, -0.05f, true, 0);
-      clock_.now += 3'000'000;
-      Update();
-    }
-    return GetControlSignals(0).at(0);
-  }
-
- private:
-  projectairsim::Kinematics state_{};
   ManualClock& clock_;
 };
 
@@ -129,10 +166,464 @@ TEST_F(PathCompletion, CancelledTakeoffDoesNotReportSuccess) {
   EXPECT_LT(clock->now, 1'000'000'000);
 }
 
+// With "precise-control" it can hold a position by itself
+
+constexpr const char* kPrecise = R"({"precise-control": true})";
+
+class PathWithPreciseControl : public PathCompletion {
+ protected:
+  // Goes 10 m north and 0.3 m up, which is within the distance accuracy
+  bool Move(PathFollower& drone) {
+    drone.accuracy = 0.5f;
+    return drone.MoveToPosition(
+        goal.x(), goal.y(), goal.z(), 1.0f, 60.0f,
+        projectairsim::DrivetrainType::MaxDegreeOfFreedom, true, 0, -1, 0, 0);
+  }
+  const projectairsim::Vector3 goal{10, 0, -0.3f};
+};
+
+TEST_F(PathWithPreciseControl, StaysAtTheEndOfTheMove) {
+  auto precise_robot = projectairsim::Scene::MakePathTestRobot(kPrecise);
+  PathFollower precise(precise_robot, *clock);
+  precise.BeginUpdate();
+  EXPECT_TRUE(Move(precise));
+  ASSERT_TRUE(precise.last_position.has_value());
+  EXPECT_EQ(*precise.last_position, goal);
+}
+
+TEST_F(PathWithPreciseControl, KeepsTheHeightOfThePath) {
+  auto precise_robot = projectairsim::Scene::MakePathTestRobot(kPrecise);
+  PathFollower precise(precise_robot, *clock);
+  precise.BeginUpdate();
+  EXPECT_TRUE(Move(precise));
+  // It is still a little before the end
+  const projectairsim::Vector3 position = precise.state.pose.position;
+  EXPECT_NEAR(position.z(), goal.z() * position.x() / goal.x(), 0.02f);
+}
+
+TEST_F(PathWithPreciseControl, IsOffUnlessAskedFor) {
+  EXPECT_TRUE(Move(api));
+  EXPECT_FALSE(api.last_position.has_value());
+  EXPECT_FALSE(api.last_height.has_value());
+  EXPECT_TRUE(api.last_velocity.isZero());
+  EXPECT_FLOAT_EQ(api.state.pose.position.z(), 0.0f);
+}
+
+TEST_F(PathWithPreciseControl, IsForMultirotorsOnly) {
+  auto plane_robot =
+      projectairsim::Scene::MakePathTestRobot(kPrecise, "vtol-quad-tiltrotor");
+  PathFollower plane(plane_robot, *clock);
+  EXPECT_TRUE(Move(plane));
+  EXPECT_FALSE(plane.last_position.has_value());
+}
+
+// The poses of a robot and of its parts, as the scene keeps them
+class RobotFrames : public projectairsim::TransformTree {
+ public:
+  explicit RobotFrames(projectairsim::Robot robot) {
+    Register(robot, kRefFrameGlobal);
+    Register(robot.GetHomeRefFrame(), kRefFrameGlobal);
+    robot.RegisterChildTransformNodes(*this);
+  }
+};
+
+// Runs the real controller of a drone that is held in place in the air
+class HeldDrone : private RobotFrames, public projectairsim::SimpleFlightApi {
+ public:
+  HeldDrone(const char* settings, ManualClock& clock,
+            float propeller_mass = 0.055f)
+      : HeldDrone(projectairsim::Scene::MakePathTestRobot(
+                      settings, "quadrotor-x", propeller_mass),
+                  clock) {}
+  HeldDrone(const projectairsim::Robot& robot, ManualClock& clock)
+      : RobotFrames(robot), SimpleFlightApi(robot, this), clock_(clock) {
+    BeginUpdate();
+    SetKinematics(&state_);
+    EnableApiControl();
+    Arm(0);
+    state_.twist.linear.z() = -0.5f;  // it takes off
+    Try(10, {0, 0, -0.5f}, 0);
+    state_.twist.linear.z() = 0;
+  }
+  ~HeldDrone() { EndUpdate(); }
+
+  // Mean power of its rotors after it has tried to climb at 0.05 m/s for this
+  // many more steps
+  float Climb(int steps) {
+    const auto power = Try(steps, {0, 0, -0.05f}, 0);
+    return (power[0] + power[1] + power[2] + power[3]) / 4;
+  }
+
+  // How much more power the rear rotors get than the front ones when it has
+  // tried to fly north for this many more seconds
+  float FlyNorth(float seconds) {
+    const auto power = Try(seconds / 0.003f, {0.5f, 0, 0}, 0);
+    return power[1] + power[3] - power[0] - power[2];
+  }
+
+  // The same between the two turning directions of the rotors when it tries to
+  // turn to the right
+  float Turn() {
+    const auto power = Try(300, {0, 0, 0}, 0.05f);
+    return power[0] + power[1] - power[2] - power[3];
+  }
+
+ private:
+  // Returns the power of the rotors front right, rear left, front left and
+  // rear right
+  std::array<float, 4> Try(int steps, const projectairsim::Vector3& velocity,
+                           float yaw_rate) {
+    for (int i = 0; i < steps; ++i) {
+      CommandVelocity(velocity.x(), velocity.y(), velocity.z(), true, yaw_rate);
+      clock_.now += 3'000'000;
+      Update();
+    }
+    std::array<float, 4> power;
+    for (int i = 0; i < 4; ++i) power[i] = GetControlSignals(i).at(0);
+    return power;
+  }
+
+  projectairsim::Kinematics state_{};
+  ManualClock& clock_;
+};
+
+// Flies the moves of the API with the real controller in a real quadcopter
+class FlownDrone : private RobotFrames, public projectairsim::SimpleFlightApi {
+ public:
+  FlownDrone(const projectairsim::Robot& robot, ManualClock& clock,
+             const projectairsim::Vector3& wind, float strength = 1)
+      : RobotFrames(robot), SimpleFlightApi(robot, this), clock_(clock) {
+    body.wind = wind;
+    body.strength = strength;
+    body.state.pose.position = start;
+    BeginUpdate();
+    SetKinematics(&body.state);
+    EnableApiControl();
+    Arm(0);
+    CommandPosition(start.x(), start.y(), start.z(), true, 0);
+    Wait(15);
+    furthest = lowest = furthest_turned = -1e6f;
+    highest = 1e6f;
+    fastest = 0;
+  }
+  ~FlownDrone() { EndUpdate(); }
+
+  using SimpleFlightApi::GetTakeoffZ;
+
+  // Time passes without a command
+  void Wait(float seconds) {
+    for (int i = 0; i < seconds / QuadBody::kStep; ++i) {
+      clock_.now += static_cast<TimeNano>(QuadBody::kStep * 1e9f);
+      Update();
+      std::vector<float> power;
+      for (int k = 0; k < 4; ++k) power.push_back(GetControlSignals(k).at(0));
+      body.Move(power);
+      furthest = std::max(furthest, body.Position().x());
+      lowest = std::max(lowest, body.Position().z());
+      highest = std::min(highest, body.Position().z());
+      furthest_turned = std::max(furthest_turned, body.Heading());
+      fastest = std::max(fastest, body.Velocity().norm());
+    }
+  }
+
+  const projectairsim::Vector3 start{0, 0, -20};
+  QuadBody body;
+  float furthest = 0;         // to the north
+  float lowest = 0;           // down
+  float highest = 0;          // down
+  float furthest_turned = 0;  // to the right
+  float fastest = 0;
+
+ protected:
+  // Land() asks for the speed until the drone sinks, so time passes here too
+  projectairsim::Vector3 GetVelocity() const override {
+    const_cast<FlownDrone*>(this)->Wait(GetCommandPeriod());
+    return SimpleFlightApi::GetVelocity();
+  }
+  // The moves send their commands and wait for the clock, so time passes here
+  void CommandVelocity(float x, float y, float z, bool is_rate,
+                       float yaw) override {
+    SimpleFlightApi::CommandVelocity(x, y, z, is_rate, yaw);
+    Wait(GetCommandPeriod());
+  }
+  void CommandVelocityZ(float x, float y, float z, bool is_rate,
+                        float yaw) override {
+    SimpleFlightApi::CommandVelocityZ(x, y, z, is_rate, yaw);
+    Wait(GetCommandPeriod());
+  }
+  void CommandPosition(float x, float y, float z, bool is_rate,
+                       float yaw) override {
+    SimpleFlightApi::CommandPosition(x, y, z, is_rate, yaw);
+    Wait(GetCommandPeriod());
+  }
+
+ private:
+  ManualClock& clock_;
+};
+
+class FlownMoves : public PathCompletion,
+                   public ::testing::WithParamInterface<float> {
+ protected:
+  void SetUp() override {
+    PathCompletion::SetUp();
+    const projectairsim::Vector3 wind(5, 0, 0);  // makes braking harder
+    drone = std::make_unique<FlownDrone>(
+        projectairsim::Scene::MakePathTestRobot(kPrecise), *clock, wind);
+  }
+  std::unique_ptr<FlownDrone> drone;
+};
+
+TEST_P(FlownMoves, BrakeInTime) {
+  const projectairsim::Vector3 goal(80, 0, -22);
+  EXPECT_TRUE(
+      drone->MoveToPosition(goal.x(), goal.y(), goal.z(), GetParam(), 120,
+                            projectairsim::DrivetrainType::MaxDegreeOfFreedom,
+                            true, 0, -1, 1, clock->now));
+  drone->Wait(8);
+  EXPECT_LT(drone->furthest, goal.x() + 0.2f);
+  EXPECT_LT((drone->body.Position() - goal).norm(), 0.03f)
+      << "is at " << drone->body.Position().transpose();
+}
+
+INSTANTIATE_TEST_SUITE_P(MetersPerSecond, FlownMoves,
+                         ::testing::Values(1, 3, 5, 10, 15));
+
+TEST_F(FlownMoves, HoverStaysWhereItComesToAStop) {
+  drone->MoveByVelocity(10, 0, 0, 5,
+                        projectairsim::DrivetrainType::MaxDegreeOfFreedom, true,
+                        0, clock->now);
+  EXPECT_GT(drone->body.Velocity().x(), 9.5f);
+  EXPECT_TRUE(drone->Hover(clock->now));
+  drone->Wait(8);
+  EXPECT_LT(drone->furthest - drone->body.Position().x(), 0.2f) << "flew back";
+  EXPECT_LT(drone->body.Velocity().norm(), 0.02f);
+}
+
+// Looking ahead means that it turns a lot on the way
+TEST_F(FlownMoves, KeepItsHeightWhileItLooksAhead) {
+  EXPECT_TRUE(drone->MoveOnPath(
+      {{20, 0, -20}, {20, 20, -20}, {0, 20, -20}, {0, 0, -20}}, 5, 60,
+      projectairsim::DrivetrainType::ForwardOnly, false, 0, -1, 1, clock->now));
+  EXPECT_LT(drone->lowest, -19.9f);
+}
+
+TEST_F(FlownMoves, TurnExactlyToTheHeading) {
+  EXPECT_TRUE(drone->RotateToYaw(2, 10, 0.09f, 0, clock->now));
+  drone->Wait(3);
+  EXPECT_NEAR(drone->body.Heading(), 2, 0.005f);
+  EXPECT_LT((drone->body.Position() - drone->start).norm(), 0.05f);
+}
+
+// The parameter is how fast it is asked to turn (rad/s)
+using FlownTurns = FlownMoves;
+
+TEST_P(FlownTurns, EndAtTheHeadingWithoutSwingingPastIt) {
+  const TimeNano start = clock->now;
+  EXPECT_TRUE(drone->RotateToYaw(2, 30, 0.09f, GetParam(), clock->now));
+  EXPECT_LT((clock->now - start) * 1e-9f, 2 / GetParam() + 3);
+  drone->Wait(3);
+  EXPECT_LT(drone->furthest_turned, 2.02f);
+  EXPECT_NEAR(drone->body.Heading(), 2, 0.005f);
+}
+
+INSTANTIATE_TEST_SUITE_P(RadiansPerSecond, FlownTurns,
+                         ::testing::Values(0.2f, 1.0f, 1.5f, 2.0f, 2.5f));
+
+// Drones with weaker and stronger rotors in strong wind. The parameter is the
+// throttle at which they hover.
+class FlownDrones : public PathCompletion,
+                    public ::testing::WithParamInterface<float> {
+ protected:
+  void SetUp() override {
+    PathCompletion::SetUp();
+    const float strength = QuadBody::kMass * QuadBody::kGravity /
+                           (4 * QuadBody::kMaxThrust * GetParam());
+    drone = std::make_unique<FlownDrone>(
+        projectairsim::Scene::MakePathTestRobot(kPrecise, "quadrotor-x", 0.055f,
+                                                strength),
+        *clock, projectairsim::Vector3(12, 0, 0), strength);
+  }
+
+  void FlyTo(float z) {
+    EXPECT_TRUE(drone->MoveToPosition(
+        0, 0, z, 8, 60, projectairsim::DrivetrainType::MaxDegreeOfFreedom, true,
+        0, -1, 1, clock->now));
+    drone->Wait(5);
+    EXPECT_NEAR(drone->body.Position().z(), z, 0.05f);
+  }
+
+  std::unique_ptr<FlownDrone> drone;
+};
+
+TEST_P(FlownDrones, TurnWithoutSwingingPastTheHeading) {
+  EXPECT_TRUE(drone->RotateToYaw(2, 30, 0.09f, 0, clock->now));
+  drone->Wait(5);
+  EXPECT_LT(drone->furthest_turned, 2.05f);
+  EXPECT_NEAR(drone->body.Heading(), 2, 0.01f);
+}
+
+TEST_P(FlownDrones, StopInTimeOnTheWayDown) {
+  FlyTo(40);
+  EXPECT_LT(drone->lowest, 40.2f);
+}
+
+TEST_P(FlownDrones, StopInTimeOnTheWayUp) {
+  FlyTo(-80);
+  EXPECT_GT(drone->highest, -80.2f);
+}
+
+TEST_P(FlownDrones, KnowThatTheyHaveLanded) {
+  // This simple model would hop on the ground in strong wind
+  drone->body.wind = projectairsim::Vector3::Zero();
+  drone->Wait(5);
+  drone->body.ground = drone->body.Position().z() + 1;
+  EXPECT_TRUE(drone->Land(60, clock->now));
+  EXPECT_EQ(drone->GetLandedState(), projectairsim::LandedState::Landed);
+  // Now it won't sink anymore, so there is nothing to wait for
+  const TimeNano start = clock->now;
+  EXPECT_TRUE(drone->Land(60, clock->now));
+  EXPECT_LT((clock->now - start) * 1e-9f, 1);
+}
+
+INSTANTIATE_TEST_SUITE_P(HoverThrottle, FlownDrones,
+                         ::testing::Values(0.2f, 0.35f, 0.5f, 0.8f, 0.88f));
+
+TEST_F(PathCompletion, TurnsAsFastAsAskedThoughItsRotorsHaveDrag) {
+  const float drag = 0.08f, revs_per_second = 6396.667f / 60,
+              diameter = 0.2286f;
+  FlownDrone drone(projectairsim::Scene::MakePathTestRobot(
+                       kPrecise, "quadrotor-x", 0.055f, 1, 0, drag),
+                   *clock, projectairsim::Vector3::Zero());
+  drone.body.rotor_drag =
+      drag * 1.225f * revs_per_second * std::pow(diameter, 3.0f);
+  for (const float rate : {0.5f, -0.3f}) {
+    EXPECT_TRUE(drone.RotateByYawRate(rate, 2, clock->now));
+    EXPECT_NEAR(drone.body.state.twist.angular.z(), rate, 0.005f);
+  }
+}
+
+using FlownInThinAir = PathCompletion;
+
+TEST_F(FlownInThinAir, TurnWithoutSwingingPastTheHeading) {
+  // 2000 m up, its rotors only push and turn it 0.82 times as strongly
+  FlownDrone drone(projectairsim::Scene::MakePathTestRobot(
+                       kPrecise, "quadrotor-x", 0.055f, 1, 2000),
+                   *clock, projectairsim::Vector3(12, 0, 0), 0.82f);
+  EXPECT_TRUE(drone.RotateToYaw(2, 30, 0.09f, 0, clock->now));
+  drone.Wait(5);
+  EXPECT_LT(drone.furthest_turned, 2.05f);
+  EXPECT_NEAR(drone.body.Heading(), 2, 0.01f);
+}
+
+// The parameter is a setting that limits what the drone may do. It must arrive
+// as exactly, and turn as readily, as without it.
+class FlownWithALimit : public PathCompletion,
+                        public ::testing::WithParamInterface<const char*> {};
+
+TEST_P(FlownWithALimit, ArriveExactly) {
+  const std::string settings =
+      std::string(R"({"precise-control": true, "parameters": {)") + GetParam() +
+      "}}";
+  FlownDrone drone(projectairsim::Scene::MakePathTestRobot(settings.c_str()),
+                   *clock, projectairsim::Vector3(3, 0, 0));
+  // Facing northeast, it has to pitch and roll to fly north
+  constexpr float northeast = 0.7854f;
+  const TimeNano start = clock->now;
+  EXPECT_TRUE(drone.RotateToYaw(northeast, 30, 0.09f, 0, clock->now));
+  EXPECT_LT((clock->now - start) * 1e-9f, 5);
+  drone.Wait(3);
+  EXPECT_NEAR(drone.body.Heading(), northeast, 0.002f);
+
+  const projectairsim::Vector3 goal(60, 0, -22);
+  EXPECT_TRUE(
+      drone.MoveToPosition(goal.x(), goal.y(), goal.z(), 8, 60,
+                           projectairsim::DrivetrainType::MaxDegreeOfFreedom,
+                           false, northeast, -1, 1, clock->now));
+  drone.Wait(6);
+  EXPECT_LT(drone.furthest, goal.x() + 0.05f);
+  EXPECT_LT((drone.body.Position() - goal).norm(), 0.05f)
+      << "is at " << drone.body.Position().transpose();
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Settings, FlownWithALimit,
+    ::testing::Values("", R"("MC_ROLL_MAX": 0.3)", R"("MC_PITCH_MAX": 0.3)",
+                      R"("MC_YAWRATE_MAX": 1)", R"("MPC_XY_VEL_MAX": 15)",
+                      R"("MPC_XY_VEL_MAX": 3)", R"("MPC_Z_VEL_MAX": 0.5)"));
+
+// The path turns back sharply. The parameter is the speed in m/s.
+class FlownCorners : public FlownMoves {
+ protected:
+  void Fly(const std::vector<std::vector<float>>& path, float length) {
+    const TimeNano start = clock->now;
+    EXPECT_TRUE(
+        drone->MoveOnPath(path, GetParam(), 1000,
+                          projectairsim::DrivetrainType::MaxDegreeOfFreedom,
+                          true, 0, -1, 1, clock->now));
+    EXPECT_LT((clock->now - start) * 1e-9f, 1.1f * length / GetParam() + 15);
+    drone->Wait(8);
+    const auto& end = path.back();
+    EXPECT_LT((drone->body.Position() -
+               projectairsim::Vector3(end[0], end[1], end[2]))
+                  .norm(),
+              0.03f)
+        << "is at " << drone->body.Position().transpose();
+  }
+};
+
+TEST_P(FlownCorners, FlyThereAndBack) {
+  Fly({{10, 0, -20}, {0, 0, -20}}, 20);
+  EXPECT_GT(drone->furthest, 9);
+}
+
+TEST_P(FlownCorners, FlyNarrowLanes) {
+  Fly({{10, 0, -20}, {10, 0.4f, -20}, {0, 0.4f, -20}}, 20.4f);
+  EXPECT_GT(drone->furthest, 9);
+}
+
+INSTANTIATE_TEST_SUITE_P(MetersPerSecond, FlownCorners,
+                         ::testing::Values(0.3f, 0.6f, 1.5f, 5, 10));
+
+TEST_F(FlownMoves, KeepASlowSpeedToTheEnd) {
+  for (const auto& goal : {projectairsim::Vector3(1.5f, 0, -20),
+                           projectairsim::Vector3(1.5f, 0, -21.5f)}) {
+    EXPECT_TRUE(
+        drone->MoveToPosition(goal.x(), goal.y(), goal.z(), 0.1f, 60,
+                              projectairsim::DrivetrainType::MaxDegreeOfFreedom,
+                              true, 0, -1, 1, clock->now));
+    drone->Wait(8);
+    EXPECT_LT(drone->fastest, 0.15f);
+    EXPECT_LT((drone->body.Position() - goal).norm(), 0.02f);
+  }
+}
+
+TEST_F(FlownMoves, LandRightAfterTakingOff) {
+  drone->body.ground = -19;
+  EXPECT_TRUE(drone->Land(60, clock->now));
+  EXPECT_EQ(drone->GetLandedState(), projectairsim::LandedState::Landed);
+  EXPECT_TRUE(drone->Takeoff(20, clock->now));
+  const TimeNano start = clock->now;
+  EXPECT_TRUE(drone->Land(60, clock->now));
+  // 2 m at 0.2 m/s, and then it waits for a second
+  EXPECT_LT((clock->now - start) * 1e-9f, 14);
+  EXPECT_EQ(drone->GetLandedState(), projectairsim::LandedState::Landed);
+}
+
+// Home is on the ground, where it could not turn anymore
+TEST_F(FlownMoves, EndAboveHome) {
+  EXPECT_TRUE(drone->RotateToYaw(2, 10, 0.09f, 0, clock->now));
+  EXPECT_TRUE(drone->GoHome(60, 3, clock->now));
+  drone->Wait(3);
+  const projectairsim::Vector3 above_home(0, 0, drone->GetTakeoffZ());
+  EXPECT_LT((drone->body.Position() - above_home).norm(), 0.05f)
+      << "is at " << drone->body.Position().transpose();
+  EXPECT_NEAR(drone->body.Heading(), 0, 0.01f);
+}
+
 using SimpleFlightGains = PathCompletion;
 
 TEST_F(SimpleFlightGains, KeepWorkingAfterTheyWereChanged) {
-  HeldDrone drone(robot, *clock);
+  HeldDrone drone("{}", *clock);
   drone.Climb(300);
   // For along, across and down: the push for a speed error, and the one that
   // grows as long as there is an error
@@ -140,6 +631,62 @@ TEST_F(SimpleFlightGains, KeepWorkingAfterTheyWereChanged) {
   const float at_first = drone.Climb(1);
   EXPECT_NEAR(at_first, 0.5f * (1 + 4 * 0.05f), 0.005f);
   EXPECT_GT(drone.Climb(300), at_first + 0.05f);
+}
+
+using SimpleFlightSettings = PathCompletion;
+
+TEST_F(SimpleFlightSettings, TurnOnPreciseControl) {
+  // It leans more and more as long as it does not get anywhere
+  HeldDrone usual("{}", *clock);
+  EXPECT_FLOAT_EQ(usual.FlyNorth(1), usual.FlyNorth(2));
+  HeldDrone precise(kPrecise, *clock);
+  const float at_first = precise.FlyNorth(1);
+  EXPECT_GT(precise.FlyNorth(2), at_first + 0.05f);
+}
+
+TEST_F(SimpleFlightSettings, OverrideTheGainsOfPreciseControl) {
+  constexpr const char* no_learning = R"({
+      "precise-control": true, "parameters": {"MPC_XY_VEL_I": 0}})";
+  HeldDrone drone(no_learning, *clock);
+  EXPECT_FLOAT_EQ(drone.FlyNorth(1), drone.FlyNorth(2));
+}
+
+TEST_F(SimpleFlightSettings, SwitchOffHoldingThePosition) {
+  constexpr const char* no_position_gain = R"({
+      "precise-control": true, "parameters": {"MPC_XY_P": 0}})";
+  FlownDrone drone(projectairsim::Scene::MakePathTestRobot(no_position_gain),
+                   *clock, projectairsim::Vector3::Zero());
+  EXPECT_TRUE(drone.MoveToPosition(
+      20, 0, -20, 5, 20, projectairsim::DrivetrainType::MaxDegreeOfFreedom,
+      true, 0, -1, 1, clock->now));
+  drone.Wait(3);
+  EXPECT_NEAR(drone.body.Position().x(), 20, 1);
+}
+
+// The heavier its propellers, the more power it takes to turn
+TEST_F(SimpleFlightSettings, FitTheTurningToTheDrone) {
+  const auto turning_effort = [this](const char* settings, float mass) {
+    return HeldDrone(settings, *clock, mass).Turn();
+  };
+  EXPECT_FLOAT_EQ(turning_effort("{}", 0.055f), turning_effort("{}", 0.11f));
+  // kg m^2: the body, and four propellers 0.358 m away from the middle
+  const auto inertia = [](float mass) {
+    return 0.00371f + 4 * mass * 2 * 0.253f * 0.253f;
+  };
+  EXPECT_NEAR(
+      turning_effort(kPrecise, 0.11f) / turning_effort(kPrecise, 0.055f),
+      inertia(0.11f) / inertia(0.055f), 0.01f);
+}
+
+// 2000 m up the rotors turn it 0.82 times as strongly
+TEST_F(SimpleFlightSettings, FitTheTurningToThinAir) {
+  const auto turning_effort = [this](float height) {
+    return HeldDrone(projectairsim::Scene::MakePathTestRobot(
+                         kPrecise, "quadrotor-x", 0.055f, 1, height),
+                     *clock)
+        .Turn();
+  };
+  EXPECT_NEAR(turning_effort(2000) / turning_effort(0), 1 / 0.82f, 0.01f);
 }
 
 }  // namespace

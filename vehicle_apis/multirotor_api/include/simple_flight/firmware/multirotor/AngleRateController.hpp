@@ -55,6 +55,9 @@ class AngleRateController : public IAxisController {
     pid_->Update();
 
     output_ = pid_->GetOutput();
+    // Precise control: the PID only reacts to an error, so the drag of the
+    // rotors would keep the drone from turning as fast as it should
+    if (axis_ == 2) output_ += params_->turning_drag * pid_->GetGoal();
   }
 
   TReal GetOutput() override { return output_; }

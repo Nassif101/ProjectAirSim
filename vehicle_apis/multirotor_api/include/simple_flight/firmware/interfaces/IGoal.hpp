@@ -15,6 +15,7 @@ class IGoal {
  public:
   virtual const Axis4r& GetGoalValue() const = 0;
   virtual const GoalMode& GetGoalMode() const = 0;
+  virtual bool IsOnGround() const { return false; }
 
   virtual ~IGoal() = default;
 };

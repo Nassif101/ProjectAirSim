@@ -11,6 +11,7 @@
 
 #include "../Params.hpp"
 #include "../PidController.hpp"
+#include "../SimpleFlightCommonUtils.hpp"
 #include "../interfaces/CommonStructs.hpp"
 #include "../interfaces/IAxisController.hpp"
 #include "../interfaces/IBoardClock.hpp"
@@ -26,6 +27,23 @@ class AngleLevelController : public IAxisController,
  public:
   AngleLevelController(Params* params, const IBoardClock* clock = nullptr)
       : params_(params), clock_(clock) {}
+
+  // Precise control: how fast the drone may still turn (rad/s) at this angle
+  // from its heading, so that it comes to a stop there. `angles` tell how it
+  // leans.
+  static TReal GetApproachYawRate(TReal angle, const Params& params,
+                                  const Axis3r& angles) {
+    // To turn, half of the rotors run faster and half of them slower than it
+    // takes to hold the drone up. Only the power left over can do that, and
+    // the more it leans, the less that is. A quarter stays in reserve.
+    const TReal throttle =
+        std::min(params.hover_throttle / GetUpwardShare(angles), TReal(1));
+    const TReal spare = std::max(std::min(throttle, 1 - throttle), 0.02f);
+    return GetApproachSpeed(
+        angle,
+        params.angle_level_pid.p.Yaw() * params.angle_rate_pid.max_limit.Yaw(),
+        0.75f * spare * params.turning_power);
+  }
 
   void Initialize(unsigned int axis, const IGoal* goal,
                   const IStateEstimator* state_estimator) override {
@@ -78,8 +96,14 @@ class AngleLevelController : public IAxisController,
     pid_->Update();
 
     // use this to drive rate controller
-    rate_goal_[axis_] =
-        pid_->GetOutput() * params_->angle_rate_pid.max_limit[axis_];
+    const TReal max_rate = params_->angle_rate_pid.max_limit[axis_];
+    rate_goal_[axis_] = pid_->GetOutput() * max_rate;
+    if (params_->precise_control && axis_ == 2) {
+      const TReal fastest =
+          GetApproachYawRate(std::abs(goal_angle - measured_angle), *params_,
+                             state_estimator_->GetAngles());
+      rate_goal_[axis_] = std::clamp(rate_goal_[axis_], -fastest, fastest);
+    }
     rate_controller_->Update();
 
     // rate controller's output is final output

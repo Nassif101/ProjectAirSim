@@ -81,6 +81,7 @@ class Firmware : public IFirmware {
     controller_->Update();
 
     const AxisNr& output_controls = controller_->GetOutput();
+    offboard_api_.SetAskedThrottle(output_controls[3]);
 
     // convert controller output in to motor outputs
     mixer_.GetMotorOutput(output_controls, motor_outputs_);

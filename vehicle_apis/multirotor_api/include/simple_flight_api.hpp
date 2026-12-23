@@ -139,6 +139,9 @@ class SimpleFlightApi : public VTOLFWApiBase {
 
  protected:
   // optional overrides
+  bool CanHoldPosition() const override { return precise_control_; }
+  float GetApproachVelocity(float distance, float down) const override;
+  float GetApproachYawRate(float angle) const override;
   Vector3 GetAngles() const override;
   Vector3 GetPosition() const override;
   Vector3 GetVelocity() const override;
@@ -159,6 +162,14 @@ class SimpleFlightApi : public VTOLFWApiBase {
 
  private:
   void LoadSettings(const Robot& robot);
+  // See simple_flight::Params::UsePreciseControl(). 0 if the drone's own data
+  // does not tell.
+  float GetTurningPower() const;
+  float GetHoverThrottle() const;
+  float GetTurningDrag(float hover_throttle) const;
+  // How dense the air is at the start, compared with the air at sea level. The
+  // rotors push and turn the drone less in thin air.
+  float GetAirDensityRatio() const;
 
  private:
   std::unordered_map<std::string, float> params_map_;
@@ -178,6 +189,7 @@ class SimpleFlightApi : public VTOLFWApiBase {
   std::mutex update_lock_;
   VehicleKind vehicle_kind_ =
       VehicleKind::Multirotor;  // The type of vehicle being controlled
+  bool precise_control_ = false;  // see simple_flight::Params
 };
 
 }  // namespace projectairsim

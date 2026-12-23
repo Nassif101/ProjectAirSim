@@ -115,7 +115,12 @@
           "type": "object",
           "required": [ "actuator-order" ],
           "properties": {
-            "actuator-order": { "$ref": "#/definitions/actuator-order" }
+            "actuator-order": { "$ref": "#/definitions/actuator-order" },
+            "precise-control": { "type": "boolean", "default": false },
+            "parameters": {
+              "type": "object",
+              "additionalProperties": { "type": "number" }
+            }
           }
         },
         "simple-drive-api-settings": {

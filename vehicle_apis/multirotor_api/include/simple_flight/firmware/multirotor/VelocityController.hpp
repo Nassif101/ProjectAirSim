@@ -14,6 +14,7 @@
 #include "../interfaces/IGoal.hpp"
 #include "../interfaces/IUpdatable.hpp"
 #include "AngleLevelController.hpp"
+#include "PassthroughController.hpp"
 
 // enum for world or body frame
 enum class VelocityFrameType { kWorld, kBody };
