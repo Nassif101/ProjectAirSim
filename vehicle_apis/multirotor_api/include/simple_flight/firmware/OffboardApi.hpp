@@ -42,6 +42,7 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
     has_api_control_ = false;
     landed_ = true;
     takenoff_ = false;
+    waits_for_command_ = false;
     goal_timestamp_ = clock_->Millis();
     UpdateGoalFromRc();
   }
@@ -53,7 +54,7 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
     if (!has_api_control_)
       UpdateGoalFromRc();
     else {
-      if (takenoff_ &&
+      if (takenoff_ && !waits_for_command_ &&
           (clock_->Millis() - goal_timestamp_ > params_->api_goal_timeout)) {
         if (!is_api_timedout_) {
           comm_link_->Log(
@@ -115,6 +116,7 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
       if (goal_mode != nullptr) goal_mode_ = *goal_mode;
       goal_timestamp_ = clock_->Millis();
       is_api_timedout_ = false;
+      waits_for_command_ = false;
       return true;
     } else {
       message = "requestApiControl() must be called before using API control";
@@ -164,6 +166,7 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
       vehicle_state_.SetState(VehicleStateType::kDisarmed);
       goal_ = Axis4r(0, 0, 0, 0);
       goal_mode_ = GoalMode::GetAllRateMode();
+      waits_for_command_ = true;
 
       message = "Vehicle is disarmed";
       comm_link_->Log(message, ICommLink::kLogLevelInfo);
@@ -249,6 +252,7 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
 
   bool has_api_control_;
   bool is_api_timedout_;
+  bool waits_for_command_;  // the goal stays until then
   bool landed_, takenoff_;
 };
 
