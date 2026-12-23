@@ -784,6 +784,25 @@ TEST_F(MovesInStep, TheSimulationWaitsForAMoveThatTakesOver) {
   EXPECT_EQ(drone.CommandedSteps(), (std::vector<int>{1, 1, 7}));
 }
 
+// When the old move has ended and the new one hasn't begun yet
+TEST_F(MovesInStep, TheSimulationWaitsForTheMoveThatIsNext) {
+  projectairsim::CancelToken token;
+  token.BeginSteps();
+  token.CancelAndLock();
+  std::atomic<bool> has_worked{false};
+  auto next = std::async(std::launch::async, [&] {
+    token.CancelAndLock();
+    has_worked = true;
+    token.WaitForTurn([] { return false; });
+    token.Unlock();
+  });
+  EXPECT_TRUE(Becomes([&] { return token.IsCancelled(); }));
+  token.Unlock();
+  EXPECT_TRUE(token.RunInStep(std::chrono::seconds(10)));
+  EXPECT_TRUE(has_worked);
+  token.Cancel();
+}
+
 TEST_F(MovesInStep, TheLastOfManyMovesWins) {
   drone.is_blocked = true;
   auto first = drone.Start(North(1));
