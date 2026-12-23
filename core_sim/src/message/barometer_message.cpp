@@ -33,6 +33,8 @@ class BarometerMessage::Impl : public MessageImpl {
 
   json getData() const;
 
+  float GetAltitude() const { return altitude; }
+
  private:
   TimeNano time_stamp;
   float altitude;
@@ -49,6 +51,10 @@ BarometerMessage::BarometerMessage(TimeNano time_stamp, float altitude,
                                                        pressure, qnh)) {}
 
 BarometerMessage::~BarometerMessage() {}
+
+float BarometerMessage::GetAltitude() const {
+  return static_cast<BarometerMessage::Impl*>(pimpl_.get())->GetAltitude();
+}
 
 std::string BarometerMessage::Serialize() const {
   return static_cast<BarometerMessage::Impl*>(pimpl_.get())->Serialize();

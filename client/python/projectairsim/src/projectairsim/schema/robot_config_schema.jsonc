@@ -117,6 +117,7 @@
           "properties": {
             "actuator-order": { "$ref": "#/definitions/actuator-order" },
             "precise-control": { "type": "boolean", "default": false },
+            "fly-on-sensors": { "type": "boolean", "default": false },
             "parameters": {
               "type": "object",
               "additionalProperties": { "type": "number" }

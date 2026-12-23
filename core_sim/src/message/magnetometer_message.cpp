@@ -35,6 +35,10 @@ class MagnetometerMessage::Impl : public MessageImpl {
                      magnetic_field_covariance);
   json getData() const;
 
+  Vector3 GetMagneticFieldBody() const {
+    return magnetic_field_body.ToVector3();
+  }
+
  private:
   TimeNano time_stamp;
   Vector3Msgpack magnetic_field_body;  // in Gauss
@@ -52,6 +56,11 @@ MagnetometerMessage::MagnetometerMessage(
           time_stamp, magnetic_field_body, magnetic_field_covariance)) {}
 
 MagnetometerMessage::~MagnetometerMessage() {}
+
+Vector3 MagnetometerMessage::GetMagneticFieldBody() const {
+  return static_cast<MagnetometerMessage::Impl*>(pimpl_.get())
+      ->GetMagneticFieldBody();
+}
 
 std::string MagnetometerMessage::Serialize() const {
   return static_cast<MagnetometerMessage::Impl*>(pimpl_.get())->Serialize();

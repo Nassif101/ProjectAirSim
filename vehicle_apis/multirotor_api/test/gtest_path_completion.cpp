@@ -12,85 +12,12 @@
 #include <thread>
 
 #include "core_sim/clock.hpp"
-#include "core_sim/config_json.hpp"
-#include "core_sim/service_manager.hpp"
-#include "core_sim/transforms/transform_tree.hpp"
 #include "core_sim/transforms/transform_utils.hpp"
-#include "flown_quad.hpp"
+#include "flown_drone.hpp"
 #include "gtest/gtest.h"
-#include "json.hpp"
 #include "simple_flight_api.hpp"
-#include "state_manager.hpp"
-#include "topic_manager.hpp"
 
-namespace microsoft { namespace projectairsim {
-class Scene {
- public:
-  // `settings` are the simple-flight-api-settings, `propeller_mass` in kg. It
-  // has the size and the rotors of the sample drone. With a `strength` of 2 the
-  // rotors push and turn it twice as strongly. Its home is `height` meters up.
-  static Robot MakePathTestRobot(const char* settings = "{}",
-                                 const char* airframe = "quadrotor-x",
-                                 float propeller_mass = 0.055f,
-                                 float strength = 1, float height = 0,
-                                 float drag = 0) {
-    Logger logger([](const std::string&, LogLevel, const std::string&) {});
-    Robot robot("path_test", {{0, 0, -height}, {1, 0, 0, 0}}, logger,
-                TopicManager(logger), "", ServiceManager(logger),
-                StateManager(logger), "");
-    auto config = nlohmann::json::parse(R"({"physics-type":"non-physics",
-      "links":[{"name":"body"}],"controller":{"type":"simple-flight-api",
-      "airframe-setup":"quadrotor-x"}})");
-    config["controller"]["airframe-setup"] = airframe;
-    config["controller"]["simple-flight-api-settings"] =
-        nlohmann::json::parse(settings);
-    config["links"][0]["inertial"] = nlohmann::json::parse(
-        R"({"mass": 1, "inertia": {"type": "geometry",
-            "geometry": {"box": {"size": "0.18 0.11 0.04"}}}})");
-    for (const char* place : {"0.253 0.253 0", "-0.253 -0.253 0",
-                              "0.253 -0.253 0", "-0.253 0.253 0"}) {
-      const std::string name =
-          "Propeller_" + std::to_string(config["links"].size());
-      const nlohmann::json origin = {{"xyz", place}, {"rpy-deg", "0 0 0"}};
-      config["links"].push_back({{"name", name},
-                                 {"inertial",
-                                  {{"origin", origin},
-                                   {"mass", propeller_mass},
-                                   {"inertia", {{"type", "point-mass"}}}}}});
-      config["joints"].push_back({{"id", name + "_joint"},
-                                  {"type", "fixed"},
-                                  {"parent-link", "body"},
-                                  {"child-link", name},
-                                  {"axis", "0 0 1"}});
-      config["actuators"].push_back({{"name", name + "_motor"},
-                                     {"type", "rotor"},
-                                     {"parent-link", "body"},
-                                     {"child-link", name},
-                                     {"origin", origin},
-                                     {"rotor-settings",
-                                      {{"turning-direction", "clock-wise"},
-                                       {"normal-vector", "0 0 -1"},
-                                       {"coeff-of-thrust", 0.109919 * strength},
-                                       {"coeff-of-torque", 0.040164 * strength},
-                                       {"coeff-of-inplane-drag", drag},
-                                       {"max-rpm", 6396.667},
-                                       {"propeller-diameter", 0.2286},
-                                       {"smoothing-tc", 0.005}}}});
-    }
-    robot.Load(config);
-    return robot;
-  }
-};
-}}  // namespace microsoft::projectairsim
-
-namespace projectairsim = microsoft::projectairsim;
 namespace {
-class ManualClock : public projectairsim::ClockBase {
- public:
-  TimeNano NowSimNanos() const override { return now; }
-  TimeNano now = 0;
-};
-
 class PathFollower : public projectairsim::SimpleFlightApi {
  public:
   PathFollower(const projectairsim::Robot& robot, ManualClock& clock)
@@ -227,16 +154,6 @@ TEST_F(PathWithPreciseControl, IsForMultirotorsOnly) {
   EXPECT_FALSE(plane.last_position.has_value());
 }
 
-// The poses of a robot and of its parts, as the scene keeps them
-class RobotFrames : public projectairsim::TransformTree {
- public:
-  explicit RobotFrames(projectairsim::Robot robot) {
-    Register(robot, kRefFrameGlobal);
-    Register(robot.GetHomeRefFrame(), kRefFrameGlobal);
-    robot.RegisterChildTransformNodes(*this);
-  }
-};
-
 // Runs the real controller of a drone that is held in place in the air
 class HeldDrone : private RobotFrames, public projectairsim::SimpleFlightApi {
  public:
@@ -294,118 +211,6 @@ class HeldDrone : private RobotFrames, public projectairsim::SimpleFlightApi {
   }
 
   projectairsim::Kinematics state_{};
-  ManualClock& clock_;
-};
-
-// Flies the moves of the API with the real controller in a real quadcopter
-class FlownDrone : private RobotFrames, public projectairsim::SimpleFlightApi {
- public:
-  FlownDrone(const projectairsim::Robot& robot, ManualClock& clock,
-             const projectairsim::Vector3& wind, float strength = 1)
-      : RobotFrames(robot), SimpleFlightApi(robot, this), clock_(clock) {
-    body.wind = wind;
-    body.strength = strength;
-    body.state.pose.position = start;
-    BeginUpdate();
-    SetKinematics(&body.state);
-    EnableApiControl();
-    Arm(0);
-    CommandPosition(start.x(), start.y(), start.z(), true, 0);
-    Wait(15);
-    furthest = lowest = furthest_turned = -1e6f;
-    highest = 1e6f;
-    fastest = 0;
-  }
-  ~FlownDrone() { EndUpdate(); }
-
-  using SimpleFlightApi::GetTakeoffZ;
-
-  // Time passes without a command
-  void Wait(float seconds) {
-    for (int i = 0; i < seconds / QuadBody::kStep; ++i) {
-      clock_.now += static_cast<TimeNano>(QuadBody::kStep * 1e9f);
-      Update();
-      std::vector<float> power;
-      for (int k = 0; k < 4; ++k) power.push_back(GetControlSignals(k).at(0));
-      body.Move(power);
-      furthest = std::max(furthest, body.Position().x());
-      lowest = std::max(lowest, body.Position().z());
-      highest = std::min(highest, body.Position().z());
-      furthest_turned = std::max(furthest_turned, body.Heading());
-      fastest = std::max(fastest, body.Velocity().norm());
-    }
-  }
-
-  const projectairsim::Vector3 start{0, 0, -20};
-  QuadBody body;
-  float furthest = 0;         // to the north
-  float lowest = 0;           // down
-  float highest = 0;          // down
-  float furthest_turned = 0;  // to the right
-  float fastest = 0;
-
- protected:
-  // Land() asks for the speed until the drone sinks, so time passes here too
-  projectairsim::Vector3 GetVelocity() const override {
-    const_cast<FlownDrone*>(this)->Wait(GetCommandPeriod());
-    return SimpleFlightApi::GetVelocity();
-  }
-  // The moves send their commands and wait for the clock, so time passes here
-  void CommandVelocity(float x, float y, float z, bool is_rate,
-                       float yaw) override {
-    SimpleFlightApi::CommandVelocity(x, y, z, is_rate, yaw);
-    Wait(GetCommandPeriod());
-  }
-  void CommandVelocityZ(float x, float y, float z, bool is_rate,
-                        float yaw) override {
-    SimpleFlightApi::CommandVelocityZ(x, y, z, is_rate, yaw);
-    Wait(GetCommandPeriod());
-  }
-  void CommandPosition(float x, float y, float z, bool is_rate,
-                       float yaw) override {
-    SimpleFlightApi::CommandPosition(x, y, z, is_rate, yaw);
-    Wait(GetCommandPeriod());
-  }
-  void CommandRollPitchYawZ(float roll, float pitch, float yaw,
-                            float z) override {
-    SimpleFlightApi::CommandRollPitchYawZ(roll, pitch, yaw, z);
-    Wait(GetCommandPeriod());
-  }
-  void CommandRollPitchYawThrottle(float roll, float pitch, float yaw,
-                                   float throttle) override {
-    SimpleFlightApi::CommandRollPitchYawThrottle(roll, pitch, yaw, throttle);
-    Wait(GetCommandPeriod());
-  }
-  void CommandRollPitchYawrateThrottle(float roll, float pitch, float yaw_rate,
-                                       float throttle) override {
-    SimpleFlightApi::CommandRollPitchYawrateThrottle(roll, pitch, yaw_rate,
-                                                     throttle);
-    Wait(GetCommandPeriod());
-  }
-  void CommandRollPitchYawrateZ(float roll, float pitch, float yaw_rate,
-                                float z) override {
-    SimpleFlightApi::CommandRollPitchYawrateZ(roll, pitch, yaw_rate, z);
-    Wait(GetCommandPeriod());
-  }
-  void CommandAngleRatesZ(float roll_rate, float pitch_rate, float yaw_rate,
-                          float z) override {
-    SimpleFlightApi::CommandAngleRatesZ(roll_rate, pitch_rate, yaw_rate, z);
-    Wait(GetCommandPeriod());
-  }
-  void CommandAngleRatesThrottle(float roll_rate, float pitch_rate,
-                                 float yaw_rate, float throttle) override {
-    SimpleFlightApi::CommandAngleRatesThrottle(roll_rate, pitch_rate, yaw_rate,
-                                               throttle);
-    Wait(GetCommandPeriod());
-  }
-  void CommandMotorPWMs(float front_right, float rear_left, float front_left,
-                        float rear_right) override {
-    SimpleFlightApi::CommandMotorPWMs(front_right, rear_left, front_left,
-                                      rear_right);
-    Wait(GetCommandPeriod());
-  }
-
- private:
   ManualClock& clock_;
 };
 
@@ -1224,6 +1029,11 @@ TEST_P(FlownByOtherControllers, TurnAtRatesWithAThrottle) {
                                               clock->now));
   ExpectAngles(0.2f, -0.1f, 0);
   EXPECT_NEAR(Height() - height, 0.45f, 0.1f);
+}
+
+TEST_P(FlownByOtherControllers, TurnWithoutThrottle) {
+  drone->MoveByAngleRatesThrottle(1, 0, 0, 0, 0.5f, clock->now);
+  EXPECT_GT(drone->body.Lean(), 0.2f);
 }
 
 // Whoever asks for turn rates has a controller for the angles already

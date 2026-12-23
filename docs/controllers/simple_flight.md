@@ -50,6 +50,35 @@ With `precise-control` a quadrotor or hexarotor flies as accurately as its rotor
 
 It does not affect VTOL airframes.  Its limits are those of the drone.  When the wind takes more lean than `MC_ROLL_MAX` and `MC_PITCH_MAX` allow, the drone is blown away.  Moves brake with half of that lean, so with a tail wind that takes the other half, they end too far.
 
+## Flying on sensors
+
+By default, Simple Flight knows exactly where the drone is, how fast it moves, and which way it points.  A real drone only knows what its sensors tell.  With `fly-on-sensors`, Simple Flight works out the state of the drone from its simulated sensors, so that their errors, delays, and rates have the same effect as on a real drone:
+
+``` json
+"simple-flight-api-settings": {
+  "fly-on-sensors": true,
+  "precise-control": true,
+  "actuator-order": [
+    ...
+  ]
+}
+```
+
+- The drone needs an `imu` and a `gps` that are enabled.  If it also has a `barometer`, it uses that for its height, and with a `magnetometer` it works out its heading from the magnetic field instead of taking the one that the IMU reports.  If there are several sensors of one type, it uses the first.
+- The settings of the sensors decide how large the errors are.  The GPS has none by default.  The samples in [GPS sensor settings](../sensors/gps.md) and [IMU sensor settings](../sensors/imu.md) make them like those of real sensors.  With these, the drone still flies steadily, but it can be some meters away from where it believes it is.
+- The GPS needs a few seconds to find its position.  Wait until `get_ready_state()` says that the drone is ready before you take off.  Otherwise the position changes in flight.
+- The height is the change since the start, as the barometer and the GPS see it.
+- `get_estimated_kinematics()` and `get_estimated_geo_location()` tell what the drone believes.  `get_ground_truth_kinematics()` and `get_ground_truth_geo_location()` still tell the truth, so you can compare them.
+- After `set_pose()` it begins again at the true position.
+
+When the motors shake the IMU (see `vibration` in the [IMU sensor settings](../sensors/imu.md)), that must not reach the motors again, or the drone loses thrust.  So the controllers get the measured turn rate without its fast part: below 40 Hz for roll and pitch, as in PX4, and below 10 Hz for yaw.
+
+The IMU must also be fast enough.  With an `update-frequency` below about 100 Hz or an `update-latency` above about 0.01 s, the drone starts to wobble.
+
+Gains that work with the exact state can still be too nervous, above all those that react to changes (`..._D`).  The example tiltrotor needs `MC_YAWRATE_D` set to 0, or the vibration makes it climb away.  Many example drones have an IMU with an `angle-random-walk` of 0.0123, which makes them tremble.  Real ones have 0.0001 to 0.0005.
+
+The estimate comes from an error-state Kalman filter, as in PX4 and ArduPilot.  It only gets the true state at the start, after `set_pose()`, and for what a real IMU feels but the simulated one does not: touchdowns, collisions, and that the drone stands still.
+
 ## Commanding lean, turn rates, or motors
 
 Simple Flight works in stages.  It turns a position error into a speed, a speed error into a lean, a lean error into a turn rate, and that into the power of the rotors.  A program that does the first stages itself, such as your own position controller, can command a later one:

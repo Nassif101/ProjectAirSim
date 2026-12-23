@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core_sim/clock.hpp"
+#include "core_sim/earth_utils.hpp"
 #include "core_sim/math_utils.hpp"
 #include "core_sim/message/message.hpp"
 #include "json.hpp"
@@ -27,6 +28,12 @@ class GpsMessage : public Message {
              int position_cov_type, int fix_type, Vector3 velocity);
 
   ~GpsMessage() override;
+
+  TimeNano GetTimeStamp() const;       // When the fix came out
+  TimeMilli GetTimeUtcMillis() const;  // When it was measured
+  GeoPoint GetGeoPoint() const;
+  int GetFixType() const;  // 3 = 3D fix, less than that is worse
+  Vector3 GetVelocity() const;
 
   std::string Serialize() const override;
 

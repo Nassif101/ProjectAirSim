@@ -84,8 +84,12 @@ class Firmware : public IFirmware {
     if (offboard_api_.GetGoalMode().IsForMotors()) {
       SetMotors(offboard_api_.GetGoalValue());
     } else {
-      const AxisNr& output_controls = controller_->GetOutput();
+      AxisNr output_controls = controller_->GetOutput();
       offboard_api_.SetAskedThrottle(output_controls[3]);
+      // Without this, the rotors of a disarmed drone would try to turn it, and
+      // so they would follow the noise of its gyro
+      if (!IsArmed())
+        output_controls[0] = output_controls[1] = output_controls[2] = 0;
 
       // convert controller output in to motor outputs
       mixer_.GetMotorOutput(output_controls, motor_outputs_);
@@ -119,6 +123,13 @@ class Firmware : public IFirmware {
   virtual IOffboardApi& OffboardApi() override { return offboard_api_; }
 
  private:
+  bool IsArmed() const {
+    const VehicleStateType state = offboard_api_.GetVehicleState();
+    return state == VehicleStateType::kBeingArmed ||
+           state == VehicleStateType::kArmed ||
+           state == VehicleStateType::kActive;
+  }
+
   // The goal is the power of each motor, so the mixer has nothing to do
   void SetMotors(const Axis4r& power) {
     TReal sum = 0;

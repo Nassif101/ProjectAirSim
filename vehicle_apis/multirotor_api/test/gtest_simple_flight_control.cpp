@@ -577,6 +577,38 @@ TEST(SimpleFlightPrecise, StaysLandedWhenTheGroundMoves) {
   EXPECT_LE(quad.Throttle(), simple_flight::Params::MinArmedThrottle());
 }
 
+// As a GPS does
+TEST(SimpleFlightPrecise, KnowsThatItStandsThoughItsPositionDrifts) {
+  PreciseQuad quad;
+  quad.Land();
+  quad.FlyAlone(
+      20, [&] { quad.state.pose.position.x() += 0.02f * FlownQuad::kStep; });
+  EXPECT_TRUE(quad.Api().IsOnGround());
+  quad.AskForVelocity({0, 0, -1});
+  quad.Fly(1);
+  EXPECT_FALSE(quad.Api().IsOnGround());
+}
+
+TEST(SimpleFlightPrecise, KnowsThatItStandsWhereItWasPut) {
+  PreciseQuad quad;
+  quad.Land();
+  quad.ground = -30;
+  quad.Put({30, 0, quad.ground}, 0);
+  quad.FlyAlone(1);
+  EXPECT_TRUE(quad.Api().IsOnGround());
+}
+
+// It never moves as fast as a drone that has clearly left the ground
+TEST(SimpleFlightPrecise, LearnsTheWindWhenItTakesOffSlowly) {
+  PreciseQuad quad({0, 0.5f, 0});
+  quad.Land();
+  const float before = quad.Position().y();
+  quad.AskForVelocity({0, 0, -0.08f});
+  quad.Fly(15);
+  EXPECT_LT(quad.Position().z(), quad.ground - 1);
+  EXPECT_NEAR(quad.Position().y(), before, 0.3f);
+}
+
 // A move to the ground ends half a meter above it
 TEST(SimpleFlightPrecise, CatchesItselfAfterItLandedAlone) {
   PreciseQuad quad;

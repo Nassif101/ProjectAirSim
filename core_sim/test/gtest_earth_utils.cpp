@@ -9,7 +9,9 @@ namespace projectairsim = microsoft::projectairsim;
 
 using projectairsim::EarthUtils;
 using projectairsim::GeoPoint;
+using projectairsim::HomeGeoPoint;
 using projectairsim::TransformUtils;
+using projectairsim::Vector3;
 
 TEST(EarthUtils, MagneticFieldAtNorthernGeomagneticPole) {
   const auto field =
@@ -113,4 +115,21 @@ TEST(EarthUtils, MagneticFieldFromTableAtTableEdges) {
   EarthUtils::GetMagneticFieldFromTable(GeoPoint(-90.0, -180.0, 0.0f),
                                         declination, inclination);
   EXPECT_NEAR(declination, 26020 * 1e-4, 1e-6);
+}
+
+TEST(EarthUtils, GeodeticToNedLeadsBackFromNedToGeodetic) {
+  for (const GeoPoint& home :
+       {GeoPoint(47.641468, -122.140165, 122), GeoPoint(-33.9, 170, 5),
+        GeoPoint(0, 0, 0), GeoPoint(80, 20, -3)}) {
+    const HomeGeoPoint origin(home);
+    for (const Vector3& place :
+         {Vector3(0, 0, 0), Vector3(0.01f, -0.02f, 0.5f), Vector3(3, -4, -10),
+          Vector3(-1500, 2500, -120), Vector3(20000, -30000, 50)}) {
+      const GeoPoint geo_point = EarthUtils::NedToGeodetic(place, origin);
+      const Vector3 back = EarthUtils::GeodeticToNed(geo_point, origin);
+      EXPECT_LT((back - place).norm(), 1e-4f + 1e-6f * place.norm())
+          << "at " << home.latitude << ": " << place.transpose() << " became "
+          << back.transpose();
+    }
+  }
 }

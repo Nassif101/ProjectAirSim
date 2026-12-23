@@ -24,6 +24,8 @@ add_executable(
     gtest_simple_flight.cpp
     gtest_simple_flight_control.cpp
     gtest_path_completion.cpp
+    gtest_navigation_filter.cpp
+    gtest_fly_on_sensors.cpp
     gtest_jsbsim_api.cpp
     gtest_mavlink_connection.cpp
     gtest_matlab_controller.cpp

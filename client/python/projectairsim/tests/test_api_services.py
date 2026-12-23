@@ -712,6 +712,81 @@ def test_commands_for_later_stages(client):
         raise Exception(str(err))
 
 
+def load_sensor_drone(client, sensors):
+    """Load the test drone so that it only knows what these sensors tell"""
+    world = World(client, "scene_test_drone.jsonc")
+    scene = read_scene("scene_test_drone.jsonc")
+    robot = scene["actors"][0]["robot-config"]
+    robot["controller"]["simple-flight-api-settings"]["fly-on-sensors"] = True
+    robot["sensors"] = [
+        {"id": s["type"], "enabled": True, "parent-link": "Frame", **s} for s in sensors
+    ]
+    world.load_scene(scene)
+    return world
+
+
+async def fly_on_sensors_async(world, drone):
+    states = []
+    while not drone.get_ready_state()["ready_val"]:
+        assert "GPS" in drone.get_ready_state()["ready_message"]
+        assert world.get_sim_time() < 10e9, "the GPS should have a fix by now"
+        await asyncio.sleep(0.02)
+    assert world.get_sim_time() > 2e9, "it can't know its place that early"
+
+    assert drone.enable_api_control() is True
+    assert drone.arm() is True
+    assert await (await drone.takeoff_async()) is True
+    assert await (await drone.move_to_position_async(10, 5, -12, 4)) is True
+    await asyncio.sleep(0.5)
+
+    # It believes that it is there, but its GPS is off
+    world.pause()
+    estimate = drone.get_estimated_kinematics()["pose"]["position"]
+    truth = drone.get_ground_truth_kinematics()["pose"]["position"]
+    estimated_place = drone.get_estimated_geo_location()
+    world.resume()
+    estimate, truth = ([place[k] for k in "xyz"] for place in (estimate, truth))
+    assert math.dist(estimate, [10, 5, -12]) < 1.5
+    assert 0.3 < math.dist(estimate, truth) < 12
+
+    coordinates = [estimated_place[k] for k in ("latitude", "longitude", "altitude")]
+    place = geo_to_ned_coordinates(world.home_geo_point, coordinates)
+    assert place == pytest.approx(estimate, abs=0.05)
+
+    assert await (await drone.land_async()) is True
+    assert drone.disarm() is True
+    assert drone.disable_api_control() is True
+
+
+@pytest.mark.runtime
+def test_fly_on_sensors(client):
+    try:
+        gps = {
+            "type": "gps",
+            "update-frequency": 10,
+            "update-latency": 0.12,
+            "horizontal-noise-sigma": 0.05,
+            "horizontal-drift-sigma": 2.0,
+            "noise-seed": 1,
+        }
+        world = load_sensor_drone(client, [{"type": "imu"}, gps])
+        drone = Drone(client, world, "Drone1")
+        asyncio.run(fly_on_sensors_async(world, drone))
+    except NNGException as err:
+        raise Exception(str(err))
+
+
+@pytest.mark.runtime
+def test_fly_on_sensors_needs_a_gps(client):
+    try:
+        with pytest.raises(RuntimeError, match="fly-on-sensors.*IMU.*GPS"):
+            load_sensor_drone(client, [{"type": "imu"}])
+        # The simulator is still there
+        World(client, "scene_test_drone.jsonc", 1).get_sim_time()
+    except NNGException as err:
+        raise Exception(str(err))
+
+
 @pytest.mark.runtime
 def test_get_sim_clock_type(client):
     try:

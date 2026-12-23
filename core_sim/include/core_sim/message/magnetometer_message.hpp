@@ -25,6 +25,9 @@ class MagnetometerMessage : public Message {
 
   ~MagnetometerMessage() override;
 
+  // Along the axes of the sensor, in Gauss
+  Vector3 GetMagneticFieldBody() const;
+
   std::string Serialize() const override;
 
   void Deserialize(const std::string& buffer) override;

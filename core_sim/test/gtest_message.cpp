@@ -6,6 +6,10 @@
 #include <iostream>
 #include <string>
 
+#include "core_sim/message/barometer_message.hpp"
+#include "core_sim/message/gps_message.hpp"
+#include "core_sim/message/imu_message.hpp"
+#include "core_sim/message/magnetometer_message.hpp"
 #include "core_sim/message/request_message.hpp"
 #include "core_sim/message/response_failure_message.hpp"
 #include "core_sim/message/response_success_message.hpp"
@@ -198,4 +202,26 @@ TEST(Message, ResponseFailureMessagePackingAndUnpacking) {
 
   // Assert: check result from `EXPECT_FLOAT_EQ(original_message.GetVersion(), unpacked_result.GetVersion());`.
   EXPECT_FLOAT_EQ(original_message.GetVersion(), unpacked_result.GetVersion());
+}
+
+TEST(Message, SensorMessagesOfferTheirValues) {
+  const projectairsim::Vector3 vector(1, -2, 3);
+
+  const projectairsim::ImuMessage imu(5, {1, 0, 0, 0}, vector, vector);
+  EXPECT_EQ(imu.GetTimeStamp(), 5);
+
+  const projectairsim::GpsMessage gps(6, 7, 47.5, -122.5, 8, 0.1f, 0.2f, 0, 3,
+                                      vector);
+  EXPECT_EQ(gps.GetTimeStamp(), 6);
+  EXPECT_EQ(gps.GetTimeUtcMillis(), 7);
+  EXPECT_EQ(gps.GetGeoPoint().latitude, 47.5);
+  EXPECT_EQ(gps.GetGeoPoint().longitude, -122.5);
+  EXPECT_EQ(gps.GetGeoPoint().altitude, 8);
+  EXPECT_EQ(gps.GetFixType(), 3);
+  EXPECT_EQ(gps.GetVelocity(), vector);
+
+  EXPECT_EQ(projectairsim::BarometerMessage(9, 10, 11, 12).GetAltitude(), 10);
+  EXPECT_EQ(
+      projectairsim::MagnetometerMessage(13, vector, {}).GetMagneticFieldBody(),
+      vector);
 }

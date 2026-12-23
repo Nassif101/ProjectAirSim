@@ -36,6 +36,14 @@ class GpsMessage::Impl : public MessageImpl {
                      epv, eph, position_cov_type, fix_type, velocity);
   json getData() const;
 
+  TimeNano GetTimeStamp() const { return time_stamp; }
+  TimeMilli GetTimeUtcMillis() const { return time_utc_millis; }
+  GeoPoint GetGeoPoint() const {
+    return GeoPoint(latitude, longitude, altitude);
+  }
+  int GetFixType() const { return fix_type; }
+  Vector3 GetVelocity() const { return velocity.ToVector3(); }
+
  private:
   TimeNano time_stamp;
   TimeMilli time_utc_millis;
@@ -60,6 +68,26 @@ GpsMessage::GpsMessage(TimeNano time_stamp, TimeMilli time_utc_millis,
           position_cov_type, fix_type, velocity)) {}
 
 GpsMessage::~GpsMessage() {}
+
+TimeNano GpsMessage::GetTimeStamp() const {
+  return static_cast<GpsMessage::Impl*>(pimpl_.get())->GetTimeStamp();
+}
+
+TimeMilli GpsMessage::GetTimeUtcMillis() const {
+  return static_cast<GpsMessage::Impl*>(pimpl_.get())->GetTimeUtcMillis();
+}
+
+GeoPoint GpsMessage::GetGeoPoint() const {
+  return static_cast<GpsMessage::Impl*>(pimpl_.get())->GetGeoPoint();
+}
+
+int GpsMessage::GetFixType() const {
+  return static_cast<GpsMessage::Impl*>(pimpl_.get())->GetFixType();
+}
+
+Vector3 GpsMessage::GetVelocity() const {
+  return static_cast<GpsMessage::Impl*>(pimpl_.get())->GetVelocity();
+}
 
 std::string GpsMessage::Serialize() const {
   return static_cast<GpsMessage::Impl*>(pimpl_.get())->Serialize();
