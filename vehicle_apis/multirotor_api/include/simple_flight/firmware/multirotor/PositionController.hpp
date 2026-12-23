@@ -35,25 +35,36 @@ class PositionController : public IAxisController,
     goal_ = goal;
     state_estimator_ = state_estimator;
 
-    // initialize parent PID
-    pid_.reset(new PidController<float>(
-        clock_, PidConfig<float>(params_->position_pid.p[axis],
-                                 params_->position_pid.i[axis],
-                                 params_->position_pid.d[axis])));
+    // we will be setting goal for child controller so we need these two things
+    velocity_mode_ = GoalMode::GetUnknown();
+
+    // initialize parent PIDs. Rolling and pitching each need the velocities
+    // along both horizontal world axes, because it depends on the heading which
+    // of them they work along.
+    for (unsigned int i = 0; i < Axis4r::AxisCount(); ++i) {
+      const bool is_needed = i == axis || (axis < 2 && i < 2);
+      if (!is_needed) {
+        pids_[i].reset();
+        continue;
+      }
+      pids_[i].reset(new PidController<float>(
+          clock_, PidConfig<float>(params_->position_pid.p[i],
+                                   params_->position_pid.i[i],
+                                   params_->position_pid.d[i])));
+      velocity_mode_[i] = GoalModeType::kVelocityWorld;
+    }
 
     // initialize child controller
     velocity_controller_.reset(new VelocityController(params_, clock_));
     velocity_controller_->Initialize(axis, this, state_estimator_);
-
-    // we will be setting goal for child controller so we need these two things
-    velocity_mode_ = GoalMode::GetUnknown();
-    velocity_mode_[axis] = GoalModeType::kVelocityWorld;
   }
 
   void Reset() override {
     IAxisController::Reset();
 
-    pid_->Reset();
+    for (auto& pid : pids_) {
+      if (pid != nullptr) pid->Reset();
+    }
     velocity_controller_->Reset();
     velocity_goal_ = Axis4r();
     output_ = TReal();
@@ -63,15 +74,18 @@ class PositionController : public IAxisController,
     IAxisController::Update();
 
     const Axis4r& goal_position_world = goal_->GetGoalValue();
-    pid_->SetGoal(goal_position_world[axis_]);
     const Axis4r& measured_position_world =
         Axis4r::XyzToAxis4(state_estimator_->GetPosition(), true);
-    pid_->SetMeasured(measured_position_world[axis_]);
-    pid_->Update();
+    for (unsigned int i = 0; i < Axis4r::AxisCount(); ++i) {
+      if (pids_[i] == nullptr) continue;
+      pids_[i]->SetGoal(goal_position_world[i]);
+      pids_[i]->SetMeasured(measured_position_world[i]);
+      pids_[i]->Update();
+      velocity_goal_[i] =
+          pids_[i]->GetOutput() * params_->velocity_pid.max_limit[i];
+    }
 
     // use this to drive child controller
-    velocity_goal_[axis_] =
-        pid_->GetOutput() * params_->velocity_pid.max_limit[axis_];
     velocity_controller_->Update();
 
     // final output
@@ -97,7 +111,7 @@ class PositionController : public IAxisController,
 
   Params* params_;
   const IBoardClock* clock_;
-  std::unique_ptr<PidController<float>> pid_;
+  std::unique_ptr<PidController<float>> pids_[4];  // only those it needs
   std::unique_ptr<VelocityController> velocity_controller_;
 };
 
