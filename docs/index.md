@@ -70,6 +70,7 @@ sensors/segmentation.md
 sensors/lidar.md
 sensors/radar.md
 sensors/magnetometer.md
+sensors/gps.md
 sensors/battery.md
 development/sensors/display.md
 ```

@@ -5,7 +5,13 @@
 
 #include "core_sim/sensors/gps.hpp"
 
+#include <cmath>
+#include <deque>
+#include <random>
+#include <vector>
+
 #include "constant.hpp"
+#include "core_sim/error.hpp"
 #include "core_sim/first_order_filter.hpp"
 #include "core_sim/math_utils.hpp"
 #include "core_sim/message/gps_message.hpp"
@@ -94,7 +100,7 @@ class Gps::Impl : public SensorImpl {
 
   void CreateTopics();
 
-  void ApplyNoiseModel(GpsData&, const TimeSec&);
+  void UpdateFixType(GpsData&, const TimeSec&);
 
   void Update(const TimeNano, const TimeNano);
 
@@ -105,6 +111,19 @@ class Gps::Impl : public SensorImpl {
   void OnEndUpdate() override;
 
  private:
+  // Where the robot really was
+  struct TrueState {
+    TimeNano time;
+    GeoPoint geo_point;
+    Vector3 velocity;
+  };
+
+  const TrueState& GetMeasuredState(TimeNano sim_time);
+
+  void UpdateDrift(TimeNano sim_time);
+
+  Vector3 RandomVector();
+
   friend class Gps::Loader;
 
   Gps::Loader loader_;
@@ -122,7 +141,15 @@ class Gps::Impl : public SensorImpl {
 
   FirstOrderFilter<float> epv_filter, eph_filter;
 
-  TimeNano last_update_time_;
+  // As far back as the latency needs, oldest first
+  std::deque<TrueState> past_;
+  TimeNano next_fix_time_ = 0;
+
+  Vector3 drift_ = Vector3::Zero();  // Slowly changing position error (NED, m)
+  TimeNano last_drift_time_ = 0;
+
+  std::mt19937 random_;
+  std::normal_distribution<float> normal_;
 
   GpsData output_;  // To hold latest sensor data
 };
@@ -193,6 +220,23 @@ void Gps::Impl::Initialize(const Kinematics& kinematics,
                         gps_settings_.eph_final, gps_settings_.eph_initial);
   epv_filter.Reset();  // (re)set input_ & output_ for the filter
   eph_filter.Reset();
+
+  past_.clear();
+  next_fix_time_ = 0;
+
+  // The same seed always gives a sensor the same errors, but not two sensors.
+  std::vector<uint32_t> seeds(topic_path_.begin(), topic_path_.end());
+  seeds.push_back(gps_settings_.noise_seed);
+  std::seed_seq sequence(seeds.begin(), seeds.end());
+  random_.seed(sequence);
+  normal_.reset();
+
+  // It has been drifting since long before the start.
+  drift_ = Vector3(gps_settings_.horizontal_drift_sigma,
+                   gps_settings_.horizontal_drift_sigma,
+                   gps_settings_.vertical_drift_sigma)
+               .cwiseProduct(RandomVector());
+  last_drift_time_ = 0;
 }
 
 void Gps::Impl::CreateTopics() {
@@ -214,18 +258,34 @@ void Gps::Impl::OnBeginUpdate() {
 void Gps::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
   std::lock_guard<std::mutex> lock(update_lock_);
 
-  auto current_time = sim_time;
-
-  TimeSec dt = sim_dt_nanos / 1.0e9;
-
-  output_.time_stamp = current_time;
-  output_.time_utc_millis =
-      static_cast<uint64_t>(current_time / 1.0e6);  // nanoseconds to millisec
-  output_.geo_point = ground_truth_.environment->env_info.geo_point;
-  output_.velocity = ground_truth_.kinematics->twist.linear;
-
   //! Apply filter order filter for HDOP & VDOP & update GPS fix type
-  ApplyNoiseModel(output_, dt);
+  UpdateFixType(output_, sim_dt_nanos / 1.0e9);
+
+  const TrueState& measured = GetMeasuredState(sim_time);
+
+  //! Keep the last fix until it is time for a new one
+  if (sim_time < next_fix_time_) return;
+  const TimeNano period =
+      gps_settings_.update_frequency > 0.0f
+          ? static_cast<TimeNano>(1.0e9 / gps_settings_.update_frequency)
+          : 0;
+  next_fix_time_ += period;
+  if (next_fix_time_ <= sim_time) next_fix_time_ = sim_time + period;
+
+  UpdateDrift(sim_time);
+  const Vector3 position_error =
+      drift_ + Vector3(gps_settings_.horizontal_noise_sigma,
+                       gps_settings_.horizontal_noise_sigma,
+                       gps_settings_.vertical_noise_sigma)
+                   .cwiseProduct(RandomVector());
+
+  output_.time_stamp = sim_time;
+  output_.time_utc_millis = static_cast<uint64_t>(
+      measured.time / 1.0e6);  // nanoseconds to millisec
+  output_.geo_point = EarthUtils::NedToGeodetic(
+      position_error, HomeGeoPoint(measured.geo_point));
+  output_.velocity =
+      measured.velocity + gps_settings_.velocity_noise_sigma * RandomVector();
 
   //! Prepare GPS sensor msg to publish
   GpsMessage gps_msg(output_.time_stamp, output_.time_utc_millis,
@@ -238,7 +298,45 @@ void Gps::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
   topic_manager_.PublishTopic(gps_topic_, (Message&)gps_msg);
 }
 
-void Gps::Impl::ApplyNoiseModel(GpsData& gps_data, const TimeSec& dt) {
+// The state from `update_latency` ago, or the oldest one there is.
+const Gps::Impl::TrueState& Gps::Impl::GetMeasuredState(TimeNano sim_time) {
+  past_.push_back({sim_time, ground_truth_.environment->env_info.geo_point,
+                   ground_truth_.kinematics->twist.linear});
+  const TimeNano measured_time =
+      sim_time - std::llround(gps_settings_.update_latency * 1.0e6) * 1000;
+  while (past_.size() > 1 && past_[1].time <= measured_time) past_.pop_front();
+  return past_.front();
+}
+
+void Gps::Impl::UpdateDrift(TimeNano sim_time) {
+  const TimeSec dt = (sim_time - last_drift_time_) / 1.0e9;
+  last_drift_time_ = sim_time;
+
+  const auto keep = [dt](float time_constant) {
+    return static_cast<float>(std::exp(-dt / time_constant));
+  };
+  const auto add = [dt](float sigma, float time_constant) {
+    return static_cast<float>(
+        sigma * std::sqrt(-std::expm1(-2.0 * dt / time_constant)));
+  };
+  const auto& settings = gps_settings_;
+  const float level = settings.horizontal_drift_time_constant;
+  const float down = settings.vertical_drift_time_constant;
+  drift_ = Vector3(keep(level), keep(level), keep(down)).cwiseProduct(drift_) +
+           Vector3(add(settings.horizontal_drift_sigma, level),
+                   add(settings.horizontal_drift_sigma, level),
+                   add(settings.vertical_drift_sigma, down))
+               .cwiseProduct(RandomVector());
+}
+
+Vector3 Gps::Impl::RandomVector() {
+  const float x = normal_(random_);
+  const float y = normal_(random_);
+  const float z = normal_(random_);
+  return Vector3(x, y, z);
+}
+
+void Gps::Impl::UpdateFixType(GpsData& gps_data, const TimeSec& dt) {
   // Update eph & epv using first order filter
   epv_filter.UpdateOutput(dt);
   eph_filter.UpdateOutput(dt);
@@ -314,6 +412,36 @@ void Gps::Loader::LoadGpsSettings(const json& json) {
 
   impl_.gps_settings_.eph_min_2d = JsonUtils::GetNumber<float>(
       json, Constant::Config::eph_min_2d, impl_.gps_settings_.eph_min_2d);
+
+  auto load_positive = [&json](const char* key, float& setting) {
+    setting = JsonUtils::GetNumber<float>(json, key, setting);
+    if (setting < 0.0f) {
+      throw Error(std::string("GPS '") + key + "' must not be negative.");
+    }
+  };
+  auto& settings = impl_.gps_settings_;
+  load_positive(Constant::Config::update_frequency, settings.update_frequency);
+  load_positive(Constant::Config::update_latency, settings.update_latency);
+  load_positive(Constant::Config::horizontal_noise_sigma,
+                settings.horizontal_noise_sigma);
+  load_positive(Constant::Config::vertical_noise_sigma,
+                settings.vertical_noise_sigma);
+  load_positive(Constant::Config::velocity_noise_sigma,
+                settings.velocity_noise_sigma);
+  load_positive(Constant::Config::horizontal_drift_sigma,
+                settings.horizontal_drift_sigma);
+  load_positive(Constant::Config::vertical_drift_sigma,
+                settings.vertical_drift_sigma);
+  load_positive(Constant::Config::horizontal_drift_time_constant,
+                settings.horizontal_drift_time_constant);
+  load_positive(Constant::Config::vertical_drift_time_constant,
+                settings.vertical_drift_time_constant);
+  if (settings.horizontal_drift_time_constant == 0.0f ||
+      settings.vertical_drift_time_constant == 0.0f) {
+    throw Error("GPS drift time constants must be above zero.");
+  }
+  settings.noise_seed = JsonUtils::GetNumber<uint32_t>(
+      json, Constant::Config::noise_seed, settings.noise_seed);
 
   impl_.logger_.LogVerbose(impl_.name_, "Loaded GPS settings");
 }

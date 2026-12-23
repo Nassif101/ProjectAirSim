@@ -727,7 +727,7 @@ For each sensor type's specific settings, see the sensor pages:
 - Airspeed Settings
 - Barometer Settings
 - **[Camera Settings](sensors/camera_capture_settings.md)**
-- GPS Settings
+- **[GPS Settings](sensors/gps.md)**
 - IMU Settings
 - **[Lidar Settings](sensors/lidar.md)**
 - **[Magnetometer Settings](sensors/magnetometer.md)**
