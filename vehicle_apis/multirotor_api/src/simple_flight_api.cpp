@@ -138,6 +138,8 @@ void SimpleFlightApi::SetKinematics(const Kinematics* kinematics) {
 }
 
 void SimpleFlightApi::Update() {
+  std::lock_guard<std::mutex> lock(update_lock_);
+
   // If RC is connected, mark as disconnected if there's no update
   // before the timeout
   if (board_->IsRcConnected()) {
@@ -439,6 +441,7 @@ void SimpleFlightApi::SetControllerGains(uint8_t controller_type,
   std::vector<float> ki_axis4(4);
   std::vector<float> kd_axis4(4);
 
+  std::lock_guard<std::mutex> lock(update_lock_);
   switch (controller_type_enum) {
     // roll gain, pitch gain, yaw gain, and no gains in throttle / z axis
     case simple_flight::GoalModeType::kAngleRate:
@@ -448,7 +451,6 @@ void SimpleFlightApi::SetControllerGains(uint8_t controller_type,
       params_->angle_rate_pid.p.SetValues(kp_axis4);
       params_->angle_rate_pid.i.SetValues(ki_axis4);
       params_->angle_rate_pid.d.SetValues(kd_axis4);
-      params_->gains_changed = true;
       break;
     case simple_flight::GoalModeType::kAngleLevel:
       kp_axis4 = {kp[0], kp[1], kp[2], 1.0};
@@ -457,7 +459,6 @@ void SimpleFlightApi::SetControllerGains(uint8_t controller_type,
       params_->angle_level_pid.p.SetValues(kp_axis4);
       params_->angle_level_pid.i.SetValues(ki_axis4);
       params_->angle_level_pid.d.SetValues(kd_axis4);
-      params_->gains_changed = true;
       break;
     case simple_flight::GoalModeType::kVelocityWorld:
       kp_axis4 = {kp[1], kp[0], 0.0, kp[2]};
@@ -466,7 +467,6 @@ void SimpleFlightApi::SetControllerGains(uint8_t controller_type,
       params_->velocity_pid.p.SetValues(kp_axis4);
       params_->velocity_pid.i.SetValues(ki_axis4);
       params_->velocity_pid.d.SetValues(kd_axis4);
-      params_->gains_changed = true;
       break;
     case simple_flight::GoalModeType::kPositionWorld:
       kp_axis4 = {kp[1], kp[0], 0.0, kp[2]};
@@ -475,14 +475,14 @@ void SimpleFlightApi::SetControllerGains(uint8_t controller_type,
       params_->position_pid.p.SetValues(kp_axis4);
       params_->position_pid.i.SetValues(ki_axis4);
       params_->position_pid.d.SetValues(kd_axis4);
-      params_->gains_changed = true;
       break;
     default:
       // Utils::Log("Unimplemented controller type");
       sim_robot_.GetLogger().LogError(GetControllerName(),
                                       "Unimplemented controller type");
-      break;
+      return;
   }
+  ++params_->gains_version;
 }
 
 Kinematics SimpleFlightApi::GetKinematicsEstimated() const {

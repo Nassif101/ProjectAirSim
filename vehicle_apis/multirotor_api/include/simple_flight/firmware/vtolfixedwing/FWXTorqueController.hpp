@@ -78,10 +78,10 @@ class FWXTorqueController : public IAxisController, public IGoal {
       last_goal_val_ = goal_val;
     }
 
+    const bool gains_changed = params_->HaveGainsChanged(seen_gains_);
     for (unsigned int axis = 0; axis < Axis4r::AxisCount(); ++axis) {
       // re-create axis controllers if goal mode was changed since last time
-      if (goal_mode[axis] != last_goal_mode_[axis] ||
-          params_->gains_changed == true) {
+      if (goal_mode[axis] != last_goal_mode_[axis] || gains_changed) {
         axis_controllers_[axis].reset(nullptr);
         fwangle_controllers_[axis].reset(nullptr);
 
@@ -248,6 +248,7 @@ class FWXTorqueController : public IAxisController, public IGoal {
   GoalMode goal_mode_child_;  // Goal mode for angle_level_controller_
   Axis4r goal_value_child_;   // Goal values for angle_level_controller_
   GoalMode last_goal_mode_;   // Previous goal modes
+  int seen_gains_ = 0;        // see Params::HaveGainsChanged()
   Axis4r last_goal_val_;      // Previous goal values
   TReal output_;              // Our current output
   Params* params_;            // External parameters
