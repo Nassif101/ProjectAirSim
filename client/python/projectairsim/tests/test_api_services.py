@@ -15,7 +15,7 @@ import pytest
 from typing import Dict
 
 from projectairsim import Drone, ProjectAirSimClient
-from regression_support import RegressionWorld as World
+from regression_support import RegressionWorld as World, read_scene, runtime_scene
 from projectairsim.image_utils import segmentation_id_to_color, segmentation_color_to_id
 from projectairsim.utils import geo_to_ned_coordinates, quaternion_to_rpy
 from projectairsim.types import (
@@ -480,6 +480,29 @@ def test_the_same_flight_repeats_exactly(client):
         end = flights[0][-1]["position"]
         assert abs(end["x"] - 5) < 2 and abs(end["y"] - 5) < 2
         assert flights[1] == flights[0]
+    except NNGException as err:
+        raise Exception(str(err))
+
+
+@pytest.mark.runtime
+def test_touching_the_ground_repeats_exactly(client):
+    try:
+        world = World(client, "scene_test_drone.jsonc")
+        scene = runtime_scene(read_scene("scene_test_drone.jsonc"))
+        scene["actors"][0]["origin"]["xyz"] = "0 0 -0.5"
+        # As fast as the computer can. The other tests limit the speed.
+        scene["clock"].update({"real-time-update-rate": 1, "pause-on-start": True})
+
+        falls = []
+        for _ in range(10):
+            super(World, world).load_scene(scene)
+            falls.append([world.step(100_000_000)["robots"] for _ in range(10)])
+
+        drones = [drone for robots in falls[0] for drone in robots.values()]
+        assert any(drone["events"] for drone in drones), "it should touch the ground"
+        assert abs(drones[-1]["state"]["linear_velocity"]["z"]) < 0.01
+        for fall in falls[1:]:
+            assert fall == falls[0]
     except NNGException as err:
         raise Exception(str(err))
 

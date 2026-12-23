@@ -209,6 +209,12 @@ int main(int argc, char* argv[]) {
         if (physics_world != nullptr) physics_world->Start();
         start_host_ticks_if_needed();
       });
+      scene.SetCallbackPhysicsStep([&, physics_world](TimeNano dt_nanos) {
+        // A client may have moved a robot since the last step
+        collision_host.UpdateCollisions();
+        if (physics_world != nullptr) physics_world->StepPhysicsWorld(dt_nanos);
+        collision_host.UpdateCollisions();
+      });
     };
 
     // SimServer invokes these callbacks when a client reloads the scene. This
