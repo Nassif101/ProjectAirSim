@@ -6,6 +6,7 @@
 #include "core_sim/scene.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <fstream>
 #include <memory>
 #include <unordered_map>
@@ -199,6 +200,10 @@ class Scene::Impl : public ComponentWithTopicsAndServiceMethods {
 
   bool SceneTick();
 
+  // Waits until the clock is paused and the last step is worked out completely.
+  // Must not be called from the scene tick thread.
+  void WaitUntilPaused() const;
+
   void CreateTopics();
 
   void EnableViewportCamera(bool enable);
@@ -226,6 +231,9 @@ class Scene::Impl : public ComponentWithTopicsAndServiceMethods {
   std::function<void(TimeNano)> step_finished_callback_;
   ScheduledExecutor executor_;
   TimeNano sim_time_;
+  // Sim time of the last step whose motion, sensors and controls are all done.
+  // The clock is ahead of it while a step is being worked out.
+  std::atomic<TimeNano> finished_time_{0};
   Topic clock_topic_;
   bool clock_topic_registered_ = false;
   ClockSettings clock_settings_;
@@ -626,6 +634,7 @@ void Scene::Impl::StartSceneTick() {
   }
 
   sim_time_ = SimClock::Get()->NowSimNanos();
+  finished_time_ = sim_time_;
 
   // Engine-driven and external-clock modes run SceneTick() from a host loop.
   if (clock_settings_.type == ClockType::kEngineDriven ||
@@ -742,6 +751,15 @@ std::string Scene::Impl::SimPause(bool do_pause) {
 
 bool Scene::Impl::IsSimPaused() { return SimClock::Get()->IsPaused(); }
 
+void Scene::Impl::WaitUntilPaused() const {
+  // TODO Add a thread check to prevent this wait loop causing a deadlock if
+  // this method was called from the scene tick thread.
+  while (!SimClock::Get()->IsPaused() ||
+         finished_time_ != SimClock::Get()->NowSimNanos()) {
+    std::this_thread::yield();
+  }
+}
+
 TimeNano Scene::Impl::ContinueForSimTime(TimeNano delta_time,
                                          bool wait_until_complete) {
   if (clock_settings_.type != ClockType::kSteppable) {
@@ -757,13 +775,9 @@ TimeNano Scene::Impl::ContinueForSimTime(TimeNano delta_time,
 
   SimClock::Get()->ContinueForSimTime(delta_time);
   if (wait_until_complete) {
-    // TODO Add a thread check to prevent this wait loop causing a deadlock if
-    // this method was called from the scene tick thread.
     logger_.LogVerbose(name_,
                        "Waiting for target sim time duration to complete.");
-    while (!IsSimPaused()) {
-      std::this_thread::yield();
-    }
+    WaitUntilPaused();
   }
 
   return SimClock::Get()->NowSimNanos();
@@ -785,12 +799,8 @@ TimeNano Scene::Impl::ContinueUntilSimTime(TimeNano target_time,
   SimClock::Get()->ContinueUntilSimTime(target_time);
 
   if (wait_until_complete) {
-    // TODO Add a thread check to prevent this wait loop causing a deadlock if
-    // this method was called from the scene tick thread.
     logger_.LogVerbose(name_, "Waiting to reach target sim time.");
-    while (!IsSimPaused()) {
-      std::this_thread::yield();
-    }
+    WaitUntilPaused();
   }
 
   return SimClock::Get()->NowSimNanos();
@@ -809,12 +819,8 @@ TimeNano Scene::Impl::ContinueForNSteps(int n_steps, bool wait_until_complete) {
   SimClock::Get()->ContinueForNBaseSteps(n_steps);
 
   if (wait_until_complete) {
-    // TODO Add a thread check to prevent this wait loop causing a deadlock if
-    // this method was called from the scene tick thread.
     logger_.LogVerbose(name_, "Waiting to reach target sim step.");
-    while (!IsSimPaused()) {
-      std::this_thread::yield();
-    }
+    WaitUntilPaused();
   }
 
   return SimClock::Get()->NowSimNanos();
@@ -832,12 +838,8 @@ TimeNano Scene::Impl::ContinueForSingleStep(bool wait_until_complete) {
   SimClock::Get()->ContinueForSingleStep();
 
   if (wait_until_complete) {
-    // TODO Add a thread check to prevent this wait loop causing a deadlock if
-    // this method was called from the scene tick thread.
     logger_.LogVerbose(name_, "Waiting for sim step to complete.");
-    while (!IsSimPaused()) {
-      std::this_thread::yield();
-    }
+    WaitUntilPaused();
   }
 
   return SimClock::Get()->NowSimNanos();
@@ -851,9 +853,7 @@ json Scene::Impl::Step(TimeNano dt_ns) {
 
   // Advance sim time and wait for completion
   SimClock::Get()->ContinueForSimTime(dt_ns);
-  while (!IsSimPaused()) {
-    std::this_thread::yield();
-  }
+  WaitUntilPaused();
 
   TimeNano current_sim_time = SimClock::Get()->NowSimNanos();
 
@@ -1049,6 +1049,14 @@ bool Scene::Impl::SceneTick() {
   TimeNano new_sim_time = SimClock::Get()->NowSimNanos();
   TimeNano sim_dt_nanos = new_sim_time - sim_time_;
   sim_time_ = new_sim_time;
+
+  // Mark the step as finished on every way out, also after an error, so that
+  // nobody waits for it forever.
+  struct FinishStep {
+    std::atomic<TimeNano>& finished_time;
+    TimeNano time;
+    ~FinishStep() { finished_time = time; }
+  } finish_step{finished_time_, new_sim_time};
 
   // Publish the authoritative simulator clock from the same tick that stamps
   // sensor samples. Clients must not poll GetSimTime to drive ROS /clock: a
