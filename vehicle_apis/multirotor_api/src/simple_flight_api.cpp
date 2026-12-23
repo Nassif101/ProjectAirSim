@@ -283,6 +283,10 @@ void SimpleFlightApi::CommandMotorPWMs(float front_right_pwm,
                                        float rear_left_pwm,
                                        float front_left_pwm,
                                        float rear_right_pwm) {
+  if (num_motors_ != 4)
+    throw std::invalid_argument(
+        "MoveByMotorPWMs is only for drones with four motors");
+
   typedef simple_flight::GoalModeType GoalModeType;
   simple_flight::GoalMode mode(
       GoalModeType::kPassthrough, GoalModeType::kPassthrough,

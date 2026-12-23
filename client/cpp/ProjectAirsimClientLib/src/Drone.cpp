@@ -155,69 +155,93 @@ class Drone::Impl {
     ASC_DECL AsyncResult RotateToYawAsync(float yaw, float timeout_sec,
                       float margin, float yaw_rate,
                       FnResponseCallback fnresponse_callback);
-  Status SetPose(const Transform& transform, bool reset_kinematics);
-  Status SetControlSignals(const json& json_control_signal_map,
-                           bool* pf_success_out);
-  Status UpdateActuatorFaultState(const std::string& actuator_id,
-                                  bool fault_configured,
-                                  bool* pf_success_out);
-  Status SetExternalForce(const std::vector<float>& ext_force,
-                          bool* pf_success_out);
-  AsyncResult TakeoffAsync(float sec_timeout,
-                           FnResponseCallback fnresponse_callback);
+  AsyncResult MoveByRollPitchYawZAsync(
+      float roll, float pitch, float yaw, float z, float sec_duration,
+      FnResponseCallback fnresponse_callback);
+  AsyncResult MoveByRollPitchYawThrottleAsync(
+      float roll, float pitch, float yaw, float throttle, float sec_duration,
+      FnResponseCallback fnresponse_callback);
+  AsyncResult MoveByRollPitchYawRateZAsync(
+      float roll, float pitch, float yaw_rate, float z, float sec_duration,
+      FnResponseCallback fnresponse_callback);
+  AsyncResult MoveByRollPitchYawRateThrottleAsync(
+      float roll, float pitch, float yaw_rate, float throttle,
+      float sec_duration, FnResponseCallback fnresponse_callback);
+  AsyncResult MoveByAngleRatesZAsync(float roll_rate, float pitch_rate,
+                                     float yaw_rate, float z,
+                                     float sec_duration,
+                                     FnResponseCallback fnresponse_callback);
+  AsyncResult MoveByAngleRatesThrottleAsync(
+      float roll_rate, float pitch_rate, float yaw_rate, float throttle,
+      float sec_duration, FnResponseCallback fnresponse_callback);
+  AsyncResult MoveByMotorPWMsAsync(float front_right_pwm, float rear_left_pwm,
+                                   float front_left_pwm, float rear_right_pwm,
+                                   float sec_duration,
+                                   FnResponseCallback fnresponse_callback);
+    Status SetPose(const Transform& transform, bool reset_kinematics);
+    Status SetControlSignals(const json& json_control_signal_map,
+                             bool* pf_success_out);
+    Status UpdateActuatorFaultState(const std::string& actuator_id,
+                                    bool fault_configured,
+                                    bool* pf_success_out);
+    Status SetExternalForce(const std::vector<float>& ext_force,
+                            bool* pf_success_out);
+    AsyncResult TakeoffAsync(float sec_timeout,
+                             FnResponseCallback fnresponse_callback);
 
- protected:
-  // Mapping from a string to another
-  typedef std::unordered_map<std::string, std::string> UMStrStr;
+   protected:
+    // Mapping from a string to another
+    typedef std::unordered_map<std::string, std::string> UMStrStr;
 
-  // Mapping from a string to a string-to-string map
-  typedef std::unordered_map<std::string, UMStrStr> UMStrUMStr;
+    // Mapping from a string to a string-to-string map
+    typedef std::unordered_map<std::string, UMStrStr> UMStrUMStr;
 
-  // Mapping from a string to vector of strings
-  typedef std::unordered_map<std::string, std::vector<std::string>> UMStrVecStr;
+    // Mapping from a string to vector of strings
+    typedef std::unordered_map<std::string, std::vector<std::string>>
+        UMStrVecStr;
 
- protected:
-  void LogTopics(void) const;
-  void SetRobotInfoTopics(void);
-  void SetSensorTopics(World* pworld);
-  void SetTopics(void);
-  Status RequestDrone(const std::string str_method,
-                      const json& json_params = json()) const;
-  Status RequestDrone(const std::string str_method, bool* pf_out) const;
-  Status RequestDrone(const std::string str_method, json* pjson_out) const;
-  Status RequestDrone(const std::string str_method, const json& json_params,
-                      bool* pf_out) const;
-  Status RequestDrone(const std::string str_method, const json& json_params,
-                      json* pjson_out) const;
-  AsyncResult RequestDroneAsync(const std::string str_method,
-                                const json& json_params,
-                                FnResponseCallback fnresponse_callback) const;
-  Status RequestMethod(const std::string& str_method_path,
-                       const json& json_params, json* pjson_out) const;
-  Status RequestMethod(const std::string& str_method_path,
-                       const json& json_params, bool* pf_out) const;
-  Status RequestMethod(const std::string& str_method_path,
-                       const json& json_params, float* pf_out) const;
-  Status RequestMethod(const std::string& str_method_path,
-                       const json& json_params = json()) const;
-  Status RequestSensorData(const std::string& str_sensor_name,
-                           const std::string& str_sensor_info_name,
-                           json* pjson_out) const;
+   protected:
+    void LogTopics(void) const;
+    void SetRobotInfoTopics(void);
+    void SetSensorTopics(World* pworld);
+    void SetTopics(void);
+    Status RequestDrone(const std::string str_method,
+                        const json& json_params = json()) const;
+    Status RequestDrone(const std::string str_method, bool* pf_out) const;
+    Status RequestDrone(const std::string str_method, json* pjson_out) const;
+    Status RequestDrone(const std::string str_method, const json& json_params,
+                        bool* pf_out) const;
+    Status RequestDrone(const std::string str_method, const json& json_params,
+                        json* pjson_out) const;
+    AsyncResult RequestDroneAsync(const std::string str_method,
+                                  const json& json_params,
+                                  FnResponseCallback fnresponse_callback) const;
+    Status RequestMethod(const std::string& str_method_path,
+                         const json& json_params, json* pjson_out) const;
+    Status RequestMethod(const std::string& str_method_path,
+                         const json& json_params, bool* pf_out) const;
+    Status RequestMethod(const std::string& str_method_path,
+                         const json& json_params, float* pf_out) const;
+    Status RequestMethod(const std::string& str_method_path,
+                         const json& json_params = json()) const;
+    Status RequestSensorData(const std::string& str_sensor_name,
+                             const std::string& str_sensor_info_name,
+                             json* pjson_out) const;
 
- protected:
-  std::shared_ptr<Client> pclient_;     // Pointer to client connection object
-  std::shared_ptr<World> pworld_;       // Pointer to scene object
-  std::string str_drone_name_;          // Name of the drone
-  std::string str_parent_topic_;        // Topic root of the drone
-  std::string str_sensor_topic_;        // Topic root of the sensors
-  std::string str_world_parent_topic_;  // Topic root of the scene
-  UMStrStr umrobot_name_topic_;  // Mapping from robot info name to topic name
-  UMStrUMStr umsensor_name_uminfo_topic_;  // Mapping from sensor name to
-                                           // mapping from info to topic name
-  UMStrVecStr umsensor_name_vecinfo_;  // Mapping from sensor name to list of
-                                       // sensor info names
-  VecStr vecstr_robot_info_name_;      // List of robot info names
-  VecStr vecstr_sensor_name_;          // List of sensor names
+   protected:
+    std::shared_ptr<Client> pclient_;     // Pointer to client connection object
+    std::shared_ptr<World> pworld_;       // Pointer to scene object
+    std::string str_drone_name_;          // Name of the drone
+    std::string str_parent_topic_;        // Topic root of the drone
+    std::string str_sensor_topic_;        // Topic root of the sensors
+    std::string str_world_parent_topic_;  // Topic root of the scene
+    UMStrStr umrobot_name_topic_;  // Mapping from robot info name to topic name
+    UMStrUMStr umsensor_name_uminfo_topic_;  // Mapping from sensor name to
+                                             // mapping from info to topic name
+    UMStrVecStr umsensor_name_vecinfo_;  // Mapping from sensor name to list of
+                                         // sensor info names
+    VecStr vecstr_robot_info_name_;      // List of robot info names
+    VecStr vecstr_sensor_name_;          // List of sensor names
 };                                     // class Drone::Impl
 
 ASC_DECL const float Drone::kNoTimeout = std::numeric_limits<float>::max();
@@ -605,6 +629,58 @@ ASC_DECL AsyncResult Drone::RotateByYawRateAsync(
     FnResponseCallback fnresponse_callback) {
   return (pimpl_->RotateByYawRateAsync(yaw_rate, sec_duration,
                                        fnresponse_callback));
+}
+
+ASC_DECL AsyncResult Drone::MoveByRollPitchYawZAsync(
+    float roll, float pitch, float yaw, float z, float sec_duration,
+    FnResponseCallback fnresponse_callback) {
+  return (pimpl_->MoveByRollPitchYawZAsync(roll, pitch, yaw, z, sec_duration,
+                                           fnresponse_callback));
+}
+
+ASC_DECL AsyncResult Drone::MoveByRollPitchYawThrottleAsync(
+    float roll, float pitch, float yaw, float throttle, float sec_duration,
+    FnResponseCallback fnresponse_callback) {
+  return (pimpl_->MoveByRollPitchYawThrottleAsync(
+      roll, pitch, yaw, throttle, sec_duration, fnresponse_callback));
+}
+
+ASC_DECL AsyncResult Drone::MoveByRollPitchYawRateZAsync(
+    float roll, float pitch, float yaw_rate, float z, float sec_duration,
+    FnResponseCallback fnresponse_callback) {
+  return (pimpl_->MoveByRollPitchYawRateZAsync(
+      roll, pitch, yaw_rate, z, sec_duration, fnresponse_callback));
+}
+
+ASC_DECL AsyncResult Drone::MoveByRollPitchYawRateThrottleAsync(
+    float roll, float pitch, float yaw_rate, float throttle, float sec_duration,
+    FnResponseCallback fnresponse_callback) {
+  return (pimpl_->MoveByRollPitchYawRateThrottleAsync(
+      roll, pitch, yaw_rate, throttle, sec_duration, fnresponse_callback));
+}
+
+ASC_DECL AsyncResult Drone::MoveByAngleRatesZAsync(
+    float roll_rate, float pitch_rate, float yaw_rate, float z,
+    float sec_duration, FnResponseCallback fnresponse_callback) {
+  return (pimpl_->MoveByAngleRatesZAsync(roll_rate, pitch_rate, yaw_rate, z,
+                                         sec_duration, fnresponse_callback));
+}
+
+ASC_DECL AsyncResult Drone::MoveByAngleRatesThrottleAsync(
+    float roll_rate, float pitch_rate, float yaw_rate, float throttle,
+    float sec_duration, FnResponseCallback fnresponse_callback) {
+  return (pimpl_->MoveByAngleRatesThrottleAsync(roll_rate, pitch_rate, yaw_rate,
+                                                throttle, sec_duration,
+                                                fnresponse_callback));
+}
+
+ASC_DECL AsyncResult Drone::MoveByMotorPWMsAsync(
+    float front_right_pwm, float rear_left_pwm, float front_left_pwm,
+    float rear_right_pwm, float sec_duration,
+    FnResponseCallback fnresponse_callback) {
+  return (pimpl_->MoveByMotorPWMsAsync(front_right_pwm, rear_left_pwm,
+                                       front_left_pwm, rear_right_pwm,
+                                       sec_duration, fnresponse_callback));
 }
 
 ASC_DECL Status Drone::SetPose(const Transform& transform,
@@ -1291,6 +1367,97 @@ AsyncResult Drone::Impl::RotateByYawRateAsync(
 
   return (RequestDroneAsync("RotateByYawRate", json_params,
               fnresponse_callback));
+}
+
+AsyncResult Drone::Impl::MoveByRollPitchYawZAsync(
+    float roll, float pitch, float yaw, float z, float sec_duration,
+    FnResponseCallback fnresponse_callback) {
+  json json_params = {
+      {"roll", roll}, {"pitch", pitch},           {"yaw", yaw},
+      {"z", z},       {"duration", sec_duration},
+  };
+
+  return (RequestDroneAsync("MoveByRollPitchYawZ", json_params,
+                            fnresponse_callback));
+}
+
+AsyncResult Drone::Impl::MoveByRollPitchYawThrottleAsync(
+    float roll, float pitch, float yaw, float throttle, float sec_duration,
+    FnResponseCallback fnresponse_callback) {
+  json json_params = {
+      {"roll", roll},         {"pitch", pitch},           {"yaw", yaw},
+      {"throttle", throttle}, {"duration", sec_duration},
+  };
+
+  return (RequestDroneAsync("MoveByRollPitchYawThrottle", json_params,
+                            fnresponse_callback));
+}
+
+AsyncResult Drone::Impl::MoveByRollPitchYawRateZAsync(
+    float roll, float pitch, float yaw_rate, float z, float sec_duration,
+    FnResponseCallback fnresponse_callback) {
+  json json_params = {
+      {"roll", roll}, {"pitch", pitch},           {"yaw_rate", yaw_rate},
+      {"z", z},       {"duration", sec_duration},
+  };
+
+  return (RequestDroneAsync("MoveByRollPitchYawrateZ", json_params,
+                            fnresponse_callback));
+}
+
+AsyncResult Drone::Impl::MoveByRollPitchYawRateThrottleAsync(
+    float roll, float pitch, float yaw_rate, float throttle, float sec_duration,
+    FnResponseCallback fnresponse_callback) {
+  json json_params = {
+      {"roll", roll},
+      {"pitch", pitch},
+      {"yaw_rate", yaw_rate},
+      {"throttle", throttle},
+      {"duration", sec_duration},
+  };
+
+  return (RequestDroneAsync("MoveByRollPitchYawrateThrottle", json_params,
+                            fnresponse_callback));
+}
+
+AsyncResult Drone::Impl::MoveByAngleRatesZAsync(
+    float roll_rate, float pitch_rate, float yaw_rate, float z,
+    float sec_duration, FnResponseCallback fnresponse_callback) {
+  json json_params = {
+      {"roll_rate", roll_rate},   {"pitch_rate", pitch_rate},
+      {"yaw_rate", yaw_rate},     {"z", z},
+      {"duration", sec_duration},
+  };
+
+  return (
+      RequestDroneAsync("MoveByAngleRatesZ", json_params, fnresponse_callback));
+}
+
+AsyncResult Drone::Impl::MoveByAngleRatesThrottleAsync(
+    float roll_rate, float pitch_rate, float yaw_rate, float throttle,
+    float sec_duration, FnResponseCallback fnresponse_callback) {
+  json json_params = {
+      {"roll_rate", roll_rate},   {"pitch_rate", pitch_rate},
+      {"yaw_rate", yaw_rate},     {"throttle", throttle},
+      {"duration", sec_duration},
+  };
+
+  return (RequestDroneAsync("MoveByAngleRatesThrottle", json_params,
+                            fnresponse_callback));
+}
+
+AsyncResult Drone::Impl::MoveByMotorPWMsAsync(
+    float front_right_pwm, float rear_left_pwm, float front_left_pwm,
+    float rear_right_pwm, float sec_duration,
+    FnResponseCallback fnresponse_callback) {
+  json json_params = {
+      {"front_right_pwm", front_right_pwm}, {"rear_left_pwm", rear_left_pwm},
+      {"front_left_pwm", front_left_pwm},   {"rear_right_pwm", rear_right_pwm},
+      {"duration", sec_duration},
+  };
+
+  return (
+      RequestDroneAsync("MoveByMotorPWMs", json_params, fnresponse_callback));
 }
 
 void Drone::Impl::LogTopics(void) const {

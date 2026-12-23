@@ -381,6 +381,13 @@ We `await` takeoff_async, which retrieves an asychronous task. We then execute t
 | client.moveToPositionAsync(self, x, y, z, velocity, timeout_sec, drivetrain, yaw_mode, lookahead, adaptive_lookahead) | drone.move_to_position_async(self, north, east, down, velocity, timeout_sec, yaw_control_mode, yaw_is_rate, yaw, lookahead, adaptive_lookahead) | YawMode struct does not exist. Pass yaw and yaw_is_rate separately. |
 | client.moveOnPathAsync() | drone.move_on_path_async() | Path is now given as a 2D array. |
 | client.moveToZAsync() | Not implemented.| |
+| client.moveByRollPitchYawZAsync(roll, pitch, yaw, z, duration) | drone.move_by_roll_pitch_yaw_z_async(roll, pitch, yaw, z, duration) | Pitch and yaw have the opposite sign: positive is nose up and clockwise seen from above. The same goes for the pitch and yaw rates below. |
+| client.moveByRollPitchYawThrottleAsync(roll, pitch, yaw, throttle, duration) | drone.move_by_roll_pitch_yaw_throttle_async(roll, pitch, yaw, throttle, duration) | See above for the signs. |
+| client.moveByRollPitchYawrateZAsync(roll, pitch, yaw_rate, z, duration) | drone.move_by_roll_pitch_yaw_rate_z_async(roll, pitch, yaw_rate, z, duration) | See above for the signs. |
+| client.moveByRollPitchYawrateThrottleAsync(roll, pitch, yaw_rate, throttle, duration) | drone.move_by_roll_pitch_yaw_rate_throttle_async(roll, pitch, yaw_rate, throttle, duration) | See above for the signs. |
+| client.moveByAngleRatesZAsync(roll_rate, pitch_rate, yaw_rate, z, duration) | drone.move_by_angle_rates_z_async(roll_rate, pitch_rate, yaw_rate, z, duration) | See above for the signs. |
+| client.moveByAngleRatesThrottleAsync(roll_rate, pitch_rate, yaw_rate, throttle, duration) | drone.move_by_angle_rates_throttle_async(roll_rate, pitch_rate, yaw_rate, throttle, duration) | See above for the signs. |
+| client.moveByMotorPWMsAsync(front_right_pwm, rear_left_pwm, front_left_pwm, rear_right_pwm, duration) | drone.move_by_motor_pwms_async(front_right_pwm, rear_left_pwm, front_left_pwm, rear_right_pwm, duration) | |
 | client.simSetVehiclePose() | drone.set_pose() | |
 | client.simSetKinematics() | drone.get_ground_truth_kinematics() | |
 | client.moveByManualAsync() | [See info on how to set up remote controller.](controllers/simple_flight#using-an-xbox-controller) | |

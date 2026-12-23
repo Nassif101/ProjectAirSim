@@ -10,6 +10,7 @@
 #include <LVMon/lvmon.h>
 #endif  // LVMON_REPORTING
 
+#include <algorithm>
 #include <vector>
 
 #include "Mixer.hpp"
@@ -80,11 +81,15 @@ class Firmware : public IFirmware {
     offboard_api_.Update();
     controller_->Update();
 
-    const AxisNr& output_controls = controller_->GetOutput();
-    offboard_api_.SetAskedThrottle(output_controls[3]);
+    if (offboard_api_.GetGoalMode().IsForMotors()) {
+      SetMotors(offboard_api_.GetGoalValue());
+    } else {
+      const AxisNr& output_controls = controller_->GetOutput();
+      offboard_api_.SetAskedThrottle(output_controls[3]);
 
-    // convert controller output in to motor outputs
-    mixer_.GetMotorOutput(output_controls, motor_outputs_);
+      // convert controller output in to motor outputs
+      mixer_.GetMotorOutput(output_controls, motor_outputs_);
+    }
 
     // finally write the motor outputs
     for (uint16_t motor_index = 0; motor_index < params_->motor.motor_count;
@@ -114,6 +119,16 @@ class Firmware : public IFirmware {
   virtual IOffboardApi& OffboardApi() override { return offboard_api_; }
 
  private:
+  // The goal is the power of each motor, so the mixer has nothing to do
+  void SetMotors(const Axis4r& power) {
+    TReal sum = 0;
+    for (unsigned int i = 0; i < Axis4r::AxisCount(); ++i) {
+      motor_outputs_.at(i) = std::clamp(power[i], TReal(0), TReal(1));
+      sum += motor_outputs_[i];
+    }
+    offboard_api_.SetAskedThrottle(sum / Axis4r::AxisCount());
+  }
+
   // objects we use
   Params* params_;
   IBoard* board_;

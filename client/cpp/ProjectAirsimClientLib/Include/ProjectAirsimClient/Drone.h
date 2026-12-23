@@ -239,11 +239,41 @@ class Drone {
       float yaw_rate, float sec_duration,
       FnResponseCallback fnresponse_callback = nullptr);
 
- protected:
-  class Impl;  // Drone implementation
+  // Commands for the later stages of the flight controller, for programs that
+  // do the earlier stages themselves. Angles are in radians and turn rates in
+  // radians per second: roll is positive with the right side down, pitch with
+  // the nose up, yaw clockwise seen from above. The drone flies forward with
+  // the nose down. z is the height to keep in meters down (NED), throttle and
+  // the PWMs are the power of the rotors from 0 to 1. Repeat the commands, or
+  // give them a longer duration: when it is over, the drone hovers.
+  ASC_DECL AsyncResult MoveByRollPitchYawZAsync(
+      float roll, float pitch, float yaw, float z, float sec_duration,
+      FnResponseCallback fnresponse_callback = nullptr);
+  ASC_DECL AsyncResult MoveByRollPitchYawThrottleAsync(
+      float roll, float pitch, float yaw, float throttle, float sec_duration,
+      FnResponseCallback fnresponse_callback = nullptr);
+  ASC_DECL AsyncResult MoveByRollPitchYawRateZAsync(
+      float roll, float pitch, float yaw_rate, float z, float sec_duration,
+      FnResponseCallback fnresponse_callback = nullptr);
+  ASC_DECL AsyncResult MoveByRollPitchYawRateThrottleAsync(
+      float roll, float pitch, float yaw_rate, float throttle,
+      float sec_duration, FnResponseCallback fnresponse_callback = nullptr);
+  ASC_DECL AsyncResult MoveByAngleRatesZAsync(
+      float roll_rate, float pitch_rate, float yaw_rate, float z,
+      float sec_duration, FnResponseCallback fnresponse_callback = nullptr);
+  ASC_DECL AsyncResult MoveByAngleRatesThrottleAsync(
+      float roll_rate, float pitch_rate, float yaw_rate, float throttle,
+      float sec_duration, FnResponseCallback fnresponse_callback = nullptr);
+  ASC_DECL AsyncResult MoveByMotorPWMsAsync(
+      float front_right_pwm, float rear_left_pwm, float front_left_pwm,
+      float rear_right_pwm, float sec_duration,
+      FnResponseCallback fnresponse_callback = nullptr);
 
- protected:
-  std::shared_ptr<Impl> pimpl_;  // Pointer to implementation
+   protected:
+    class Impl;  // Drone implementation
+
+   protected:
+    std::shared_ptr<Impl> pimpl_;  // Pointer to implementation
 };                               // class Drone
 
 }  // namespace client

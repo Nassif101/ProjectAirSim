@@ -222,6 +222,16 @@ Refer to the example user script "hello_debug_utils.py" for more details on how 
 - [`rotate_by_yaw_rate_async(yaw_rate, duration, callback)`]()
 - [`move_by_heading_async(heading, speed, climb_rate, duration, heading_margin, timeout_sec, callback)`]()
 
+The next commands are for programs that do the first stages of the flight controller themselves, see [Commanding lean, turn rates, or motors](controllers/simple_flight.md#commanding-lean-turn-rates-or-motors):
+
+- [`move_by_roll_pitch_yaw_z_async(roll, pitch, yaw, z, duration, callback)`]()
+- [`move_by_roll_pitch_yaw_throttle_async(roll, pitch, yaw, throttle, duration, callback)`]()
+- [`move_by_roll_pitch_yaw_rate_z_async(roll, pitch, yaw_rate, z, duration, callback)`]()
+- [`move_by_roll_pitch_yaw_rate_throttle_async(roll, pitch, yaw_rate, throttle, duration, callback)`]()
+- [`move_by_angle_rates_z_async(roll_rate, pitch_rate, yaw_rate, z, duration, callback)`]()
+- [`move_by_angle_rates_throttle_async(roll_rate, pitch_rate, yaw_rate, throttle, duration, callback)`]()
+- [`move_by_motor_pwms_async(front_right_pwm, rear_left_pwm, front_left_pwm, rear_right_pwm, duration, callback)`]()
+
 ##### Manual Controller commands
 
 - [`set_control_signals(control_signal_map: Dict)`]() - Manually set the control signal outputs. The parameter `control_signal_map` dictionary has keys as the target actuator ID string (e.g. `"Prop_FR_actuator"`) and values as the control signal output float value (e.g. `0.3`). Multiple control signals can be set in a single call and the values will remain as set until the next call to set them again.

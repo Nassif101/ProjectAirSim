@@ -52,6 +52,14 @@ class GoalMode
            GoalModeType val4_val = GoalModeType::kPassthrough)
       : Axis4<GoalModeType>(x_val, y_val, z_val, val4_val) {}
 
+  // True if the goal holds the power of each motor
+  bool IsForMotors() const {
+    for (unsigned int axis = 0; axis < AxisCount(); ++axis) {
+      if ((*this)[axis] != GoalModeType::kPassthrough) return false;
+    }
+    return true;
+  }
+
   static const GoalMode& GetStandardAngleMode() {
     static const GoalMode mode = GoalMode();
     return mode;

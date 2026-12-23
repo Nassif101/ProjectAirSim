@@ -356,6 +356,44 @@ class FlownDrone : private RobotFrames, public projectairsim::SimpleFlightApi {
     SimpleFlightApi::CommandPosition(x, y, z, is_rate, yaw);
     Wait(GetCommandPeriod());
   }
+  void CommandRollPitchYawZ(float roll, float pitch, float yaw,
+                            float z) override {
+    SimpleFlightApi::CommandRollPitchYawZ(roll, pitch, yaw, z);
+    Wait(GetCommandPeriod());
+  }
+  void CommandRollPitchYawThrottle(float roll, float pitch, float yaw,
+                                   float throttle) override {
+    SimpleFlightApi::CommandRollPitchYawThrottle(roll, pitch, yaw, throttle);
+    Wait(GetCommandPeriod());
+  }
+  void CommandRollPitchYawrateThrottle(float roll, float pitch, float yaw_rate,
+                                       float throttle) override {
+    SimpleFlightApi::CommandRollPitchYawrateThrottle(roll, pitch, yaw_rate,
+                                                     throttle);
+    Wait(GetCommandPeriod());
+  }
+  void CommandRollPitchYawrateZ(float roll, float pitch, float yaw_rate,
+                                float z) override {
+    SimpleFlightApi::CommandRollPitchYawrateZ(roll, pitch, yaw_rate, z);
+    Wait(GetCommandPeriod());
+  }
+  void CommandAngleRatesZ(float roll_rate, float pitch_rate, float yaw_rate,
+                          float z) override {
+    SimpleFlightApi::CommandAngleRatesZ(roll_rate, pitch_rate, yaw_rate, z);
+    Wait(GetCommandPeriod());
+  }
+  void CommandAngleRatesThrottle(float roll_rate, float pitch_rate,
+                                 float yaw_rate, float throttle) override {
+    SimpleFlightApi::CommandAngleRatesThrottle(roll_rate, pitch_rate, yaw_rate,
+                                               throttle);
+    Wait(GetCommandPeriod());
+  }
+  void CommandMotorPWMs(float front_right, float rear_left, float front_left,
+                        float rear_right) override {
+    SimpleFlightApi::CommandMotorPWMs(front_right, rear_left, front_left,
+                                      rear_right);
+    Wait(GetCommandPeriod());
+  }
 
  private:
   ManualClock& clock_;
@@ -690,3 +728,145 @@ TEST_F(SimpleFlightSettings, FitTheTurningToThinAir) {
 }
 
 }  // namespace
+
+// ---------------------------------------------------------------------------
+// Commands for the later stages of the controller: lean, turn rate, motors
+
+// The parameter is whether precise control is on
+class FlownByOtherControllers : public PathCompletion,
+                                public ::testing::WithParamInterface<bool> {
+ protected:
+  void SetUp() override {
+    PathCompletion::SetUp();
+    drone = std::make_unique<FlownDrone>(
+        projectairsim::Scene::MakePathTestRobot(GetParam() ? kPrecise : "{}"),
+        *clock, projectairsim::Vector3::Zero());
+  }
+
+  void ExpectAngles(float roll, float pitch, float yaw) const {
+    const projectairsim::Vector3 angles = projectairsim::TransformUtils::ToRPY(
+        drone->body.state.pose.orientation);
+    EXPECT_NEAR(angles[0], roll, 0.03f);
+    EXPECT_NEAR(angles[1], pitch, 0.03f);
+    // It takes a moment to turn as fast as asked
+    EXPECT_NEAR(angles[2], yaw, GetParam() ? 0.12f : 0.3f);
+  }
+
+  float Height() const { return -drone->body.Position().z(); }
+
+  // The throttle that holds it up
+  static constexpr float kHover =
+      QuadBody::kMass * QuadBody::kGravity / (4 * QuadBody::kMaxThrust);
+  std::unique_ptr<FlownDrone> drone;
+};
+
+TEST_P(FlownByOtherControllers, LeanTurnAndKeepAHeight) {
+  // To the right, nose down, facing right
+  EXPECT_TRUE(
+      drone->MoveByRollPitchYawZ(0.1f, -0.2f, 1.5708f, -21, 5, clock->now));
+  ExpectAngles(0.1f, -0.2f, 1.5708f);
+  EXPECT_GT(drone->body.Velocity().y(), 1) << "should fly forward, east";
+  EXPECT_LT(drone->body.Velocity().x(), -0.5f) << "and to the right, south";
+  if (GetParam()) EXPECT_NEAR(Height(), 21, 0.05f);
+}
+
+TEST_P(FlownByOtherControllers, LeanAndTurnAtARate) {
+  EXPECT_TRUE(
+      drone->MoveByRollPitchYawrateZ(0.1f, -0.2f, 0.5f, -20, 2, clock->now));
+  ExpectAngles(0.1f, -0.2f, 1.0f);
+  if (GetParam()) EXPECT_NEAR(Height(), 20, 0.05f);
+}
+
+TEST_P(FlownByOtherControllers, LeanWithAThrottle) {
+  const float height = Height();
+  EXPECT_TRUE(drone->MoveByRollPitchYawThrottle(0.1f, 0.05f, 0.2f,
+                                                1.1f * kHover, 2, clock->now));
+  ExpectAngles(0.1f, 0.05f, 0.2f);
+  // A tenth of gravity for 2 s
+  EXPECT_NEAR(Height() - height, 1.6f, 0.3f);
+}
+
+TEST_P(FlownByOtherControllers, LeanAndTurnAtARateWithAThrottle) {
+  const float height = Height();
+  EXPECT_TRUE(drone->MoveByRollPitchYawrateThrottle(
+      0.1f, 0.05f, 0.5f, 1.1f * kHover, 2, clock->now));
+  ExpectAngles(0.1f, 0.05f, 1.0f);
+  EXPECT_NEAR(Height() - height, 1.6f, 0.3f);
+}
+
+TEST_P(FlownByOtherControllers, TurnAtRatesAndKeepAHeight) {
+  EXPECT_TRUE(drone->MoveByAngleRatesZ(0.2f, -0.1f, 0, -20, 1, clock->now));
+  ExpectAngles(0.2f, -0.1f, 0);
+  if (GetParam()) EXPECT_NEAR(Height(), 20, 0.05f);
+}
+
+TEST_P(FlownByOtherControllers, TurnAtRatesWithAThrottle) {
+  const float height = Height();
+  EXPECT_TRUE(drone->MoveByAngleRatesThrottle(0.2f, -0.1f, 0, 1.1f * kHover, 1,
+                                              clock->now));
+  ExpectAngles(0.2f, -0.1f, 0);
+  EXPECT_NEAR(Height() - height, 0.45f, 0.1f);
+}
+
+// Whoever asks for turn rates has a controller for the angles already
+TEST_P(FlownByOtherControllers, DoNotTurnBackByThemselves) {
+  drone->MoveByAngleRatesThrottle(0, 0, 0, kHover, 0.5f, clock->now);
+  drone->body.state.twist.angular.z() = 3;  // a gust
+  drone->MoveByAngleRatesThrottle(0, 0, 0, kHover, 2, clock->now);
+  EXPECT_NEAR(drone->body.state.twist.angular.z(), 0, 0.2f);
+  EXPECT_GT(drone->body.Heading(), 0.1f);
+}
+
+TEST_P(FlownByOtherControllers, SetTheMotors) {
+  const float height = Height(), more = kHover + 0.005f;
+  // Front right, rear left, front left, rear right
+  drone->MoveByMotorPWMs(kHover, kHover, kHover, kHover, 1, clock->now);
+  ExpectAngles(0, 0, 0);
+  EXPECT_NEAR(Height(), height, 0.05f);
+  drone->MoveByMotorPWMs(kHover, more, more, kHover, 0.3f, clock->now);
+  const projectairsim::Vector3 spin = drone->body.state.twist.angular;
+  EXPECT_GT(spin.x(), 0.05f) << "the left side should go up";
+  EXPECT_NEAR(spin.y(), 0, 0.01f);
+  drone->MoveByMotorPWMs(more, kHover, more, kHover, 0.3f, clock->now);
+  EXPECT_GT(drone->body.state.twist.angular.y(), 0.05f)
+      << "the nose should go up";
+}
+
+TEST_P(FlownByOtherControllers, CantGetMoreThanAllPower) {
+  drone->MoveByMotorPWMs(1.5f, 0.5f, 0.5f, -0.5f, 0.1f, clock->now);
+  EXPECT_EQ(drone->GetControlSignals(0).at(0), 1);
+  EXPECT_EQ(drone->GetControlSignals(3).at(0), 0);
+}
+
+TEST_P(FlownByOtherControllers, LiftOffWhenTheMotorsAreStrongEnough) {
+  drone->body.ground = drone->body.Position().z() + 0.1f;
+  const auto set_all = [this](float power) {
+    drone->MoveByMotorPWMs(power, power, power, power, 1, clock->now);
+    return drone->GetLandedState();
+  };
+  EXPECT_EQ(set_all(0), projectairsim::LandedState::Landed);
+  EXPECT_EQ(set_all(0.6f * kHover), projectairsim::LandedState::Landed);
+  EXPECT_EQ(set_all(1.1f * kHover), projectairsim::LandedState::Flying);
+}
+
+TEST_F(PathCompletion, LeansAsFastAsAskedThoughItsRotorsHaveDrag) {
+  FlownDrone drone(projectairsim::Scene::MakePathTestRobot(
+                       kPrecise, "quadrotor-x", 0.055f, 1, 0, 0.08f),
+                   *clock, projectairsim::Vector3::Zero());
+  EXPECT_TRUE(drone.MoveByAngleRatesZ(0.5f, 0, 0, -20, 1, clock->now));
+  // What it takes to turn to the side has nothing to do with leaning
+  EXPECT_NEAR(projectairsim::TransformUtils::ToRPY(
+                  drone.body.state.pose.orientation)[0],
+              0.5f, 0.03f);
+}
+
+TEST_F(PathCompletion, OnlyFourMotorsCanBeSetOneByOne) {
+  FlownDrone drone(
+      projectairsim::Scene::MakePathTestRobot(kPrecise, "hexarotor-x"), *clock,
+      projectairsim::Vector3::Zero());
+  EXPECT_THROW(drone.MoveByMotorPWMs(0.5f, 0.5f, 0.5f, 0.5f, 1, clock->now),
+               std::invalid_argument);
+}
+
+INSTANTIATE_TEST_SUITE_P(WithoutAndWithPreciseControl, FlownByOtherControllers,
+                         ::testing::Bool());

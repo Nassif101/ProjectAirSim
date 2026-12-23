@@ -738,6 +738,262 @@ class Drone(Robot):
         async_task_cr = await self.client.request_async(req, callback)
         return async_task_cr
 
+    # Commands for the later stages of the flight controller, for programs that do
+    # the earlier stages themselves. Repeat them, or give them a longer duration:
+    # when it is over, the drone hovers.
+    #
+    # AirSim's Python client counted pitch and yaw the other way round.
+
+    async def _request_command_async(
+        self, name: str, params: Dict, callback: callable
+    ) -> asyncio.Task:
+        req: Dict = {
+            "method": f"{self.parent_topic}/{name}",
+            "params": params,
+            "version": 1.0,
+        }
+        return await self.client.request_async(req, callback)
+
+    async def move_by_roll_pitch_yaw_z_async(
+        self,
+        roll: float,
+        pitch: float,
+        yaw: float,
+        z: float,
+        duration: float,
+        callback: callable = None,
+    ) -> asyncio.Task:
+        """Lean and face as asked and keep a height. Control returns
+        back to the caller immediately.
+
+        Args:
+            roll (float): lean to the side in radians, positive with the right side down
+            pitch (float): lean in radians, positive with the nose up. The drone flies
+                forward with the nose down
+            yaw (float): heading in radians, clockwise from north
+            z (float): the height to keep, in meters down (NED)
+            duration (float): for how long, in seconds
+            callback (callable): callback to invoke on command completion or error
+
+        Returns:
+            asyncio.Task: An awaitable task wrapping the async coroutine
+        """
+        params: Dict = {
+            "roll": roll,
+            "pitch": pitch,
+            "yaw": yaw,
+            "z": z,
+            "duration": duration,
+        }
+        return await self._request_command_async(
+            "MoveByRollPitchYawZ", params, callback
+        )
+
+    async def move_by_roll_pitch_yaw_throttle_async(
+        self,
+        roll: float,
+        pitch: float,
+        yaw: float,
+        throttle: float,
+        duration: float,
+        callback: callable = None,
+    ) -> asyncio.Task:
+        """Lean and face as asked with a fixed throttle. Control returns
+        back to the caller immediately.
+
+        Args:
+            roll (float): lean to the side in radians, positive with the right side down
+            pitch (float): lean in radians, positive with the nose up. The drone flies
+                forward with the nose down
+            yaw (float): heading in radians, clockwise from north
+            throttle (float): power of the rotors from 0 to 1
+            duration (float): for how long, in seconds
+            callback (callable): callback to invoke on command completion or error
+
+        Returns:
+            asyncio.Task: An awaitable task wrapping the async coroutine
+        """
+        params: Dict = {
+            "roll": roll,
+            "pitch": pitch,
+            "yaw": yaw,
+            "throttle": throttle,
+            "duration": duration,
+        }
+        return await self._request_command_async(
+            "MoveByRollPitchYawThrottle", params, callback
+        )
+
+    async def move_by_roll_pitch_yaw_rate_z_async(
+        self,
+        roll: float,
+        pitch: float,
+        yaw_rate: float,
+        z: float,
+        duration: float,
+        callback: callable = None,
+    ) -> asyncio.Task:
+        """Lean as asked while turning, and keep a height. Control returns
+        back to the caller immediately.
+
+        Args:
+            roll (float): lean to the side in radians, positive with the right side down
+            pitch (float): lean in radians, positive with the nose up. The drone flies
+                forward with the nose down
+            yaw_rate (float): how fast to turn in radians per second, clockwise from above
+            z (float): the height to keep, in meters down (NED)
+            duration (float): for how long, in seconds
+            callback (callable): callback to invoke on command completion or error
+
+        Returns:
+            asyncio.Task: An awaitable task wrapping the async coroutine
+        """
+        params: Dict = {
+            "roll": roll,
+            "pitch": pitch,
+            "yaw_rate": yaw_rate,
+            "z": z,
+            "duration": duration,
+        }
+        return await self._request_command_async(
+            "MoveByRollPitchYawrateZ", params, callback
+        )
+
+    async def move_by_roll_pitch_yaw_rate_throttle_async(
+        self,
+        roll: float,
+        pitch: float,
+        yaw_rate: float,
+        throttle: float,
+        duration: float,
+        callback: callable = None,
+    ) -> asyncio.Task:
+        """Lean as asked while turning, with a fixed throttle. Control returns
+        back to the caller immediately.
+
+        Args:
+            roll (float): lean to the side in radians, positive with the right side down
+            pitch (float): lean in radians, positive with the nose up. The drone flies
+                forward with the nose down
+            yaw_rate (float): how fast to turn in radians per second, clockwise from above
+            throttle (float): power of the rotors from 0 to 1
+            duration (float): for how long, in seconds
+            callback (callable): callback to invoke on command completion or error
+
+        Returns:
+            asyncio.Task: An awaitable task wrapping the async coroutine
+        """
+        params: Dict = {
+            "roll": roll,
+            "pitch": pitch,
+            "yaw_rate": yaw_rate,
+            "throttle": throttle,
+            "duration": duration,
+        }
+        return await self._request_command_async(
+            "MoveByRollPitchYawrateThrottle", params, callback
+        )
+
+    async def move_by_angle_rates_z_async(
+        self,
+        roll_rate: float,
+        pitch_rate: float,
+        yaw_rate: float,
+        z: float,
+        duration: float,
+        callback: callable = None,
+    ) -> asyncio.Task:
+        """Turn at the asked rates about the drone's own axes and keep a height. Control returns
+        back to the caller immediately.
+
+        Args:
+            roll_rate (float): turn rate in radians per second, positive to lower the right
+                side
+            pitch_rate (float): turn rate in radians per second, positive to lift the nose
+            yaw_rate (float): how fast to turn in radians per second, clockwise from above
+            z (float): the height to keep, in meters down (NED)
+            duration (float): for how long, in seconds
+            callback (callable): callback to invoke on command completion or error
+
+        Returns:
+            asyncio.Task: An awaitable task wrapping the async coroutine
+        """
+        params: Dict = {
+            "roll_rate": roll_rate,
+            "pitch_rate": pitch_rate,
+            "yaw_rate": yaw_rate,
+            "z": z,
+            "duration": duration,
+        }
+        return await self._request_command_async("MoveByAngleRatesZ", params, callback)
+
+    async def move_by_angle_rates_throttle_async(
+        self,
+        roll_rate: float,
+        pitch_rate: float,
+        yaw_rate: float,
+        throttle: float,
+        duration: float,
+        callback: callable = None,
+    ) -> asyncio.Task:
+        """Turn at the asked rates about the drone's own axes with a fixed throttle. Control returns
+        back to the caller immediately.
+
+        Args:
+            roll_rate (float): turn rate in radians per second, positive to lower the right
+                side
+            pitch_rate (float): turn rate in radians per second, positive to lift the nose
+            yaw_rate (float): how fast to turn in radians per second, clockwise from above
+            throttle (float): power of the rotors from 0 to 1
+            duration (float): for how long, in seconds
+            callback (callable): callback to invoke on command completion or error
+
+        Returns:
+            asyncio.Task: An awaitable task wrapping the async coroutine
+        """
+        params: Dict = {
+            "roll_rate": roll_rate,
+            "pitch_rate": pitch_rate,
+            "yaw_rate": yaw_rate,
+            "throttle": throttle,
+            "duration": duration,
+        }
+        return await self._request_command_async(
+            "MoveByAngleRatesThrottle", params, callback
+        )
+
+    async def move_by_motor_pwms_async(
+        self,
+        front_right_pwm: float,
+        rear_left_pwm: float,
+        front_left_pwm: float,
+        rear_right_pwm: float,
+        duration: float,
+        callback: callable = None,
+    ) -> asyncio.Task:
+        """Set the power of each motor. Only for Simple Flight with four motors. Control returns
+        back to the caller immediately.
+
+        Args:
+            front_right_pwm (float): power of this motor from 0 to 1
+            rear_left_pwm (float): power of this motor from 0 to 1
+            front_left_pwm (float): power of this motor from 0 to 1
+            rear_right_pwm (float): power of this motor from 0 to 1
+            duration (float): for how long, in seconds
+            callback (callable): callback to invoke on command completion or error
+
+        Returns:
+            asyncio.Task: An awaitable task wrapping the async coroutine
+        """
+        params: Dict = {
+            "front_right_pwm": front_right_pwm,
+            "rear_left_pwm": rear_left_pwm,
+            "front_left_pwm": front_left_pwm,
+            "rear_right_pwm": rear_right_pwm,
+            "duration": duration,
+        }
+        return await self._request_command_async("MoveByMotorPWMs", params, callback)
+
 
     #  TODO: Add sensor msg types
 
