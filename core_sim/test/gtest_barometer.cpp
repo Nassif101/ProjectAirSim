@@ -148,3 +148,21 @@ TEST(Barometer, SetsIsLoaded) {
   projectairsim::Robot::LoadBarometer(barometer, barometer_json);
   EXPECT_EQ(barometer.IsLoaded(), true);
 }
+
+TEST(Barometer, LoadsNoiseSettings) {
+  // General description:
+  // Verifies the noise settings are read under the names that the robot config
+  // schema and the sample configs use.
+  // Arrange: a config with noise settings that differ from the defaults.
+  auto config = projectairsim::Robot::GetBasicBarometerConfig();
+  config["pressure-factor-sigma"] = 0.5;
+  config["uncorrelated-noise-sigma"] = 7.0;
+  auto barometer =
+      projectairsim::Robot::MakeBarometer("Barometer1", true, "ParentLink");
+  // Act: load it.
+  projectairsim::Robot::LoadBarometer(barometer, config);
+  // Assert: the settings are used.
+  const auto& settings = barometer.GetBarometerSettings();
+  EXPECT_FLOAT_EQ(settings.pressure_factor_sigma, 0.5f);
+  EXPECT_FLOAT_EQ(settings.uncorrelated_noise_sigma, 7.0f);
+}
