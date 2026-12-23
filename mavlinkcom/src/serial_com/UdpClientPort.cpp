@@ -56,6 +56,7 @@ class UdpClientPort::UdpSocketImpl {
   sockaddr_in localaddr;
   sockaddr_in remoteaddr;
   bool hasRemote = false;
+  bool isConnected = false;  // to one remote address, by ::connect()
   bool closed_ = true;
   int retries_ = 0;
   const int max_retries_ = 10;
@@ -113,6 +114,7 @@ class UdpClientPort::UdpSocketImpl {
   int connect(const std::string& localHost, int localPort,
               const std::string& remoteHost, int remotePort) {
     sock = socket(AF_INET, SOCK_DGRAM, 0);
+    isConnected = false;
 
     resolveAddress(localHost, localPort, localaddr);
 
@@ -157,6 +159,7 @@ class UdpClientPort::UdpSocketImpl {
         throw std::runtime_error(msg);
         return hr;
       }
+      isConnected = true;
     }
     closed_ = false;
     return 0;
@@ -207,13 +210,17 @@ class UdpClientPort::UdpSocketImpl {
       return 0;
     }
 
+    sockaddr* address = reinterpret_cast<sockaddr*>(&remoteaddr);
     socklen_t addrlen = sizeof(sockaddr_in);
 #if defined(__APPLE__)
-    int hr = ::write(sock, reinterpret_cast<const char*>(ptr), count);
-#else
-    int hr = sendto(sock, reinterpret_cast<const char*>(ptr), count, 0,
-                    reinterpret_cast<sockaddr*>(&remoteaddr), addrlen);
+    if (isConnected) {
+      // macOS refuses an address then, and needs one otherwise
+      address = nullptr;
+      addrlen = 0;
+    }
 #endif
+    int hr = sendto(sock, reinterpret_cast<const char*>(ptr), count, 0, address,
+                    addrlen);
     if (hr == SOCKET_ERROR) {
       hr = checkerror();
       if (hr != 0) {
