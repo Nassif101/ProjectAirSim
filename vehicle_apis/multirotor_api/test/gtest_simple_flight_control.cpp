@@ -49,3 +49,14 @@ TEST_P(SimpleFlightDisarm, KeepsTheRotorsOff) {
 
 INSTANTIATE_TEST_SUITE_P(Seconds, SimpleFlightDisarm,
                          ::testing::Values(0.0f, 0.03f, 0.2f));
+
+TEST(SimpleFlightHover, GoesOnWhenApiControlIsRequestedAgain) {
+  FlownQuad quad;
+  quad.AskForPosition(quad.Position());
+  quad.Fly(5);
+  quad.FlyAlone(1);
+  std::string message;
+  EXPECT_TRUE(quad.Api().RequestApiControl(message));
+  quad.FlyAlone(3);
+  EXPECT_NEAR(quad.Position().z(), -20, 0.1f);
+}

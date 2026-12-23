@@ -90,10 +90,9 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
   bool HasApiControl() override { return has_api_control_; }
   bool RequestApiControl(std::string& message) override {
     if (CanRequestApiControl(message)) {
-      has_api_control_ = true;
-
       // initial value from RC for smooth transition
-      UpdateGoalFromRc();
+      if (!has_api_control_) UpdateGoalFromRc();
+      has_api_control_ = true;
 
       comm_link_->Log("requestApiControl was successful",
                       ICommLink::kLogLevelInfo);
