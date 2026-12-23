@@ -8,6 +8,7 @@
 #include <future>
 #include <iostream>
 #include <memory>
+#include <thread>
 
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/clock.hpp"
@@ -15,11 +16,15 @@
 #include "core_sim/environment.hpp"
 #include "core_sim/error.hpp"
 #include "core_sim/logger.hpp"
+#include "core_sim/message/request_message.hpp"
+#include "core_sim/message/response_success_message.hpp"
 #include "core_sim/runtime_components.hpp"
 #include "core_sim/scene.hpp"
 #include "core_sim/service_manager.hpp"
 #include "gtest/gtest.h"
 #include "json.hpp"
+#include "nng/nng.h"
+#include "nng/protocol/reqrep0/req.h"
 #include "state_manager.hpp"
 #include "topic_manager.hpp"
 
@@ -30,15 +35,22 @@ namespace projectairsim {
 
 class Simulator {
  public:
-  static Scene MakeScene() {
-    auto callback = [](const std::string& component, LogLevel level,
-                       const std::string& message) {};
-    Logger logger(callback);
+  static Scene MakeScene() { return MakeScene(ServiceManager(MakeLogger())); }
+
+  static Logger MakeLogger() {
+    return Logger([](const std::string& component, LogLevel level,
+                     const std::string& message) {});
+  }
+
+  static Scene MakeScene(const ServiceManager& service_manager) {
+    Logger logger = MakeLogger();
     // Scene retains this path by reference for later robot loading.
     static const std::string working_simulation_path;
-    return Scene(logger, TopicManager(logger), "", ServiceManager(logger),
+    return Scene(logger, TopicManager(logger), "", service_manager,
                  StateManager(logger), working_simulation_path);
   }
+
+  static void StartScene(Scene& scene) { scene.Start(); }
 
   static void StopScene(Scene& scene) { scene.Stop(); }
 
@@ -464,4 +476,74 @@ TEST(Scene, ReportsEachStepOnceEverythingHasMoved) {
                                              "finished"}));
   EXPECT_EQ(times, (std::vector<TimeNano>{start + 3000000,
                                                          start + 6000000}));
+}
+
+// Asks a running simulator to call a method, like the Python client does.
+json Call(nng_socket socket, const std::string& method, const json& params) {
+  const auto request =
+      projectairsim::RequestMessage(1, method, params, 1.0f).Serialize();
+  void* reply = nullptr;
+  size_t size = 0;
+  EXPECT_EQ(
+      nng_send(socket, const_cast<char*>(request.data()), request.size(), 0),
+      0);
+  EXPECT_EQ(nng_recv(socket, &reply, &size, NNG_FLAG_ALLOC), 0);
+  if (reply == nullptr) return nullptr;
+  projectairsim::ResponseSuccessMessage response;
+  response.Deserialize(std::string(static_cast<char*>(reply), size));
+  nng_free(reply, size);
+  return response.GetResult();
+}
+
+TEST(Scene, RepliesOnlyOnceTheLastStepIsFinished) {
+  // The clock already shows the new time while a step is still being worked
+  // out. Whoever waits for that time must also get the state that belongs to
+  // it.
+  const int port = 18993;
+  projectairsim::ServiceManager services(
+      projectairsim::Simulator::MakeLogger());
+  services.Load({{"ip", "127.0.0.1"}, {"port", port}});
+  json config = R"({
+    "id": "slow",
+    "clock": {"type": "steppable", "step-ns": 3000000,
+              "real-time-update-rate": 100000, "pause-on-start": true}
+  })"_json;
+  auto scene = projectairsim::Simulator::MakeScene(services);
+  projectairsim::Simulator::LoadScene(scene, config);
+
+  std::atomic<int> finished{0};
+  scene.SetCallbackPhysicsStep([](TimeNano) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  });
+  scene.SetCallbackPhysicsSetWrenches([]() {});
+  scene.SetCallbackStepFinished([&](TimeNano) { ++finished; });
+  projectairsim::Simulator::StartScene(scene);
+  services.Start();
+
+  nng_socket socket = NNG_SOCKET_INITIALIZER;
+  ASSERT_EQ(nng_req0_open(&socket), 0);
+  nng_socket_set_ms(socket, NNG_OPT_RECVTIMEO, 5000);
+  const auto url = "tcp://127.0.0.1:" + std::to_string(port);
+  ASSERT_EQ(nng_dial(socket, url.c_str(), nullptr, 0), 0);
+
+  const auto start = projectairsim::SimClock::Get()->NowSimNanos();
+  const std::string scene_path = "/slow/";
+  Call(socket, scene_path + "Step", {{"dt_ns", 6000000}});
+  EXPECT_EQ(finished, 2);
+  Call(socket, scene_path + "ContinueForSimTime",
+       {{"delta_time", 6000000}, {"wait_until_complete", true}});
+  EXPECT_EQ(finished, 4);
+  Call(socket, scene_path + "ContinueUntilSimTime",
+       {{"target_time", start + 15000000}, {"wait_until_complete", true}});
+  EXPECT_EQ(finished, 5);
+  Call(socket, scene_path + "ContinueForNSteps",
+       {{"n_steps", 2}, {"wait_until_complete", true}});
+  EXPECT_EQ(finished, 7);
+  Call(socket, scene_path + "ContinueForSingleStep",
+       {{"wait_until_complete", true}});
+  EXPECT_EQ(finished, 8);
+
+  nng_close(socket);
+  services.Stop();
+  projectairsim::Simulator::StopScene(scene);
 }
