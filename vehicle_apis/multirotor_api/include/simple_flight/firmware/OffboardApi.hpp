@@ -7,6 +7,7 @@
 #define MULTIROTOR_API_SIMPLE_FLIGHT_FIRMWARE_OFFBOARDAPI_HPP_
 
 #include <cstdint>
+#include <mutex>
 
 #include "Params.hpp"
 #include "RemoteControl.hpp"
@@ -42,15 +43,16 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
     has_api_control_ = false;
     landed_ = true;
     takenoff_ = false;
-    waits_for_command_ = false;
-    goal_timestamp_ = clock_->Millis();
     UpdateGoalFromRc();
+    Ask(goal_, goal_mode_);
+    TakeOverAskedGoal();
   }
 
   void Update() override {
     IUpdatable::Update();
 
     rc_.Update();
+    TakeOverAskedGoal();
     if (!has_api_control_)
       UpdateGoalFromRc();
     else {
@@ -91,7 +93,7 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
   bool RequestApiControl(std::string& message) override {
     if (CanRequestApiControl(message)) {
       // initial value from RC for smooth transition
-      if (!has_api_control_) UpdateGoalFromRc();
+      if (!has_api_control_) Ask(rc_.GetGoalValue(), rc_.GetGoalMode());
       has_api_control_ = true;
 
       comm_link_->Log("requestApiControl was successful",
@@ -111,11 +113,12 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
   bool SetGoalAndMode(const Axis4r* goal, const GoalMode* goal_mode,
                       std::string& message) override {
     if (has_api_control_) {
-      if (goal != nullptr) goal_ = *goal;
-      if (goal_mode != nullptr) goal_mode_ = *goal_mode;
-      goal_timestamp_ = clock_->Millis();
-      is_api_timedout_ = false;
-      waits_for_command_ = false;
+      std::lock_guard<std::mutex> lock(asked_mutex_);
+      if (goal != nullptr) asked_goal_ = *goal;
+      if (goal_mode != nullptr) asked_goal_mode_ = *goal_mode;
+      asked_timestamp_ = clock_->Millis();
+      asked_to_wait_ = false;
+      is_asked_ = true;
       return true;
     } else {
       message = "requestApiControl() must be called before using API control";
@@ -135,8 +138,8 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
                   vehicle_state_.GetState() ==
                       VehicleStateType::kBeingDisarmed)) {
         vehicle_state_.SetState(VehicleStateType::kArmed);
-        goal_ = Axis4r(0, 0, 0, params_->rc.min_angling_throttle);
-        goal_mode_ = GoalMode::GetAllRateMode();
+        Ask(Axis4r(0, 0, 0, params_->rc.min_angling_throttle),
+            GoalMode::GetAllRateMode(), true);
 
         message = "Vehicle is armed";
         comm_link_->Log(message, ICommLink::kLogLevelInfo);
@@ -163,9 +166,7 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
          vehicle_state_.GetState() == VehicleStateType::kArmed ||
          vehicle_state_.GetState() == VehicleStateType::kBeingArmed)) {
       vehicle_state_.SetState(VehicleStateType::kDisarmed);
-      goal_ = Axis4r(0, 0, 0, 0);
-      goal_mode_ = GoalMode::GetAllRateMode();
-      waits_for_command_ = true;
+      Ask(Axis4r(0, 0, 0, 0), GoalMode::GetAllRateMode(), true);
 
       message = "Vehicle is disarmed";
       comm_link_->Log(message, ICommLink::kLogLevelInfo);
@@ -194,6 +195,31 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
   void UpdateGoalFromRc() {
     goal_ = rc_.GetGoalValue();
     goal_mode_ = rc_.GetGoalMode();
+  }
+
+  // The API is called from other threads than Update(). A goal must not change
+  // while the controllers work with it, or they could mix the value of one
+  // command with the mode of another. So the API only asks for a goal, and
+  // Update() takes it over in one piece.
+  void Ask(const Axis4r& goal, const GoalMode& goal_mode,
+           bool waits_for_command = false) {
+    std::lock_guard<std::mutex> lock(asked_mutex_);
+    asked_goal_ = goal;
+    asked_goal_mode_ = goal_mode;
+    asked_timestamp_ = clock_->Millis();
+    asked_to_wait_ = waits_for_command;
+    is_asked_ = true;
+  }
+
+  void TakeOverAskedGoal() {
+    std::lock_guard<std::mutex> lock(asked_mutex_);
+    if (!is_asked_) return;
+    goal_ = asked_goal_;
+    goal_mode_ = asked_goal_mode_;
+    goal_timestamp_ = asked_timestamp_;
+    waits_for_command_ = asked_to_wait_;
+    is_api_timedout_ = false;
+    is_asked_ = false;
   }
 
   void DetectLanding() {
@@ -248,6 +274,14 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
   Axis4r goal_;
   GoalMode goal_mode_;
   uint64_t goal_timestamp_;
+
+  // What the API asks for, until Update() takes it over
+  std::mutex asked_mutex_;
+  Axis4r asked_goal_;
+  GoalMode asked_goal_mode_;
+  uint64_t asked_timestamp_;
+  bool asked_to_wait_;
+  bool is_asked_ = false;
 
   bool has_api_control_;
   bool is_api_timedout_;

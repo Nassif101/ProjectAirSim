@@ -3,7 +3,10 @@
 
 // MIT License. All rights reserved.
 
+#include <atomic>
 #include <memory>
+#include <string>
+#include <thread>
 
 #include "gtest/gtest.h"
 #include "simple_flight/AirSimSimpleFlightBoard.hpp"
@@ -33,4 +36,47 @@ TEST(SimpleFlight, Constructor) {
       state_estimator_fw.get());
   // Assert: check result from `EXPECT_NE(firmware, nullptr);`.
   EXPECT_NE(firmware, nullptr);
+}
+
+// Commands arrive on another thread than the simulation steps. A step must not
+// see the goal of one command together with the mode of another.
+TEST(SimpleFlight, GoalAndModeChangeTogether) {
+  using simple_flight::GoalModeType;
+  simple_flight::Params params;
+  projectairsim::Kinematics kinematics{};
+  projectairsim::AirSimSimpleFlightBoard board(&params);
+  projectairsim::AirSimSimpleFlightCommLink comm_link;
+  projectairsim::AirSimSimpleFlightEstimator estimator;
+  projectairsim::AirSimSimpleFlightEstimatorFW estimator_fw;
+  board.SetGroundTruthKinematics(&kinematics);
+  estimator.SetGroundTruthKinematics(&kinematics);
+  simple_flight::Firmware firmware(&params, &board, &comm_link, &estimator,
+                                   &estimator_fw);
+  firmware.Reset();
+  auto& api = firmware.OffboardApi();
+  std::string message;
+  ASSERT_TRUE(api.RequestApiControl(message));
+
+  // Turn at 1 rad/s or to an angle of 2 rad
+  const auto command = [&api](bool is_rate) {
+    const simple_flight::Axis4r goal(0, 0, is_rate ? 1.0f : 2.0f, 0);
+    simple_flight::GoalMode mode = simple_flight::GoalMode::GetAllRateMode();
+    if (!is_rate) mode[2] = GoalModeType::kAngleLevel;
+    std::string message;
+    api.SetGoalAndMode(&goal, &mode, message);
+  };
+  command(true);
+  std::atomic<bool> is_done{false};
+  std::thread commands([&] {
+    for (bool is_rate = false; !is_done; is_rate = !is_rate) command(is_rate);
+  });
+  int mixed = 0;
+  for (int step = 0; step < 100000; ++step) {
+    firmware.Update();
+    const bool is_rate = api.GetGoalMode()[2] == GoalModeType::kAngleRate;
+    if (api.GetGoalValue()[2] != (is_rate ? 1.0f : 2.0f)) ++mixed;
+  }
+  is_done = true;
+  commands.join();
+  EXPECT_EQ(mixed, 0);
 }
