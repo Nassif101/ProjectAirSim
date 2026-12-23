@@ -237,6 +237,23 @@ if(WIN32)
         COMMENT "Creating merged ProjectAirSimCppClient static library"
         VERBATIM
     )
+elseif(APPLE)
+    set(PROJECTAIRSIM_CPP_CLIENT_FINAL_LIB
+        "${CMAKE_CURRENT_BINARY_DIR}/libProjectAirSimCppClient${PROJECTAIRSIM_CPP_CLIENT_POSTFIX}.a"
+    )
+
+    # Apple's ar can't run MRI scripts
+    add_custom_command(
+        OUTPUT ${PROJECTAIRSIM_CPP_CLIENT_FINAL_LIB}
+        COMMAND xcrun libtool -static -o ${PROJECTAIRSIM_CPP_CLIENT_FINAL_LIB}
+                $<TARGET_FILE:ProjectAirsimClient>
+                $<TARGET_FILE:ProjectAirSimMessageLib>
+                $<TARGET_FILE:NNGI>
+                $<TARGET_FILE:nng>
+        DEPENDS ProjectAirsimClient ProjectAirSimMessageLib NNGI nng
+        COMMENT "Creating merged ProjectAirSimCppClient static library"
+        VERBATIM
+    )
 else()
     set(PROJECTAIRSIM_CPP_CLIENT_FINAL_LIB
         "${CMAKE_CURRENT_BINARY_DIR}/libProjectAirSimCppClient${PROJECTAIRSIM_CPP_CLIENT_POSTFIX}.a"
