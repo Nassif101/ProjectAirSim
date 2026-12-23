@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "simple_flight/AirSimSimpleFlightBoard.hpp"
@@ -79,4 +80,20 @@ TEST(SimpleFlight, GoalAndModeChangeTogether) {
   is_done = true;
   commands.join();
   EXPECT_EQ(mixed, 0);
+}
+
+// The API and the simulation run on different threads, and both write messages
+TEST(SimpleFlightCommLink, KeepsAllMessagesOfTwoThreads) {
+  projectairsim::AirSimSimpleFlightCommLink comm_link;
+  constexpr size_t kMessages = 100000;
+  const auto write = [&comm_link] {
+    for (size_t i = 0; i < kMessages; ++i) comm_link.Log("Vehicle is armed");
+  };
+  std::thread other(write);
+  write();
+  other.join();
+
+  std::vector<std::string> messages;
+  comm_link.GetStatusMessages(messages);
+  EXPECT_EQ(messages.size(), 2 * kMessages);
 }
