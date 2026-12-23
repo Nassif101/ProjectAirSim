@@ -5,11 +5,16 @@
 
 #include "core_sim/sensors/imu.hpp"
 
-#include <map>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <deque>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "constant.hpp"
+#include "core_sim/error.hpp"
 #include "core_sim/logger.hpp"
 #include "core_sim/sensors/noise_model_utils.hpp"
 #include "json.hpp"
@@ -26,19 +31,28 @@ class Imu::Loader {
   void Load(const json& json);
 
  private:
+  static float GetPositive(const json& json, const char* name,
+                           float default_value);
+
   void LoadImuSettings(const json& json);
   void LoadAccelerometerSettings(const json& json);
   void LoadGyroSettings(const json& json);
+  void LoadVibrationSettings(const json& json);
+  void LoadOrientationSettings(const json& json);
 
   Imu::Impl& impl;
 };
 
 struct ImuData {
-  TimeNano time_stamp;
-  Quaternion orientation;
-  Vector3 angular_velocity;
-  Vector3 linear_acceleration;
+  TimeNano time_stamp = 0;
+  Quaternion orientation = Quaternion::Identity();
+  Vector3 angular_velocity = Vector3::Zero();
+  Vector3 linear_acceleration = Vector3::Zero();
 };
+
+// Propellers don't turn perfectly evenly. This is how far one wanders from an
+// even turn in a second (rad), so the motors' vibrations don't stay in step.
+constexpr float kPropellerWander = 2.0f;
 
 class Imu::Impl : public SensorImpl {
  public:
@@ -58,9 +72,9 @@ class Imu::Impl : public SensorImpl {
 
   void CreateTopics();
 
-  void ApplyNoiseModel(ImuData&, const TimeSec&);
-
   void Update(const TimeNano, const TimeNano);
+
+  void SetMotorSpeeds(const std::vector<float>& motor_speeds);
 
   ImuMessage getOutput();
 
@@ -70,6 +84,16 @@ class Imu::Impl : public SensorImpl {
 
  private:
   friend class Imu::Loader;
+
+  void AddMotion();
+
+  void AddVibration(TimeSec dt);
+
+  ImuData TakeReading();
+
+  void ApplyNoiseModel(ImuData&, const TimeSec&);
+
+  void ApplyOrientationError(ImuData&, const TimeSec&);
 
   Imu::Loader loader;
 
@@ -83,16 +107,33 @@ class Imu::Impl : public SensorImpl {
     const Environment* environment;
   } ground_truth_;
 
-  TimeNano last_update_time_;
-
-  RandomVectorGaussianR gaussian_distrib = RandomVectorGaussianR(0, 1);
+  SensorNoise noise_;
 
   struct State {
     Vector3 accelerometer_bias;
     Vector3 gyroscope_bias;
+    Vector3 orientation_error;  // Rotation vector in the world frame
   } state_;
 
-  RealT accelerometer_bias_stability_norm, gyroscope_bias_stability_norm;
+  // What the robot did since the last reading
+  struct Sum {
+    Vector3 linear_acceleration = Vector3::Zero();
+    Vector3 angular_velocity = Vector3::Zero();
+    TimeSec time = 0;
+    int steps = 0;
+  } sum_;
+
+  struct Motor {
+    float speed = 0.0f;  // rad/s
+    double angle = 0.0;  // rad
+    // Where in a turn it pushes each axis: x, y, z, roll, pitch, yaw (rad)
+    std::array<double, 6> offsets = {};
+  };
+  std::vector<Motor> motors_;
+
+  bool has_reading_ = false;
+  TimeNano next_reading_time_ = 0;
+  std::deque<ImuData> coming_;  // Readings that are still on their way
   ImuData output_;
 };
 
@@ -126,6 +167,10 @@ void Imu::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
   static_cast<Imu::Impl*>(pimpl.get())->Update(sim_time, sim_dt_nanos);
 }
 
+void Imu::SetMotorSpeeds(const std::vector<float>& motor_speeds) {
+  static_cast<Imu::Impl*>(pimpl.get())->SetMotorSpeeds(motor_speeds);
+}
+
 ImuMessage Imu::getOutput() const {
   return static_cast<Imu::Impl*>(pimpl.get())->getOutput();
 }
@@ -155,6 +200,27 @@ void Imu::Impl::Initialize(const Kinematics& kinematics,
                            const Environment& environment) {
   this->ground_truth_.kinematics = &kinematics;
   this->ground_truth_.environment = &environment;
+
+  noise_.Seed(topic_path_, imu_settings.noise_seed);
+  const auto& accelerometer = imu_settings.accelerometer;
+  const auto& gyro = imu_settings.gyro;
+  const auto& orientation = imu_settings.orientation;
+  state_.accelerometer_bias =
+      accelerometer.turn_on_bias +
+      accelerometer.turn_on_bias_sigma * noise_.NextVector();
+  state_.gyroscope_bias =
+      gyro.turn_on_bias + gyro.turn_on_bias_sigma * noise_.NextVector();
+  state_.orientation_error =
+      Vector3(orientation.tilt_error, orientation.tilt_error,
+              orientation.heading_error)
+          .cwiseProduct(noise_.NextVector());
+
+  sum_ = Sum();
+  motors_.clear();
+  has_reading_ = false;
+  next_reading_time_ = 0;
+  coming_.clear();
+  output_ = ImuData();
 }
 
 void Imu::Impl::CreateTopics() {
@@ -174,65 +240,160 @@ void Imu::Impl::OnBeginUpdate() {
 void Imu::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
   std::lock_guard<std::mutex> lock(update_lock_);
 
-  // TimeNano current_time = SimClock::Get()->NowNanos();
-  auto current_time = sim_time;
-  //! Calculate time since last update
-  //! Using sim_dt_nanos supplied by the Scene as it is the fastest ticking
-  //! components allowing downscaling for custom frequencies if needed
-  TimeSec dt = sim_dt_nanos / 1.0e9;
-  // TimeSec dt = (current_time - last_update_time_) / 1.0e9;
+  const TimeSec dt = sim_dt_nanos / 1.0e9;
+  AddMotion();
+  AddVibration(dt);
+  sum_.time += dt;
+  sum_.steps++;
 
-  output_.angular_velocity = ground_truth_.kinematics->twist.angular;
+  // At the step that is nearest to the time it is due
+  if (sim_time + sim_dt_nanos / 2 >= next_reading_time_) {
+    // The first reading comes out at once, so there is always one.
+    ImuData reading = TakeReading();
+    reading.time_stamp =
+        sim_time +
+        (has_reading_ ? std::llround(imu_settings.update_latency * 1.0e9) : 0);
+    has_reading_ = true;
+    coming_.push_back(reading);
 
-  output_.linear_acceleration = PhysicsUtils::TransformVectorToBodyFrame(
+    const TimeNano period =
+        imu_settings.update_frequency > 0.0f
+            ? static_cast<TimeNano>(1.0e9 / imu_settings.update_frequency)
+            : 0;
+    next_reading_time_ += period;
+    if (next_reading_time_ <= sim_time) next_reading_time_ = sim_time + period;
+  }
+
+  while (!coming_.empty() && coming_.front().time_stamp <= sim_time) {
+    output_ = coming_.front();
+    output_.time_stamp = sim_time;
+    coming_.pop_front();
+
+    //! Publish IMU output msg
+    ImuMessage imu_msg(output_.time_stamp, output_.orientation,
+                       output_.angular_velocity, output_.linear_acceleration);
+    topic_manager_.PublishTopic(imu_kinematics_topic, (Message&)imu_msg);
+  }
+}
+
+void Imu::Impl::SetMotorSpeeds(const std::vector<float>& motor_speeds) {
+  std::lock_guard<std::mutex> lock(update_lock_);
+  const auto& vibration = imu_settings.vibration;
+  if (vibration.accelerometer == 0.0f && vibration.gyroscope == 0.0f) return;
+
+  if (motors_.size() != motor_speeds.size()) {
+    motors_.assign(motor_speeds.size(), Motor());
+    for (auto& motor : motors_) {
+      for (auto& offset : motor.offsets) offset = M_PI * noise_.NextUniform();
+    }
+  }
+  for (size_t i = 0; i < motors_.size(); ++i) {
+    motors_[i].speed = std::abs(motor_speeds[i]);
+  }
+}
+
+void Imu::Impl::AddMotion() {
+  sum_.angular_velocity += ground_truth_.kinematics->twist.angular;
+  sum_.linear_acceleration += PhysicsUtils::TransformVectorToBodyFrame(
       ground_truth_.kinematics->accels.linear -
           ground_truth_.environment->env_info.gravity,
       ground_truth_.kinematics->pose.orientation);
+}
 
-  output_.orientation = ground_truth_.kinematics->pose.orientation;
+// Each motor pushes once per turn sideways, because its propeller is never
+// perfectly balanced, and with every blade that passes up and down. See
+// docs/sensors/imu.md
+void Imu::Impl::AddVibration(TimeSec dt) {
+  if (motors_.empty()) return;
+  const auto& settings = imu_settings.vibration;
+  const int blades = settings.propeller_blades;
+  const std::array<int, 6> pushes_per_turn = {1, 1, blades, blades, blades, 1};
+  const double full_speed = settings.motor_speed * 2 * M_PI / 60;  // rad/s
+  // The motors' vibrations add up to the strength in the settings.
+  const double share = std::sqrt(2.0 / motors_.size());
 
-  //! Apply IMU noise model based on the user-configured parameters
-  ApplyNoiseModel(output_, dt);
+  std::array<double, 6> shaking = {};
+  for (auto& motor : motors_) {
+    if (motor.speed <= 0.0f) continue;
+    const double turn =
+        motor.speed * dt + kPropellerWander * std::sqrt(dt) * noise_.Next();
+    const double strength = share * std::pow(motor.speed / full_speed, 2);
+    for (int axis = 0; axis < 6; ++axis) {
+      // The average of a sine over this step
+      const double from =
+          pushes_per_turn[axis] * motor.angle + motor.offsets[axis];
+      const double angle = pushes_per_turn[axis] * turn;
+      shaking[axis] +=
+          strength * (std::abs(angle) > 1e-6
+                          ? (std::cos(from) - std::cos(from + angle)) / angle
+                          : std::sin(from));
+    }
+    motor.angle = std::fmod(motor.angle + turn, 2 * M_PI);
+  }
+  sum_.linear_acceleration +=
+      settings.accelerometer * Vector3(shaking[0], shaking[1], shaking[2]);
+  sum_.angular_velocity +=
+      settings.gyroscope * Vector3(shaking[3], shaking[4], shaking[5]);
+}
 
-  output_.time_stamp = current_time;
-
-  //! Prepare imu_msg to publish
-  ImuMessage imu_msg(output_.time_stamp, output_.orientation,
-                     output_.angular_velocity, output_.linear_acceleration);
-
-  //! Publish IMU output msg
-  topic_manager_.PublishTopic(imu_kinematics_topic, (Message&)imu_msg);
-  //! Cache last update time if dt is calculated locally
-  // last_update_time_ = current_time;
+// The average since the last reading, with the errors of the sensor
+ImuData Imu::Impl::TakeReading() {
+  ImuData reading;
+  reading.linear_acceleration = sum_.linear_acceleration / sum_.steps;
+  reading.angular_velocity = sum_.angular_velocity / sum_.steps;
+  reading.orientation = ground_truth_.kinematics->pose.orientation;
+  ApplyNoiseModel(reading, sum_.time);
+  ApplyOrientationError(reading, sum_.time);
+  sum_ = Sum();
+  return reading;
 }
 
 void Imu::Impl::ApplyNoiseModel(ImuData& imu_data, const TimeSec& dt) {
-  //! See docs/imu for the math
-  auto sqrt_dt = static_cast<float>(
+  //! See docs/sensors/imu.md for the math
+  const float sqrt_dt = static_cast<float>(
       sqrt(std::max<TimeSec>(dt, imu_settings.min_sample_time)));
+  const auto& accelerometer = imu_settings.accelerometer;
+  const auto& gyro = imu_settings.gyro;
 
   //! Model Accelerometer noise
   //! 1. Convert velocity random walk to stddev
-  RealT accelerometer_sigma_vel_rand_walk =
-      imu_settings.accelerometer.velocity_random_walk / sqrt_dt;
   imu_data.linear_acceleration +=
-      gaussian_distrib.next() * accelerometer_sigma_vel_rand_walk +
+      accelerometer.velocity_random_walk / sqrt_dt * noise_.NextVector() +
       state_.accelerometer_bias;
   //! 2. Update bias random walk
-  RealT accelerometer_sigma_bias = accelerometer_bias_stability_norm * sqrt_dt;
-  state_.accelerometer_bias +=
-      gaussian_distrib.next() * accelerometer_sigma_bias;
+  state_.accelerometer_bias += accelerometer.bias_stability /
+                               std::sqrt(accelerometer.tau) * sqrt_dt *
+                               noise_.NextVector();
 
   //! Model Gyroscope noise
   //! 1. Convert angle random walk to stddev
-  RealT gyroscope_sigma_angle_rand_walk =
-      imu_settings.gyro.angle_random_walk / sqrt_dt;
   imu_data.angular_velocity +=
-      gaussian_distrib.next() * gyroscope_sigma_angle_rand_walk +
+      gyro.angle_random_walk / sqrt_dt * noise_.NextVector() +
       state_.gyroscope_bias;
   //! 2. Update bias random walk
-  RealT gyroscope_sigma_bias = gyroscope_bias_stability_norm * sqrt_dt;
-  state_.gyroscope_bias += gaussian_distrib.next() * gyroscope_sigma_bias;
+  state_.gyroscope_bias +=
+      gyro.bias_stability / std::sqrt(gyro.tau) * sqrt_dt * noise_.NextVector();
+}
+
+// A first-order Gauss-Markov process, which keeps its size
+void Imu::Impl::ApplyOrientationError(ImuData& imu_data, const TimeSec& dt) {
+  const auto& settings = imu_settings.orientation;
+  if (settings.tilt_error == 0.0f && settings.heading_error == 0.0f) return;
+
+  const float angle = state_.orientation_error.norm();
+  if (angle > 0.0f) {
+    imu_data.orientation =
+        Quaternion(AngleAxis(angle, state_.orientation_error / angle)) *
+        imu_data.orientation;
+  }
+
+  const double keep = std::exp(-dt / settings.error_time_constant);
+  state_.orientation_error =
+      static_cast<float>(keep) * state_.orientation_error +
+      static_cast<float>(std::sqrt(1 - keep * keep)) *
+          Vector3(settings.tilt_error, settings.tilt_error,
+                  settings.heading_error)
+              .cwiseProduct(noise_.NextVector());
 }
 
 ImuMessage Imu::Impl::getOutput() {
@@ -254,6 +415,15 @@ void Imu::Impl::OnEndUpdate() {
 }
 
 Imu::Loader::Loader(Imu::Impl& impl) : impl(impl) {}
+
+float Imu::Loader::GetPositive(const json& json, const char* name,
+                               float default_value) {
+  const float value = JsonUtils::GetNumber<float>(json, name, default_value);
+  if (value < 0.0f) {
+    throw Error("IMU setting '" + std::string(name) + "' can't be negative.");
+  }
+  return value;
+}
 
 void Imu::Loader::Load(const json& json) {
   impl.logger_.LogVerbose(impl.name_, "[%s] Loading 'imu_settings'.",
@@ -288,7 +458,54 @@ void Imu::Loader::LoadImuSettings(const json& json) {
     LoadGyroSettings(gyro_settings_json);
   }
 
+  LoadVibrationSettings(
+      JsonUtils::GetJsonObject(json, Constant::Config::vibration));
+  LoadOrientationSettings(
+      JsonUtils::GetJsonObject(json, Constant::Config::orientation));
+
+  auto& settings = impl.imu_settings;
+  settings.update_frequency = GetPositive(
+      json, Constant::Config::update_frequency, settings.update_frequency);
+  settings.update_latency = GetPositive(json, Constant::Config::update_latency,
+                                        settings.update_latency);
+  settings.noise_seed = JsonUtils::GetNumber<uint32_t>(
+      json, Constant::Config::noise_seed, settings.noise_seed);
+
   impl.logger_.LogVerbose(impl.name_, "Loaded IMU");
+}
+
+void Imu::Loader::LoadVibrationSettings(const json& json) {
+  auto& settings = impl.imu_settings.vibration;
+  settings.accelerometer = GetPositive(json, Constant::Config::accelerometer,
+                                       settings.accelerometer);
+  settings.gyroscope =
+      GetPositive(json, Constant::Config::gyroscope, settings.gyroscope);
+  settings.motor_speed =
+      GetPositive(json, Constant::Config::motor_speed, settings.motor_speed);
+  settings.propeller_blades = JsonUtils::GetNumber<int>(
+      json, Constant::Config::propeller_blades, settings.propeller_blades);
+  if ((settings.accelerometer > 0.0f || settings.gyroscope > 0.0f) &&
+      settings.motor_speed == 0.0f) {
+    throw Error(
+        "IMU vibration needs the 'motor-speed' at which it was measured.");
+  }
+  if (settings.propeller_blades < 1) {
+    throw Error("IMU vibration needs at least one of 'propeller-blades'.");
+  }
+}
+
+void Imu::Loader::LoadOrientationSettings(const json& json) {
+  auto& settings = impl.imu_settings.orientation;
+  settings.tilt_error = TransformUtils::ToRadians(
+      GetPositive(json, Constant::Config::tilt_error_deg, 0.0f));
+  settings.heading_error = TransformUtils::ToRadians(
+      GetPositive(json, Constant::Config::heading_error_deg, 0.0f));
+  settings.error_time_constant =
+      GetPositive(json, Constant::Config::error_time_constant,
+                  settings.error_time_constant);
+  if (settings.error_time_constant == 0.0f) {
+    throw Error("IMU 'error-time-constant' must be above zero.");
+  }
 }
 
 void Imu::Loader::LoadAccelerometerSettings(const json& json) {
@@ -305,12 +522,8 @@ void Imu::Loader::LoadAccelerometerSettings(const json& json) {
                            impl.imu_settings.accelerometer.bias_stability);
   impl.imu_settings.accelerometer.turn_on_bias =
       JsonUtils::GetVector3(json, Constant::Config::turn_on_bias);
-
-  //! Initialize internal state
-  impl.state_.accelerometer_bias = impl.imu_settings.accelerometer.turn_on_bias;
-  impl.accelerometer_bias_stability_norm =
-      impl.imu_settings.accelerometer.bias_stability /
-      sqrt(impl.imu_settings.accelerometer.tau);
+  impl.imu_settings.accelerometer.turn_on_bias_sigma =
+      GetPositive(json, Constant::Config::turn_on_bias_sigma, 0.0f);
 
   impl.logger_.LogVerbose(impl.name_, "Accelerometer Loaded.");
 }
@@ -327,11 +540,8 @@ void Imu::Loader::LoadGyroSettings(const json& json) {
                            impl.imu_settings.gyro.bias_stability);
   impl.imu_settings.gyro.turn_on_bias =
       JsonUtils::GetVector3(json, Constant::Config::turn_on_bias);
-
-  //! Initialize internal state
-  impl.state_.gyroscope_bias = impl.imu_settings.gyro.turn_on_bias;
-  impl.gyroscope_bias_stability_norm =
-      impl.imu_settings.gyro.bias_stability / sqrt(impl.imu_settings.gyro.tau);
+  impl.imu_settings.gyro.turn_on_bias_sigma =
+      GetPositive(json, Constant::Config::turn_on_bias_sigma, 0.0f);
 
   impl.logger_.LogVerbose(impl.name_, "Gyroscope loaded.");
 }

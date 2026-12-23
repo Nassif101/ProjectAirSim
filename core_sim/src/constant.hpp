@@ -268,6 +268,14 @@ class Constant {
     static constexpr const char* turn_on_bias = "turn-on-bias";
     static constexpr const char* gyroscope = "gyroscope";
     static constexpr const char* angle_random_walk = "angle-random-walk";
+    static constexpr const char* turn_on_bias_sigma = "turn-on-bias-sigma";
+    static constexpr const char* vibration = "vibration";
+    static constexpr const char* motor_speed = "motor-speed";
+    static constexpr const char* propeller_blades = "propeller-blades";
+    static constexpr const char* orientation = "orientation";
+    static constexpr const char* tilt_error_deg = "tilt-error-deg";
+    static constexpr const char* heading_error_deg = "heading-error-deg";
+    static constexpr const char* error_time_constant = "error-time-constant";
     //! Airspeed sensor related config parameters
     static constexpr const char* airspeed = "airspeed";
     //! Barometer sensor related config parameters

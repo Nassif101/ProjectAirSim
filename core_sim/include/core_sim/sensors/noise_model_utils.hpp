@@ -6,7 +6,10 @@
 #ifndef CORE_SIM_INCLUDE_CORE_SIM_SENSORS_NOISE_MODEL_UTILS_HPP_
 #define CORE_SIM_INCLUDE_CORE_SIM_SENSORS_NOISE_MODEL_UTILS_HPP_
 
+#include <cstdint>
 #include <random>
+#include <string>
+#include <vector>
 
 #include "core_sim/clock.hpp"
 
@@ -14,6 +17,38 @@ namespace microsoft {
 namespace projectairsim {
 
 using RealT = double;
+
+// The random numbers for the errors of one sensor. The same seed always gives a
+// sensor the same errors, but not two sensors: `sensor_path` is the full name
+// of the sensor, with its robot and scene.
+class SensorNoise {
+ public:
+  void Seed(const std::string& sensor_path, uint32_t seed) {
+    std::vector<uint32_t> seeds(sensor_path.begin(), sensor_path.end());
+    seeds.push_back(seed);
+    std::seed_seq sequence(seeds.begin(), seeds.end());
+    random_.seed(sequence);
+    normal_.reset();
+  }
+
+  // Normally distributed with a standard deviation of 1
+  float Next() { return normal_(random_); }
+
+  Vector3 NextVector() {
+    const float x = Next();
+    const float y = Next();
+    const float z = Next();
+    return Vector3(x, y, z);
+  }
+
+  // Anywhere between -1 and 1, equally likely
+  float NextUniform() { return uniform_(random_); }
+
+ private:
+  std::mt19937 random_;
+  std::normal_distribution<float> normal_;
+  std::uniform_real_distribution<float> uniform_{-1.0f, 1.0f};
+};
 
 template <typename TReturn, typename TDistribution, unsigned int Seed = 42>
 class RandomGenerator {
@@ -99,7 +134,10 @@ class GaussianMarkov {
     rand_.reset();
   }
 
-  void Update(TimeSec dt) {
+  void Update(TimeSec dt) { Update(dt, getNextRandom()); }
+
+  // With a random number (standard deviation 1) from elsewhere
+  void Update(TimeSec dt, float random) {
     /*
     Ref:
         A Comparison between Different Error Modeling of MEMS Applied to GPS/INS
@@ -113,9 +151,8 @@ class GaussianMarkov {
 
     double alpha = exp(-dt / tau_);
     // This share of new noise keeps the standard deviation at sigma_ for any dt
-    output_ = static_cast<float>(alpha * output_ + sqrt(1 - alpha * alpha) *
-                                                       getNextRandom() *
-                                                       sigma_);
+    output_ = static_cast<float>(alpha * output_ +
+                                 sqrt(1 - alpha * alpha) * random * sigma_);
   }
 
   float getNextRandom() { return rand_.next(); }

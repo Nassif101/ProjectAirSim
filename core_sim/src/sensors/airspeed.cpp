@@ -89,7 +89,7 @@ class AirspeedSensor::Impl : public SensorImpl {
   Vector3 position_last_;           // Vehicle's position from the last update
   GaussianMarkov pressure_factor_;  // Pressure drift simulation
   std::vector<std::reference_wrapper<Topic>> topics_;  // All topics we publish
-  RandomGeneratorGaussianF uncorrelated_noise_;  // Pressure noise simulation
+  SensorNoise noise_;  // Random numbers for the drift and the pressure noise
 };                                               // class AirspeedSensor::Impl
 
 AirspeedSensor::AirspeedSensor()
@@ -154,8 +154,7 @@ AirspeedSensor::Impl::Impl(const std::string& id, bool is_enabled,
       output_(),
       position_last_(0, 0, 0),
       pressure_factor_(),
-      topics_(),
-      uncorrelated_noise_() {
+      topics_() {
   SetTopicPath();
   CreateTopics();
 }
@@ -163,12 +162,13 @@ AirspeedSensor::Impl::Impl(const std::string& id, bool is_enabled,
 void AirspeedSensor::Impl::ApplyNoiseModel(
     AirspeedSensorData& airspeedsensor_data, const TimeSec& dtSec) {
   // Add drift in pressure, about 10m change per hour
-  pressure_factor_.Update(dtSec);
+  pressure_factor_.Update(dtSec, noise_.Next());
   airspeedsensor_data.pressure +=
       airspeedsensor_data.pressure * pressure_factor_.getOutput();
 
   // Add noise in pressure (about 0.2m sigma)
-  airspeedsensor_data.pressure += uncorrelated_noise_.next();
+  airspeedsensor_data.pressure +=
+      airspeedsensor_settings_.uncorrelated_noise_sigma * noise_.Next();
 }
 
 void AirspeedSensor::Impl::CreateTopics() {
@@ -190,9 +190,7 @@ void AirspeedSensor::Impl::Initialize(const Kinematics& kinematics,
   this->pressure_factor_.Initialize(
       airspeedsensor_settings_.pressure_factor_tau,
       airspeedsensor_settings_.pressure_factor_sigma, 0);
-
-  this->uncorrelated_noise_ = RandomGeneratorGaussianF(
-      0.0f, airspeedsensor_settings_.uncorrelated_noise_sigma);
+  this->noise_.Seed(topic_path_, airspeedsensor_settings_.noise_seed);
 }
 
 void AirspeedSensor::Impl::Load(ConfigJson config_json) {
@@ -320,6 +318,10 @@ void AirspeedSensor::Loader::LoadAirspeedSensorSettings(const json& json) {
       JsonUtils::GetNumber<float>(
           json, Constant::Config::uncorrelated_noise_sigma,
           impl_.airspeedsensor_settings_.uncorrelated_noise_sigma);
+
+  impl_.airspeedsensor_settings_.noise_seed =
+      JsonUtils::GetNumber<uint32_t>(json, Constant::Config::noise_seed,
+                                     impl_.airspeedsensor_settings_.noise_seed);
 
   impl_.airspeedsensor_settings_.forward_xyz =
       JsonUtils::GetVector3(json, Constant::Config::forward_xyz,

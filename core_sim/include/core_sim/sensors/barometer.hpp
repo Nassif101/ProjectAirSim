@@ -52,6 +52,8 @@ struct BarometerParams {
   float update_latency = 0.0f;  // sec
   float update_frequency = 50;  // Hz
   float startup_delay = 0;      // sec
+
+  uint32_t noise_seed = 0;  // Other seeds give other errors
 };
 
 //! BAROMETER sensor type

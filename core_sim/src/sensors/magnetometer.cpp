@@ -76,7 +76,7 @@ class Magnetometer::Impl : public SensorImpl {
 
   MagnetometerParams magnetometer_settings_;
 
-  RandomVectorGaussianR noise_vec_;
+  SensorNoise noise_;
   Vector3 bias_vec_;
   Vector3 magnetic_field_true_;
 
@@ -158,11 +158,11 @@ void Magnetometer::Impl::Initialize(const Kinematics& kinematics,
                                     const Environment& environment) {
   ground_truth_.environment = &environment;
   ground_truth_.kinematics = &kinematics;
-  noise_vec_ = RandomVectorGaussianR(Vector3::Zero(),
-                                     magnetometer_settings_.noise_sigma);
-  bias_vec_ = RandomVectorGaussianR(-magnetometer_settings_.noise_bias,
-                                    magnetometer_settings_.noise_bias)
-                  .next();
+  noise_.Seed(topic_path_, magnetometer_settings_.noise_seed);
+  for (int axis = 0; axis < 3; ++axis) {
+    bias_vec_[axis] =
+        magnetometer_settings_.noise_bias[axis] * noise_.NextUniform();
+  }
 }
 
 void Magnetometer::Impl::CreateTopics() {
@@ -238,7 +238,9 @@ void Magnetometer::Impl::Update(const TimeNano sim_time,
 void Magnetometer::Impl::ApplyNoiseModel(MagnetometerData& magnetometer_data,
                                          const TimeSec& dt) {
   // Add magnetic field noise to magnetometer data
-  magnetometer_data.magnetic_field_body += noise_vec_.next() + bias_vec_;
+  magnetometer_data.magnetic_field_body +=
+      magnetometer_settings_.noise_sigma.cwiseProduct(noise_.NextVector()) +
+      bias_vec_;
 }
 
 MagnetometerMessage Magnetometer::Impl::getOutput() {
@@ -293,6 +295,10 @@ void Magnetometer::Loader::LoadMagnetometerSettings(
   impl_.magnetometer_settings_.noise_bias =
       JsonUtils::GetVector3(json, Constant::Config::noise_bias,
                             impl_.magnetometer_settings_.noise_bias);
+
+  impl_.magnetometer_settings_.noise_seed =
+      JsonUtils::GetNumber<uint32_t>(json, Constant::Config::noise_seed,
+                                     impl_.magnetometer_settings_.noise_seed);
 
   const auto ref_source =
       JsonUtils::GetString(json, Constant::Config::ref_source, "wmm-table");

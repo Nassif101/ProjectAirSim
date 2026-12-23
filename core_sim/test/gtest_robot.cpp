@@ -7,17 +7,18 @@
 #include <atomic>
 #include <future>
 #include <limits>
-#include <thread>
-#include <vector>
 #include <memory>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "core_sim/actor/robot.hpp"
-#include "core_sim/sensors/distance_sensor.hpp"
-#include "core_sim/message/pose_stamped_message.hpp"
 #include "core_sim/config_json.hpp"
 #include "core_sim/error.hpp"
 #include "core_sim/logger.hpp"
+#include "core_sim/message/pose_stamped_message.hpp"
+#include "core_sim/sensors/distance_sensor.hpp"
+#include "core_sim/sensors/imu.hpp"
 #include "core_sim/service_manager.hpp"
 #include "core_sim/service_method.hpp"
 #include "gtest/gtest.h"
@@ -429,6 +430,59 @@ TEST(Robot, SnapshotMapsWheelChannelsAndZerosInvalidIndices) {
     EXPECT_FLOAT_EQ(invalid.GetRotatingSpeed(),
                     invalid_reference.GetRotatingSpeed());
   }
+}
+
+TEST(Robot, SpinningMotorsShakeItsImu) {
+  // Arrange: a robot with one rotor, and an IMU with vibration as its only
+  // error.
+  json config = R"({
+      "links": [ { "name": "Frame" }, { "name": "Prop" } ],
+      "actuators": [ {
+        "name": "Motor", "type": "rotor", "enabled": true,
+        "parent-link": "Frame", "child-link": "Prop",
+        "origin": { "xyz": "0 0 0", "rpy-deg": "0 0 0" },
+        "rotor-settings": {
+          "turning-direction": "clock-wise", "normal-vector": "0 0 -1",
+          "coeff-of-thrust": 0.1, "coeff-of-torque": 0.04, "max-rpm": 6000,
+          "propeller-diameter": 0.2, "smoothing-tc": 0.0 }
+      } ],
+      "sensors": [ {
+        "id": "IMU1", "type": "imu", "enabled": true, "parent-link": "Frame",
+        "accelerometer": { "velocity-random-walk": 0, "bias-stability": 0 },
+        "gyroscope": { "angle-random-walk": 0, "bias-stability": 0 },
+        "vibration": { "gyroscope": 1.0, "motor-speed": 6000 }
+      } ]
+    })"_json;
+  auto robot = projectairsim::Scene::MakeRobot("ShakingRobot");
+  projectairsim::Scene::LoadRobot(robot, config);
+  auto controller = std::make_unique<TestSimpleDriveController>();
+  auto* source = controller.get();
+  robot.SetController(std::move(controller));
+  const projectairsim::Kinematics kinematics;
+  const projectairsim::Environment environment;
+  robot.InitializeSensors(kinematics, environment);
+  robot.BeginUpdate();
+  const auto& imu =
+      static_cast<projectairsim::Imu&>(robot.GetSensors()[0].get());
+
+  // The strongest turn the IMU feels with the motor at this power
+  TimeNano time = 0;
+  auto most = [&](float power) {
+    source->output = {power, power, power};
+    float most = 0.0f;
+    for (int i = 0; i < 200; ++i, time += 1'000'000) {
+      robot.UpdateControlInput();
+      robot.UpdateActuators(time, 1'000'000);
+      robot.UpdateSensors(time, 1'000'000);
+      most = std::max(most, imu.getOutput().GetAngularVelocity().norm());
+    }
+    return most;
+  };
+
+  // Act and assert: it shakes only while the motor turns.
+  EXPECT_EQ(most(0.0f), 0.0f);
+  EXPECT_GT(most(1.0f), 1.0f);
+  EXPECT_EQ(most(0.0f), 0.0f);
 }
 
 TEST(Robot, ActuatorOnlyUpdatesReuseLastCapturedSnapshot) {

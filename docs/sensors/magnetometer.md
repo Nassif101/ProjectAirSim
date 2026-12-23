@@ -27,7 +27,8 @@ vehicle's position. Noise, bias and scale are then applied.
 | `ref-source` | `wmm-table` (default), `dipole`, `constant` | Reference model for the magnetic field. See below. |
 | `noise-sigma` | [float, float, float] | Standard deviation of the noise on each axis, in gauss. |
 | `scale-factor` | float | Scale applied to the field. |
-| `noise-bias` | [float, float, float] | Range of the random constant bias on each axis, in gauss. |
+| `noise-bias` | [float, float, float] | Range of the random constant bias on each axis, in gauss: it is anywhere between minus and plus this value. |
+| `noise-seed` | integer | The same seed always gives the same errors. Each magnetometer has its own errors, also with the same seed. Defaults to 0. |
 
 ### Reference models
 
