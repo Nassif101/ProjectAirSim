@@ -4,7 +4,11 @@
 // MIT License. All rights reserved.
 // Tests for IMU sensors
 
+#include <string>
+#include <vector>
+
 #include "core_sim/config_json.hpp"
+#include "core_sim/environment.hpp"
 #include "core_sim/logger.hpp"
 #include "core_sim/sensors/barometer.hpp"
 #include "core_sim/sensors/sensor.hpp"
@@ -31,6 +35,11 @@ class Robot {
 
   static void LoadBarometer(Barometer& barometer, ConfigJson config_json) {
     barometer.Load(config_json);
+  }
+
+  static void StartBarometer(Barometer& barometer, const Kinematics& kinematics,
+                             const Environment& environment) {
+    barometer.Initialize(kinematics, environment);
   }
 
   static json GetBasicBarometerConfig() {
@@ -165,4 +174,31 @@ TEST(Barometer, LoadsNoiseSettings) {
   const auto& settings = barometer.GetBarometerSettings();
   EXPECT_FLOAT_EQ(settings.pressure_factor_sigma, 0.5f);
   EXPECT_FLOAT_EQ(settings.uncorrelated_noise_sigma, 7.0f);
+}
+
+TEST(Barometer, HasItsOwnRandomErrors) {
+  // General description:
+  // Verifies runs can be repeated, and that other seeds and other sensors get
+  // other errors.
+  auto errors = [](int seed, const std::string& id) {
+    json config = projectairsim::Robot::GetBasicBarometerConfig();
+    config["noise-seed"] = seed;
+    auto sensor = projectairsim::Robot::MakeBarometer(id, true, "ParentLink");
+    projectairsim::Robot::LoadBarometer(sensor, config);
+    const projectairsim::Kinematics kinematics;
+    const projectairsim::Environment environment(
+        projectairsim::Vector3::Zero(),
+        projectairsim::HomeGeoPoint(
+            projectairsim::GeoPoint(47.641468, -122.140165, 122.0)));
+    projectairsim::Robot::StartBarometer(sensor, kinematics, environment);
+    std::vector<double> values;
+    for (int i = 0; i < 10; ++i) {
+      sensor.Update(i * 3000000, 3000000);
+      values.push_back(sensor.getOutput().getData()["pressure"]);
+    }
+    return values;
+  };
+  EXPECT_EQ(errors(1, "Barometer1"), errors(1, "Barometer1"));
+  EXPECT_NE(errors(1, "Barometer1"), errors(2, "Barometer1"));
+  EXPECT_NE(errors(1, "Barometer1"), errors(1, "Barometer2"));
 }

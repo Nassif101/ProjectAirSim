@@ -209,6 +209,8 @@
           //IMU Params
           "accelerometer": { "$ref": "#/definitions/accelerometer" },
           "gyroscope": { "$ref": "#/definitions/gyroscope" },
+          "vibration": { "$ref": "#/definitions/vibration" },
+          "orientation": { "$ref": "#/definitions/orientation-error" },
           //Lidar Params
           "lidar-type": { "enum": [ "generic_cylindrical", "generic_rosette", "livox_mid70", "livox_avia", "gpu_cylindrical", "depth_lidar" ] },
           "number-of-channels": {
@@ -342,7 +344,7 @@
           "uncorrelated-noise-sigma": { "$ref": "#/definitions/uncorrelated-noise-sigma" },
           "update-latency": { "$ref": "#/definitions/update-latency" },
           "update-frequency": {
-            "type": "integer",
+            "type": "number",
             "description": "Frequecy for updates in Hz"
           },
           "startup-delay": {
@@ -891,7 +893,12 @@
         "velocity-random-walk": { "type": "number" },
         "tau": { "type": "number" },
         "bias-stability": { "type": "number" },
-        "turn-on-bias": { "type": "string" }
+        "turn-on-bias": { "type": "string" },
+        "turn-on-bias-sigma": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Standard deviation of a constant error that is different for each IMU and seed, in m/s^2"
+        }
       }
     },
     "gyroscope": {
@@ -901,7 +908,54 @@
         "angle-random-walk": { "type": "number" },
         "tau": { "type": "number" },
         "bias-stability": { "type": "number" },
-        "turn-on-bias": { "type": "string" }
+        "turn-on-bias": { "type": "string" },
+        "turn-on-bias-sigma": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Standard deviation of a constant error that is different for each IMU and seed, in rad/s"
+        }
+      }
+    },
+    "vibration": {
+      "type": "object",
+      "required": [ "motor-speed" ],
+      "properties": {
+        "accelerometer": {
+          "type": "number",
+          "minimum": 0,
+          "description": "How strongly the motors shake the accelerometer on each axis (rms), in m/s^2"
+        },
+        "gyroscope": {
+          "type": "number",
+          "minimum": 0,
+          "description": "How strongly the motors shake the gyroscope on each axis (rms), in rad/s"
+        },
+        "motor-speed": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Motor speed that causes this vibration, in revolutions per minute"
+        },
+        "propeller-blades": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "orientation-error": {
+      "type": "object",
+      "properties": {
+        "tilt-error-deg": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Standard deviation of the error in roll and in pitch"
+        },
+        "heading-error-deg": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Standard deviation of the error in heading"
+        },
+        "error-time-constant": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Time over which these errors change, in s"
+        }
       }
     },
     "fov": {

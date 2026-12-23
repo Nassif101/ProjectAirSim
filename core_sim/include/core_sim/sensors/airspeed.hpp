@@ -42,6 +42,8 @@ struct AirspeedSensorParams {
   float uncorrelated_noise_sigma = 1.052f;
 
   Vector3 forward_xyz = {1.0f, 0.0f, 0.0f};
+
+  uint32_t noise_seed = 0;  // Other seeds give other errors
 };
 
 //! AIRSPEED sensor type

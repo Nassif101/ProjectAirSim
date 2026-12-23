@@ -4,7 +4,11 @@
 // MIT License. All rights reserved.
 // Tests for IMU sensors
 
+#include <string>
+#include <vector>
+
 #include "core_sim/config_json.hpp"
+#include "core_sim/environment.hpp"
 #include "core_sim/logger.hpp"
 #include "core_sim/sensors/airspeed.hpp"
 #include "core_sim/sensors/sensor.hpp"
@@ -32,6 +36,12 @@ class Robot {
   static void LoadAirspeed(AirspeedSensor& airspeedsensor,
                            ConfigJson config_json) {
     airspeedsensor.Load(config_json);
+  }
+
+  static void StartAirspeed(AirspeedSensor& airspeedsensor,
+                            const Kinematics& kinematics,
+                            const Environment& environment) {
+    airspeedsensor.Initialize(kinematics, environment);
   }
 
   static json GetBasicAirspeedConfig() {
@@ -160,4 +170,31 @@ TEST(Airspeed, LoadsNoiseSettings) {
   const auto& settings = airspeed.GetAirspeedSettings();
   EXPECT_FLOAT_EQ(settings.pressure_factor_sigma, 0.5f);
   EXPECT_FLOAT_EQ(settings.uncorrelated_noise_sigma, 7.0f);
+}
+
+TEST(Airspeed, HasItsOwnRandomErrors) {
+  // General description:
+  // Verifies runs can be repeated, and that other seeds and other sensors get
+  // other errors.
+  auto errors = [](int seed, const std::string& id) {
+    json config = projectairsim::Robot::GetBasicAirspeedConfig();
+    config["noise-seed"] = seed;
+    auto sensor = projectairsim::Robot::MakeAirspeed(id, true, "ParentLink");
+    projectairsim::Robot::LoadAirspeed(sensor, config);
+    const projectairsim::Kinematics kinematics;
+    const projectairsim::Environment environment(
+        projectairsim::Vector3::Zero(),
+        projectairsim::HomeGeoPoint(
+            projectairsim::GeoPoint(47.641468, -122.140165, 122.0)));
+    projectairsim::Robot::StartAirspeed(sensor, kinematics, environment);
+    std::vector<double> values;
+    for (int i = 0; i < 10; ++i) {
+      sensor.Update(i * 3000000, 3000000);
+      values.push_back(sensor.getOutput().getData()["diff_pressure"]);
+    }
+    return values;
+  };
+  EXPECT_EQ(errors(1, "Airspeed1"), errors(1, "Airspeed1"));
+  EXPECT_NE(errors(1, "Airspeed1"), errors(2, "Airspeed1"));
+  EXPECT_NE(errors(1, "Airspeed1"), errors(1, "Airspeed2"));
 }

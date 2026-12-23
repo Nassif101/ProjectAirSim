@@ -39,6 +39,7 @@ add_executable(
     gtest_camera_capture_settings.cpp
     gtest_imu.cpp
     gtest_imu_accelerometer.cpp
+    gtest_imu_errors.cpp
     gtest_imu_gyroscope.cpp
     gtest_airspeed.cpp
     gtest_wind.cpp

@@ -78,7 +78,7 @@ class Barometer::Impl : public SensorImpl {
   BarometerParams barometer_settings_;
 
   GaussianMarkov pressure_factor_;
-  RandomGeneratorGaussianF uncorrelated_noise_;
+  SensorNoise noise_;
 
   Topic barometer_topic_;
   std::vector<std::reference_wrapper<Topic>> topics_;
@@ -157,9 +157,7 @@ void Barometer::Impl::Initialize(const Kinematics& kinematics,
 
   pressure_factor_.Initialize(barometer_settings_.pressure_factor_tau,
                               barometer_settings_.pressure_factor_sigma, 0);
-
-  uncorrelated_noise_ = RandomGeneratorGaussianF(
-      0.0f, barometer_settings_.uncorrelated_noise_sigma);
+  noise_.Seed(topic_path_, barometer_settings_.noise_seed);
 }
 
 void Barometer::Impl::CreateTopics() {
@@ -223,12 +221,13 @@ void Barometer::Impl::RegisterServiceMethod() {
 void Barometer::Impl::ApplyNoiseModel(BarometerData& barometer_data,
                                       const TimeSec& dt) {
   // Add drift in pressure, about 10m change per hour
-  pressure_factor_.Update(dt);
+  pressure_factor_.Update(dt, noise_.Next());
   barometer_data.pressure +=
       barometer_data.pressure * pressure_factor_.getOutput();
 
   // Add noise in pressure (about 0.2m sigma)
-  barometer_data.pressure += uncorrelated_noise_.next();
+  barometer_data.pressure +=
+      barometer_settings_.uncorrelated_noise_sigma * noise_.Next();
   barometer_data.pressure = barometer_data.pressure -
                             EarthUtils::kSeaLevelPressure +
                             barometer_settings_.qnh * 100.0f;
@@ -288,6 +287,9 @@ void Barometer::Loader::LoadBarometerSettings(const json& json) {
   impl_.barometer_settings_.startup_delay =
       JsonUtils::GetNumber<float>(json, Constant::Config::startup_delay,
                            impl_.barometer_settings_.startup_delay);
+
+  impl_.barometer_settings_.noise_seed = JsonUtils::GetNumber<uint32_t>(
+      json, Constant::Config::noise_seed, impl_.barometer_settings_.noise_seed);
 
   impl_.logger_.LogVerbose(impl_.name_, "Loaded Barometer settings");
 }

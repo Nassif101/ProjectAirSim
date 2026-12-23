@@ -7,7 +7,6 @@
 
 #include <cmath>
 #include <deque>
-#include <random>
 #include <vector>
 
 #include "constant.hpp"
@@ -15,6 +14,7 @@
 #include "core_sim/first_order_filter.hpp"
 #include "core_sim/math_utils.hpp"
 #include "core_sim/message/gps_message.hpp"
+#include "core_sim/sensors/noise_model_utils.hpp"
 #include "core_sim/topic.hpp"
 #include "json.hpp"
 #include "sensor_impl.hpp"
@@ -122,8 +122,6 @@ class Gps::Impl : public SensorImpl {
 
   void UpdateDrift(TimeNano sim_time);
 
-  Vector3 RandomVector();
-
   friend class Gps::Loader;
 
   Gps::Loader loader_;
@@ -148,8 +146,7 @@ class Gps::Impl : public SensorImpl {
   Vector3 drift_ = Vector3::Zero();  // Slowly changing position error (NED, m)
   TimeNano last_drift_time_ = 0;
 
-  std::mt19937 random_;
-  std::normal_distribution<float> normal_;
+  SensorNoise noise_;
 
   GpsData output_;  // To hold latest sensor data
 };
@@ -224,18 +221,13 @@ void Gps::Impl::Initialize(const Kinematics& kinematics,
   past_.clear();
   next_fix_time_ = 0;
 
-  // The same seed always gives a sensor the same errors, but not two sensors.
-  std::vector<uint32_t> seeds(topic_path_.begin(), topic_path_.end());
-  seeds.push_back(gps_settings_.noise_seed);
-  std::seed_seq sequence(seeds.begin(), seeds.end());
-  random_.seed(sequence);
-  normal_.reset();
+  noise_.Seed(topic_path_, gps_settings_.noise_seed);
 
   // It has been drifting since long before the start.
   drift_ = Vector3(gps_settings_.horizontal_drift_sigma,
                    gps_settings_.horizontal_drift_sigma,
                    gps_settings_.vertical_drift_sigma)
-               .cwiseProduct(RandomVector());
+               .cwiseProduct(noise_.NextVector());
   last_drift_time_ = 0;
 }
 
@@ -277,15 +269,15 @@ void Gps::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
       drift_ + Vector3(gps_settings_.horizontal_noise_sigma,
                        gps_settings_.horizontal_noise_sigma,
                        gps_settings_.vertical_noise_sigma)
-                   .cwiseProduct(RandomVector());
+                   .cwiseProduct(noise_.NextVector());
 
   output_.time_stamp = sim_time;
   output_.time_utc_millis = static_cast<uint64_t>(
       measured.time / 1.0e6);  // nanoseconds to millisec
   output_.geo_point = EarthUtils::NedToGeodetic(
       position_error, HomeGeoPoint(measured.geo_point));
-  output_.velocity =
-      measured.velocity + gps_settings_.velocity_noise_sigma * RandomVector();
+  output_.velocity = measured.velocity +
+                     gps_settings_.velocity_noise_sigma * noise_.NextVector();
 
   //! Prepare GPS sensor msg to publish
   GpsMessage gps_msg(output_.time_stamp, output_.time_utc_millis,
@@ -326,14 +318,7 @@ void Gps::Impl::UpdateDrift(TimeNano sim_time) {
            Vector3(add(settings.horizontal_drift_sigma, level),
                    add(settings.horizontal_drift_sigma, level),
                    add(settings.vertical_drift_sigma, down))
-               .cwiseProduct(RandomVector());
-}
-
-Vector3 Gps::Impl::RandomVector() {
-  const float x = normal_(random_);
-  const float y = normal_(random_);
-  const float z = normal_(random_);
-  return Vector3(x, y, z);
+               .cwiseProduct(noise_.NextVector());
 }
 
 void Gps::Impl::UpdateFixType(GpsData& gps_data, const TimeSec& dt) {

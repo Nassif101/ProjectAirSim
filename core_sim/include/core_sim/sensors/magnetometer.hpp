@@ -46,6 +46,8 @@ struct MagnetometerParams {
   // ReferenceSource ref_source = ReferenceSource::ReferenceSource_Constant;
 
   Transform origin_setting;
+
+  uint32_t noise_seed = 0;  // Other seeds give other errors
 };
 
 //! MAGNETOMETER sensor type

@@ -1568,6 +1568,17 @@ void Robot::Impl::UpdateSensors(const TimeNano sim_time,
           auto camera = static_cast<Camera*>(sensor.get());
           UpdateCameraPose(camera);
         }
+        if (sensor->GetType() == SensorType::kImu) {
+          // The spinning motors make the IMU shake
+          std::vector<float> motor_speeds;
+          for (auto& actuator : actuators_) {
+            if (actuator->GetType() == ActuatorType::kRotor) {
+              motor_speeds.push_back(
+                  static_cast<Rotor&>(*actuator).GetRotatingSpeed());
+            }
+          }
+          static_cast<Imu&>(*sensor).SetMotorSpeeds(motor_speeds);
+        }
         // Maybe we need to make this Update method more generalized?
         sensor->Update(sim_time, sim_dt_nanos);
       }
