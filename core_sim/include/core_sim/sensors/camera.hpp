@@ -254,6 +254,10 @@ class Camera : public Sensor {
 
   bool HasSubscribers(int iimage_type) const;
 
+  // Sim time of the latest GetImages() request, or -1 if there was none. The
+  // request is answered by the first images captured at or after this time.
+  TimeNano GetImageRequestTime() const;
+
  private:
   friend class Robot;
   friend class SensorImpl;

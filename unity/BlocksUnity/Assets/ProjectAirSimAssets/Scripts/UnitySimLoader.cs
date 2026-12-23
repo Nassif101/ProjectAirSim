@@ -6,6 +6,7 @@
 using System.Runtime.InteropServices;
 using System.Threading;
 
+using UnityProjectAirSim.Sensors;
 using UnityProjectAirSim.World;
 
 using UnityEngine;
@@ -132,6 +133,11 @@ namespace UnityProjectAirSim
                 waitForCompletion: true);
         }
 
-        void OnDestroy() { PInvokeWrapper.StopServer(); }
+        void OnDestroy()
+        {
+            // The simulation must not wait for images any more to be able to stop
+            CaptureSchedule.Stop();
+            PInvokeWrapper.StopServer();
+        }
     }
 }

@@ -32,6 +32,9 @@ namespace UnityProjectAirSim
         // Update is called once per frame
         void Update() { }
 
+        // LateUpdate is called once per frame after everything else has moved
+        void LateUpdate() { CaptureSchedule.CaptureDue(); }
+
         public void LoadUnityScene()
         {
             string sceneConfigJSON =
@@ -58,6 +61,8 @@ namespace UnityProjectAirSim
                 }
             }
 
+            CaptureSchedule.Start();
+
             // Initialize segmentation object IDs
             InitSegmentationIDs(sceneConfig);
 
@@ -70,6 +75,8 @@ namespace UnityProjectAirSim
 
         public void UnloadUnityScene()
         {
+            CaptureSchedule.Stop();
+
             foreach (var robot in Robots)
             {
                 Destroy(robot);

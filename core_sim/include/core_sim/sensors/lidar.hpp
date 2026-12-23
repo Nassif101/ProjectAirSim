@@ -161,6 +161,8 @@ class Lidar : public Sensor {
 
   void PublishLidarMsg(const LidarMessage& lidar_msg);
 
+  bool HasSubscribers() const;
+
   void EndUpdate();
 
  private:

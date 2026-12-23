@@ -229,6 +229,7 @@ namespace UnityProjectAirSim
 
         public uint step;
         public byte[] image_data_uint;
+        public uint image_data_size;
         public InteropVector3 pos;
         public InteropQuaternion rot;
 
@@ -244,6 +245,7 @@ namespace UnityProjectAirSim
             this.big_endian = big_endian;
             this.step = step;
             this.image_data_uint = image_data_uint;
+            this.image_data_size = (uint)image_data_uint.Length;
             this.pos = pos;
             this.rot = rot;
         }
@@ -257,6 +259,7 @@ namespace UnityProjectAirSim
             big_endian = false;
             step = 0;
             image_data_uint = new byte[] { };
+            image_data_size = 0;
             pos = new InteropVector3(0, 0, 0);
             rot = new InteropQuaternion(0, 0, 0, 0);
         }

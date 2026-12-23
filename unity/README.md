@@ -45,6 +45,17 @@ remembers explicit options, so pass `-DPROJECTAIRSIM_BUILD_UNITY=OFF` to disable
 Unity again when configuring directly. Direct Make/NMake users can pass
 `PAS_BUILD_UNITY=ON` (default `OFF`).
 
+## Building the Blocks app
+
+Open `BlocksUnity` in Unity and choose *Project AirSim > Build Blocks*, or run
+
+```bash
+Unity -batchmode -quit -projectPath unity/BlocksUnity \
+      -executeMethod UnityProjectAirSim.Editor.BuildBlocks.Build
+```
+
+The app is written to `unity/BlocksUnity/Build`.
+
 ## Contents
 
 - `BlocksUnity/`: Unity example project, scenes, assets, and C# host code.

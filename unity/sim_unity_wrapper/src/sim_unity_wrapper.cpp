@@ -100,6 +100,11 @@ void SetCallbackUnloadExternalScene(void (*unload_unreal_scene_func)()) {
   simserver->SetCallbackUnloadExternalScene(unload_unreal_scene_func);
 }
 
+void SetStepFinishedCallback(void (*step_finished_func)(int64_t sim_time)) {
+  if (simserver == nullptr) return;
+  simserver->GetScene().SetCallbackStepFinished(step_finished_func);
+}
+
 const char* GetSceneConfigJSON() {
   if (simserver == nullptr) return "";
 
@@ -280,7 +285,6 @@ void PublishImages(int actor_index, int sensor_index,
   }
 
   std::map<projectairsim::ImageType, projectairsim::ImageMessage> imageMessages;
-  TimeNano timestamp;
 
   for (int i = 0; i < projectairsim::MathUtils::ToNumeric(
                           projectairsim::ImageType::kCount);
@@ -289,9 +293,8 @@ void PublishImages(int actor_index, int sensor_index,
       auto imageType =
           projectairsim::MathUtils::ToEnum<projectairsim::ImageType>(i);
       auto sim_image_message =
-          UnityInterop::ToSimImageMessage(interop_image_messages[i], imageType);
+          UnityInterop::ToSimImageMessage(interop_image_messages[i]);
       imageMessages.emplace(imageType, sim_image_message);
-      timestamp = sim_image_message.GetTimestamp();
     }
   }
 
@@ -414,6 +417,50 @@ int* GetTileKeysToRender(int* size) {
 
   *size = tileKeysArrSize;
   return outTileKeys;
+}
+
+bool CameraHasSubscribers(int actor_index, int sensor_index) {
+  projectairsim::Camera camera;
+  if (!GetCameraByIndex(actor_index, sensor_index, camera)) return false;
+
+  for (const auto& capture : camera.GetCameraSettings().capture_settings) {
+    if (capture.capture_enabled && camera.HasSubscribers(capture.image_type)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+int64_t CameraGetImageRequestTime(int actor_index, int sensor_index) {
+  projectairsim::Camera camera;
+  if (!GetCameraByIndex(actor_index, sensor_index, camera)) return -1;
+  return camera.GetImageRequestTime();
+}
+
+bool CameraIsSettingsUpdatePending(int actor_index, int sensor_index) {
+  projectairsim::Camera camera;
+  return GetCameraByIndex(actor_index, sensor_index, camera) &&
+         camera.IsSettingsUpdatePending();
+}
+
+void CameraMarkSettingsUpdateAsCompleted(int actor_index, int sensor_index) {
+  projectairsim::Camera camera;
+  if (GetCameraByIndex(actor_index, sensor_index, camera)) {
+    camera.MarkSettingsUpdateAsCompleted();
+  }
+}
+
+float CameraGetFieldOfView(int actor_index, int sensor_index, int image_type) {
+  projectairsim::Camera camera;
+  if (!GetCameraByIndex(actor_index, sensor_index, camera)) return 0;
+  return camera.GetCameraSettings().capture_settings.at(image_type).fov_degrees;
+}
+
+bool LidarHasSubscribers(int actor_index, int sensor_index) {
+  projectairsim::Lidar lidar;
+  return GetSensorByIndex<projectairsim::Lidar>(actor_index, sensor_index,
+                                                lidar) &&
+         lidar.HasSubscribers();
 }
 
 bool CameraIsPoseUpdatePending(int actor_index, int sensor_index) {

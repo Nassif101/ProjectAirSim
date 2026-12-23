@@ -4,9 +4,7 @@
 // MIT License. All rights reserved.
 
 using System;
-using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using Unity.Collections;
 using UnityProjectAirSim;
@@ -18,15 +16,18 @@ using System.Runtime.InteropServices;
 namespace UnityProjectAirSim.Sensors
 {
     [RequireComponent(typeof(Camera))]
-    public class UnityCamera : UnitySensor
+    public class UnityCamera : UnitySensor, ITimedSensor
     {
         private int _simRobotIndex = -1;
         private int _simSensorIndex = -1;
         private Camera _attachedCamera;
         private CameraFiltersScript _shaderScript;
 
-        private WaitForSeconds _waitUntilNext;
-        private WaitForEndOfFrame _waitForEndOfFrame;
+        private CameraCaptureConfig[] _captureSettings = { };
+        private Int64 _captureInterval;  // ns
+        private Int64 _nextCaptureTime = 0;
+        private Int64 _lastCaptureTime = -1;
+        private Int64 _imageRequestTime = -1;
 
         private Camera[] _captureCams = new Camera[(int)ImageType.Count];
         private RenderTexture[] _renderTextures =
@@ -45,6 +46,14 @@ namespace UnityProjectAirSim.Sensors
         // Update is called once per frame
         void Update()
         {
+            Volatile.Write(ref _imageRequestTime, PInvokeWrapper.CameraGetImageRequestTime(
+                _simRobotIndex, _simSensorIndex));
+            ApplyChanges();
+        }
+
+        // Applies what clients changed since the last time
+        private void ApplyChanges()
+        {
             IntPtr strPtr = PInvokeWrapper.CameraGetLookAtObject(_simRobotIndex, _simSensorIndex);
             string lookAtObjectName = Marshal.PtrToStringAuto(strPtr);
             if (lookAtObjectName.Length > 0)
@@ -52,12 +61,11 @@ namespace UnityProjectAirSim.Sensors
                 GameObject lookAtObject = GameObject.Find(lookAtObjectName);
                 if (lookAtObject)
                 {
-                    Debug.Log(lookAtObject);
                     this.transform.LookAt(lookAtObject.transform.position);
                 }
                 else
                 {
-                    Debug.LogWarning(string.Format("[UnityCamera] Cannot look at '%hs' because it is not in the scene!", lookAtObjectName));
+                    Debug.LogWarning($"[UnityCamera] Cannot look at '{lookAtObjectName}' because it is not in the scene!");
                     PInvokeWrapper.CameraResetPose(_simRobotIndex, _simSensorIndex, false);
                 }
                 PInvokeWrapper.CameraMarkPoseUpdateAsCompleted(_simRobotIndex, _simSensorIndex);
@@ -69,13 +77,25 @@ namespace UnityProjectAirSim.Sensors
                 PInvokeWrapper.CameraMarkPoseUpdateAsCompleted(_simRobotIndex, _simSensorIndex);
             }
 
-            // TODO
-            //if (SimCamera.IsSettingsUpdatePending())
-            //{
-            //    UpdateCameraSettings();
-            //    SimCamera.MarkSettingsUpdateAsCompleted();
-            //}
+            if (PInvokeWrapper.CameraIsSettingsUpdatePending(_simRobotIndex, _simSensorIndex))
+            {
+                PInvokeWrapper.CameraMarkSettingsUpdateAsCompleted(_simRobotIndex, _simSensorIndex);
+                foreach (var captureSettings in _captureSettings)
+                {
+                    captureSettings.FovDegrees = PInvokeWrapper.CameraGetFieldOfView(
+                        _simRobotIndex, _simSensorIndex, (int)captureSettings.ImageType);
+                    var captureCam = _captureCams[(int)captureSettings.ImageType];
+                    if (captureCam) captureCam.fieldOfView = VerticalFov(captureSettings);
+                }
+                // TODO Apply the other settings: aperture, focal region, ...
+            }
         }
+
+        // The simulator sets the horizontal angle, Unity wants the vertical one
+        private static float VerticalFov(CameraCaptureConfig captureSettings) =>
+            Camera.HorizontalToVerticalFieldOfView(
+                captureSettings.FovDegrees,
+                (float)captureSettings.Width / captureSettings.Height);
 
         public void Initialize(int robotIndex, CameraConfig camSettings)
         {
@@ -84,8 +104,7 @@ namespace UnityProjectAirSim.Sensors
                 PInvokeWrapper.GetSensorIndex(robotIndex, camSettings.Id);
             _attachedCamera = GetComponent<Camera>();
             _shaderScript = gameObject.AddComponent<CameraFiltersScript>();
-            _waitUntilNext = new WaitForSeconds(camSettings.CaptureInterval);
-            _waitForEndOfFrame = new WaitForEndOfFrame();
+            _captureInterval = (Int64)Math.Round(camSettings.CaptureInterval * 1E6) * 1000;
 
             if (!camSettings.IsEnabled)
             {
@@ -98,10 +117,7 @@ namespace UnityProjectAirSim.Sensors
                 InitializeCapture(captureSettings);  // TODO: add other image types
             }
 
-            if (camSettings.CaptureSettings.Any(c => c.CaptureEnabled))
-            {
-                StartCoroutine(CaptureFramesRoutine(camSettings));
-            }
+            _captureSettings = camSettings.CaptureSettings;
         }
 
         private void InitializeCapture(CameraCaptureConfig captureSettings)
@@ -148,9 +164,8 @@ namespace UnityProjectAirSim.Sensors
                 }
                 renderTexture.Create();
 
-                _attachedCamera.fieldOfView =
-                    captureSettings.FovDegrees;  // TODO: shouldnt this be per camera?
-                                                 // TODO: handle other settings: gamma, etc
+                // TODO: handle other settings: gamma, etc
+                _attachedCamera.fieldOfView = VerticalFov(captureSettings);
 
                 _renderTextures[(int)captureSettings.ImageType] = renderTexture;
                 _captureCams[(int)captureSettings.ImageType]
@@ -167,6 +182,7 @@ namespace UnityProjectAirSim.Sensors
 
             var newCamera = camObj.GetComponent<Camera>();
             newCamera.CopyFrom(_attachedCamera);
+            newCamera.enabled = false;  // renders only when an image is due
             newCamera.targetTexture =
                 _renderTextures[(int)captureSettings.ImageType];
             return newCamera;
@@ -249,61 +265,69 @@ namespace UnityProjectAirSim.Sensors
             // TODO: do we need to destroy the cpu texture when finished?
         }
 
-        private IEnumerator CaptureFramesRoutine(CameraConfig camSettings)
+        public bool IsDue(Int64 simTime)
         {
-            while (_attachedCamera.enabled)
+            var isDue = Volatile.Read(ref _imageRequestTime) > _lastCaptureTime;
+            if (simTime >= _nextCaptureTime)
             {
-                yield return _waitForEndOfFrame;
-
-                // Clean up completed imageProcessingTask threads by
-                // destroying their corresponding Texture2D allocations (must
-                // be done on the main thread)
-                while (_imagePackingTasks.Count > 0 &&
-                    !_imagePackingTasks.Peek().Item1.IsAlive)
+                // Images are due at multiples of the interval
+                if (_captureInterval > 0)
                 {
-                    var completedTask = _imagePackingTasks.Dequeue();
-                    foreach (var captureResult in completedTask.Item2.CaptureResults)
-                    {
-                        if (captureResult != null)
-                        {
-                            Destroy(captureResult.Texture);
-                        }
-                    }
+                    _nextCaptureTime = (simTime / _captureInterval + 1) * _captureInterval;
                 }
+                isDue |= PInvokeWrapper.CameraHasSubscribers(_simRobotIndex, _simSensorIndex);
+            }
+            if (isDue) _lastCaptureTime = simTime;
+            return isDue;
+        }
 
-                // Start a new image capture task unless the current capture
-                // queue is already full
-                if (!PInvokeWrapper.IsCameraCaptureQueueFull(_simRobotIndex,
-                                                             _simSensorIndex))
+        public void Capture(Int64 simTime, Action published)
+        {
+            // The robot was just moved, so point the camera again
+            transform.parent.GetComponent<UnityCameraGimbal>().Level();
+            ApplyChanges();
+            DestroyFinishedTextures();
+
+            PInvokeWrapper.AddCameraRequestToCaptureQueue(
+                _simRobotIndex, _simSensorIndex, simTime);
+
+            var imagePackingTask = new ImagePackingTaskAsync
+            {
+                // Settings general to the whole pack
+                Timestamp = simTime,
+                CamPos = _attachedCamera.transform.position,
+                CamRot = _attachedCamera.transform.rotation,
+                SimRobotIndex = _simRobotIndex,
+                SimSensorIndex = _simSensorIndex,
+                Published = published,
+            };
+
+            foreach (var captureSettings in _captureSettings)
+            {
+                CaptureSingleFrame(captureSettings, ref imagePackingTask);
+            }
+
+            var imagePackingThread =
+                new Thread(new ThreadStart(imagePackingTask.PackImages));
+            _imagePackingTasks.Enqueue((imagePackingThread, imagePackingTask));
+            imagePackingThread.Start();
+        }
+
+        public void Finish()
+        {
+            foreach (var (thread, _) in _imagePackingTasks) thread.Join(1000);
+            DestroyFinishedTextures();
+        }
+
+        // Has to be done on the main thread
+        private void DestroyFinishedTextures()
+        {
+            while (_imagePackingTasks.Count > 0 && !_imagePackingTasks.Peek().Item1.IsAlive)
+            {
+                var completedTask = _imagePackingTasks.Dequeue();
+                foreach (var captureResult in completedTask.Item2.CaptureResults)
                 {
-                    PInvokeWrapper.AddCameraRequestToCaptureQueue(
-                        _simRobotIndex, _simSensorIndex, PoseUpdatedTimeStamp);
-
-                    var imagePackingTask = new ImagePackingTaskAsync
-                    {
-                        // Settings general to the whole pack
-                        Timestamp = PoseUpdatedTimeStamp,
-                        CamPos = _attachedCamera.transform.position,
-                        CamRot = _attachedCamera.transform.rotation,
-                        SimRobotIndex = _simRobotIndex,
-                        SimSensorIndex = _simSensorIndex,
-                    };
-
-                    foreach (var captureSettings in camSettings.CaptureSettings)
-                    {
-                        CaptureSingleFrame(captureSettings, ref imagePackingTask);
-                    }
-
-                    var imagePackingThread =
-                        new Thread(new ThreadStart(imagePackingTask.PackImages));
-                    imagePackingThread.Priority =
-                        System.Threading.ThreadPriority
-                            .BelowNormal;  // TODO: is this right?
-
-                    _imagePackingTasks.Enqueue((imagePackingThread, imagePackingTask));
-                    imagePackingThread.Start();
-
-                    yield return _waitUntilNext;
+                    if (captureResult != null) Destroy(captureResult.Texture);
                 }
             }
         }
@@ -333,6 +357,7 @@ namespace UnityProjectAirSim.Sensors
             public Quaternion CamRot;
             public int SimRobotIndex;
             public int SimSensorIndex;
+            public Action Published;
 
             private InteropImageMessage PackSingleCapture(CaptureResults capture)
             {
@@ -393,7 +418,7 @@ namespace UnityProjectAirSim.Sensors
                         for (int x = 0; x < capture.Settings.Width; ++x)
                         {
                             var i = y * capture.Settings.Width + x;
-                            var c = capture.ImageData[i];
+                            var c = capture.ImageDataForFloat[i];
                             outImageData[dataIndex++] = (byte)(c.b * 255);
                             outImageData[dataIndex++] = (byte)(c.g * 255);
                             outImageData[dataIndex++] = (byte)(c.r * 255);
@@ -417,19 +442,27 @@ namespace UnityProjectAirSim.Sensors
             public void PackImages()
             {
                 var imageMessages = new InteropImageMessage[(int)ImageType.Count];
-
-                foreach (var capture in CaptureResults)
+                try
                 {
-                    if (capture != null)
+                    foreach (var capture in CaptureResults)
                     {
-                        var imageType = (int)capture.Settings.ImageType;
-                        imageMessages[imageType]
-                        = PackSingleCapture(capture);
+                        if (capture != null)
+                        {
+                            var imageType = (int)capture.Settings.ImageType;
+                            imageMessages[imageType]
+                            = PackSingleCapture(capture);
+                        }
                     }
                 }
+                catch (Exception e)
+                {
+                    Debug.LogException(e);
+                }
 
+                // Also without images, or the simulator would wait for them
                 PInvokeWrapper.PublishImages(SimRobotIndex, SimSensorIndex,
                                              imageMessages);
+                Published();
             }
         }
     }

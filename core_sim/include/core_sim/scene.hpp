@@ -73,6 +73,12 @@ class Scene {
 
   void SetCallbackPhysicsStop(const std::function<void()>& callback);
 
+  // Called at the end of every simulation step, once everything has moved to
+  // its place at sim_time. The next step doesn't start before the callback
+  // returns, so a renderer can use it to capture the world at an exact time.
+  void SetCallbackStepFinished(
+      const std::function<void(TimeNano sim_time)>& callback);
+
   void SetCallbackTopicPublished(
       const std::function<void(const std::string&, const MessageType&,
                                const std::string&)>& callback);

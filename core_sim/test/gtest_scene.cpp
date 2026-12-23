@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "core_sim/actor/robot.hpp"
+#include "core_sim/clock.hpp"
 #include "core_sim/config_json.hpp"
 #include "core_sim/environment.hpp"
 #include "core_sim/error.hpp"
@@ -435,4 +436,32 @@ TEST(Scene, StopsPhysicsBeforeEndingRobotUpdates) {
   EXPECT_EQ(status, std::future_status::ready);
   if (status != std::future_status::ready) release();
   stop.get();
+}
+
+TEST(Scene, ReportsEachStepOnceEverythingHasMoved) {
+  json config = R"({
+    "id": "a",
+    "clock": {"type": "steppable", "step-ns": 3000000}
+  })"_json;
+  auto scene = projectairsim::Simulator::MakeScene();
+  projectairsim::Simulator::LoadScene(scene, config);
+
+  std::vector<std::string> order;
+  std::vector<TimeNano> times;
+  scene.SetCallbackPhysicsStep(
+      [&](TimeNano) { order.push_back("moved"); });
+  scene.SetCallbackPhysicsSetWrenches([]() {});
+  scene.SetCallbackStepFinished([&](TimeNano sim_time) {
+    order.push_back("finished");
+    times.push_back(sim_time);
+  });
+
+  const auto start = projectairsim::SimClock::Get()->NowSimNanos();
+  scene.ExternalTick();
+  scene.ExternalTick();
+
+  EXPECT_EQ(order, (std::vector<std::string>{"moved", "finished", "moved",
+                                             "finished"}));
+  EXPECT_EQ(times, (std::vector<TimeNano>{start + 3000000,
+                                                         start + 6000000}));
 }

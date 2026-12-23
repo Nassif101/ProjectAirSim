@@ -13,7 +13,7 @@ using UnityProjectAirSim.Config;
 
 namespace UnityProjectAirSim.Sensors
 {
-    public class UnityLidar : UnitySensor
+    public class UnityLidar : UnitySensor, ITimedSensor
     {
         // --------------- LaserDirection ---------------
 
@@ -152,18 +152,19 @@ namespace UnityProjectAirSim.Sensors
         private int _simRobotIndex = -1;
         private int _simSensorIndex = -1;
         private LidarConfig _lidarSettings;
-        private Int64 _curSimTime = 0;
+
+        // The scanner turns a bit further every sweep interval, all in ns of sim time
+        private const Int64 LongestSweepInterval = 20_000_000;
+        private Int64 _sweepInterval;
+        private Int64 _nextSweepTime = 0;
         private Int64 _lastSimTime = 0;
-        private Int64 _lastSimTimeReport = 0;
-        private Int64 _simTimeDeltaReportTarget = 0;
+        private Int64 _reportInterval;
+        private Int64 _nextReportTime = 0;
+        private volatile bool _isTurning = false;
         private List<float> _pointCloud = new List<float>();
-        private List<float> _pointCloudPending = new List<float>();
         private List<int> _segmentationCloud = new List<int>();
-        private List<int> _segmentationCloudPending = new List<int>();
         private List<float> _intensityCloud = new List<float>();
-        private List<float> _intensityCloudPending = new List<float>();
         private List<int> _laserIndexCloud = new List<int>();
-        private List<int> _laserIndexCloudPending = new List<int>();
         List<RaycastHit> _groundTruthHits = new List<RaycastHit>();
         private IScanPattern _scanPattern;
 
@@ -174,70 +175,58 @@ namespace UnityProjectAirSim.Sensors
         // Update is called once per frame
         void Update() { }
 
-        // Do tick in physics FixedUpdate() since line traces are based on physics colliders
-        void FixedUpdate()
+        public bool IsDue(Int64 simTime)
         {
-            _curSimTime = PInvokeWrapper.GetSimTimeNanos();
-            var simTimeDeltaSec = (float)((_curSimTime - _lastSimTime) / 1.0E9);
-            var simTimeDeltaLastReport = _curSimTime - _lastSimTimeReport;
+            if (simTime < _nextSweepTime) return false;
+            _nextSweepTime = (simTime / _sweepInterval + 1) * _sweepInterval;
 
-            // Accumulate new sensor returns
-            Simulate(simTimeDeltaSec);
-
-            // Move sensor data to pending report buffers
-            _pointCloudPending.AddRange(_pointCloud);
-            _pointCloud.Clear();
-
-            _segmentationCloudPending.AddRange(_segmentationCloud);
-            _segmentationCloud.Clear();
-
-            _intensityCloudPending.AddRange(_intensityCloud);
-            _intensityCloud.Clear();
-
-            _laserIndexCloudPending.AddRange(_laserIndexCloud);
-            _laserIndexCloud.Clear();
-
-            // Generate report message according to reporting frequency setting
-            if ((_lastSimTimeReport == 0) || (simTimeDeltaLastReport >= _simTimeDeltaReportTarget))
+            if (!PInvokeWrapper.LidarHasSubscribers(_simRobotIndex, _simSensorIndex))
             {
-                // Publish lidar data to sim
-                int numPoints = _pointCloudPending.Count / 3;
-
-                InteropLidarMessage lidarMessage = new InteropLidarMessage(
-                    _curSimTime, numPoints, _pointCloudPending.ToArray(),
-                    _segmentationCloudPending.ToArray(),
-                    _intensityCloudPending.ToArray(), _laserIndexCloudPending.ToArray(),
-                    UnityTransform.UnityEUNToNED(transform));
-
-                PInvokeWrapper.PublishLidarData(_simRobotIndex, _simSensorIndex,
-                                                lidarMessage);
-                // Debug.Log((float)(_curSimTime / 1E9));
-
-                // Clear reported sensor returns
-                _pointCloudPending.Clear();
-                _segmentationCloudPending.Clear();
-                _intensityCloudPending.Clear();
-                _laserIndexCloudPending.Clear();
-
-                // Save report time, adjusting for the difference between actual and target
-                // interval to achieve the target reporting interval on average
-                {
-                    var dSimTime = simTimeDeltaLastReport - _simTimeDeltaReportTarget;
-
-                    if (dSimTime > 0)
-                    {
-                        if (dSimTime > (2 * _simTimeDeltaReportTarget))
-                        {
-                            // Limit the time adjustment so it doesn't grow out of control
-                            dSimTime = 2 * _simTimeDeltaReportTarget;
-                        }
-
-                        _lastSimTimeReport = _curSimTime - dSimTime;
-                    }
-                }
+                _isTurning = false;
+                return false;
             }
+            return true;
+        }
 
-            _lastSimTime = _curSimTime;
+        // Shoots the lasers for the time since the last call
+        public void Capture(Int64 simTime, Action published)
+        {
+            if (_isTurning)
+            {
+                Physics.SyncTransforms();  // the lasers hit colliders
+                Simulate((float)((simTime - _lastSimTime) / 1.0E9));
+            }
+            else
+            {
+                _isTurning = true;
+                _nextReportTime = simTime + _reportInterval;
+            }
+            _lastSimTime = simTime;
+
+            if (simTime >= _nextReportTime)
+            {
+                // Reports are due at multiples of the interval
+                _nextReportTime = (simTime / _reportInterval + 1) * _reportInterval;
+                Report(simTime);
+            }
+            published();
+        }
+
+        public void Finish() { }
+
+        private void Report(Int64 simTime)
+        {
+            var lidarMessage = new InteropLidarMessage(
+                simTime, _pointCloud.Count / 3, _pointCloud.ToArray(),
+                _segmentationCloud.ToArray(), _intensityCloud.ToArray(),
+                _laserIndexCloud.ToArray(), UnityTransform.UnityEUNToNED(transform));
+
+            PInvokeWrapper.PublishLidarData(_simRobotIndex, _simSensorIndex, lidarMessage);
+
+            _pointCloud.Clear();
+            _segmentationCloud.Clear();
+            _intensityCloud.Clear();
+            _laserIndexCloud.Clear();
         }
 
         public void Initialize(int robotIndex, LidarConfig lidarSettings)
@@ -255,7 +244,12 @@ namespace UnityProjectAirSim.Sensors
             _lidarSettings.HorizontalFovEndDeg = (360.0f + _lidarSettings.HorizontalFovEndDeg) % 360.0f;
 
             // Calculate reporting interval from frequency
-            _simTimeDeltaReportTarget = (_lidarSettings.ReportFrequency < 0.01f) ? 0 : (Int64)((1.0f / _lidarSettings.ReportFrequency) * 1E9);
+            _reportInterval = (_lidarSettings.ReportFrequency < 0.01f)
+                                  ? LongestSweepInterval
+                                  : (Int64)(1E9 / _lidarSettings.ReportFrequency);
+            var sweepsPerReport = (_reportInterval - 1) / LongestSweepInterval + 1;
+            _sweepInterval = _reportInterval / sweepsPerReport;
+            _reportInterval = _sweepInterval * sweepsPerReport;
 
             _scanPattern.Setup(_lidarSettings);
         }
@@ -264,8 +258,6 @@ namespace UnityProjectAirSim.Sensors
         {
             List<LaserDirection> lasersToShoot = new List<LaserDirection>();
 
-            _pointCloud.Clear();
-            _segmentationCloud.Clear();
             _groundTruthHits.Clear();
 
             // 1. Decide lasers to shoot for this tick

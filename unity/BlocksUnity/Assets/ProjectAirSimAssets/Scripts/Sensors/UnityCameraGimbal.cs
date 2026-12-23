@@ -20,11 +20,17 @@ namespace UnityProjectAirSim.Sensors
         void Start() { }
 
         // Update is called once per frame
-        void Update()
+        void Update() { Level(); }
+
+        /// <summary>
+        /// Follows the robot's rotation except about the locked axes.
+        /// </summary>
+        public void Level()
         {
-            float pitch = _lockPitch ? 0.0f : transform.eulerAngles.x;
-            float yaw = _lockYaw ? 0.0f : transform.eulerAngles.y;
-            float roll = _lockRoll ? 0.0f : transform.eulerAngles.z;
+            var robot = transform.parent.eulerAngles;
+            float pitch = _lockPitch ? 0.0f : robot.x;
+            float yaw = _lockYaw ? 0.0f : robot.y;
+            float roll = _lockRoll ? 0.0f : robot.z;
             this.transform.rotation = Quaternion.Euler(pitch, yaw, roll);
         }
 

@@ -36,6 +36,11 @@ extern "C" EXPORT void SetCallbackStopExternalScene(
 extern "C" EXPORT void SetCallbackUnloadExternalScene(
     void (*unload_unreal_scene_func)());
 
+// Called at the end of every simulation step of the current scene. The
+// simulation waits until the function returns.
+extern "C" EXPORT void SetStepFinishedCallback(
+    void (*step_finished_func)(int64_t sim_time));
+
 extern "C" EXPORT const char* GetSceneConfigJSON();
 
 extern "C" EXPORT int GetActorIndex(const char* actor_name);
@@ -83,6 +88,24 @@ extern "C" EXPORT void GetHomeGeoPointInECEF(double* x, double* y, double* z);
 extern "C" EXPORT double* GetEcefToNeuRotationMatrix();
 
 extern "C" EXPORT int* GetTileKeysToRender(int* size);
+
+// True if someone wants images of a type that this camera captures
+extern "C" EXPORT bool CameraHasSubscribers(int actor_index, int sensor_index);
+
+extern "C" EXPORT int64_t CameraGetImageRequestTime(int actor_index,
+                                                    int sensor_index);
+
+extern "C" EXPORT bool CameraIsSettingsUpdatePending(int actor_index,
+                                                     int sensor_index);
+
+extern "C" EXPORT void CameraMarkSettingsUpdateAsCompleted(int actor_index,
+                                                           int sensor_index);
+
+// Horizontal, in degrees
+extern "C" EXPORT float CameraGetFieldOfView(int actor_index, int sensor_index,
+                                             int image_type);
+
+extern "C" EXPORT bool LidarHasSubscribers(int actor_index, int sensor_index);
 
 extern "C" EXPORT bool CameraIsPoseUpdatePending(int actor_index, int sensor_index);
 
