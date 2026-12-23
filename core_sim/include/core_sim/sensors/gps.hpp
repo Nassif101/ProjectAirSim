@@ -6,6 +6,7 @@
 #ifndef CORE_SIM_INCLUDE_CORE_SIM_SENSORS_GPS_HPP_
 #define CORE_SIM_INCLUDE_CORE_SIM_SENSORS_GPS_HPP_
 
+#include <cstdint>
 #include <string>
 
 #include "core_sim/earth_utils.hpp"
@@ -31,6 +32,22 @@ struct GpsParams {
         epv_final = 0.1f;  // PX4 won't converge GPS sensor fusion until we get
                            // to 10% accuracty.
   float eph_min_3d = 3.0f, eph_min_2d = 4.0f;
+
+  // The defaults below give the exact position and velocity in every step.
+  float update_frequency = 0.0f;  // Fixes per second, 0 = one in every step
+  float update_latency = 0.0f;    // Age of a fix when it comes out (s)
+
+  // Standard deviations of the errors that are new in every fix (m, m/s)
+  float horizontal_noise_sigma = 0.0f, vertical_noise_sigma = 0.0f;
+  float velocity_noise_sigma = 0.0f;
+
+  // Standard deviations of the position error that changes slowly (m), and
+  // the times over which it does (s)
+  float horizontal_drift_sigma = 0.0f, vertical_drift_sigma = 0.0f;
+  float horizontal_drift_time_constant = 900.0f;
+  float vertical_drift_time_constant = 400.0f;
+
+  uint32_t noise_seed = 0;
 };
 
 //! GPS sensor

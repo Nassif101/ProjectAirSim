@@ -289,6 +289,46 @@
             "type": "number",
             "description": "Minimum value for 2d EPH data"
           },
+          "horizontal-noise-sigma": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Standard deviation of the horizontal position error that is new in every fix, in m"
+          },
+          "vertical-noise-sigma": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Standard deviation of the vertical position error that is new in every fix, in m"
+          },
+          "velocity-noise-sigma": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Standard deviation of the velocity error in m/s"
+          },
+          "horizontal-drift-sigma": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Standard deviation of the slowly changing horizontal position error, in m"
+          },
+          "vertical-drift-sigma": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Standard deviation of the slowly changing vertical position error, in m"
+          },
+          "horizontal-drift-time-constant": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Time over which the slowly changing horizontal error changes, in s"
+          },
+          "vertical-drift-time-constant": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Time over which the slowly changing vertical error changes, in s"
+          },
+          "noise-seed": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Other seeds give other errors, the same seed always gives the same"
+          },
           //Barometer Params
           "qnh": {
             "type": "number",

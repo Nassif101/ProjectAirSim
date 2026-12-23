@@ -306,7 +306,7 @@ class Constant {
     static constexpr const char* ref_source = "ref-source";
     //! GPS sensor related config parameters
     static constexpr const char* gps = "gps";
-    static constexpr const char* eph_time_constant = "eph-time-const";
+    static constexpr const char* eph_time_constant = "eph-time-constant";
     static constexpr const char* epv_time_constant = "epv-time-constant";
     static constexpr const char* eph_initial = "eph-initial";
     static constexpr const char* epv_initial = "epv-initial";
@@ -314,6 +314,18 @@ class Constant {
     static constexpr const char* epv_final = "epv-final";
     static constexpr const char* eph_min_3d = "eph-min-3d";
     static constexpr const char* eph_min_2d = "eph-min-2d";
+    static constexpr const char* horizontal_noise_sigma =
+        "horizontal-noise-sigma";
+    static constexpr const char* vertical_noise_sigma = "vertical-noise-sigma";
+    static constexpr const char* velocity_noise_sigma = "velocity-noise-sigma";
+    static constexpr const char* horizontal_drift_sigma =
+        "horizontal-drift-sigma";
+    static constexpr const char* vertical_drift_sigma = "vertical-drift-sigma";
+    static constexpr const char* horizontal_drift_time_constant =
+        "horizontal-drift-time-constant";
+    static constexpr const char* vertical_drift_time_constant =
+        "vertical-drift-time-constant";
+    static constexpr const char* noise_seed = "noise-seed";
     //! Lidar related config parameters
     static constexpr const char* lidar = "lidar";
     static constexpr const char* lidar_type = "lidar-type";
