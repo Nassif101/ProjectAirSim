@@ -112,8 +112,10 @@ class GaussianMarkov {
     */
 
     double alpha = exp(-dt / tau_);
-    output_ = static_cast<float>(alpha * output_ +
-                                 (1 - alpha) * getNextRandom() * sigma_);
+    // This share of new noise keeps the standard deviation at sigma_ for any dt
+    output_ = static_cast<float>(alpha * output_ + sqrt(1 - alpha * alpha) *
+                                                       getNextRandom() *
+                                                       sigma_);
   }
 
   float getNextRandom() { return rand_.next(); }

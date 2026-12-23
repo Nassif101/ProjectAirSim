@@ -143,3 +143,21 @@ TEST(Airspeed, SetsIsLoaded) {
   projectairsim::Robot::LoadAirspeed(airspeed, airspeed_json);
   EXPECT_EQ(airspeed.IsLoaded(), true);
 }
+
+TEST(Airspeed, LoadsNoiseSettings) {
+  // General description:
+  // Verifies the noise settings are read under the names that the robot config
+  // schema and the sample configs use.
+  // Arrange: a config with noise settings that differ from the defaults.
+  auto config = projectairsim::Robot::GetBasicAirspeedConfig();
+  config["pressure-factor-sigma"] = 0.5;
+  config["uncorrelated-noise-sigma"] = 7.0;
+  auto airspeed =
+      projectairsim::Robot::MakeAirspeed("Airspeed1", true, "ParentLink");
+  // Act: load it.
+  projectairsim::Robot::LoadAirspeed(airspeed, config);
+  // Assert: the settings are used.
+  const auto& settings = airspeed.GetAirspeedSettings();
+  EXPECT_FLOAT_EQ(settings.pressure_factor_sigma, 0.5f);
+  EXPECT_FLOAT_EQ(settings.uncorrelated_noise_sigma, 7.0f);
+}

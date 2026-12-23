@@ -91,3 +91,25 @@ TEST(GaussianMarkov, HandlesNaNInitialOutputWithFiniteState) {
   markov.Update(0.05);
   EXPECT_TRUE(std::isfinite(markov.getOutput()));
 }
+
+TEST(GaussianMarkov, WandersByItsSigma) {
+  // General description:
+  // Verifies the drift has the size it was given in the long run, whether it is
+  // updated in small or in large time steps.
+  // Arrange: a drift of 2 that changes over 10 s.
+  const float tau = 10.0f;
+  const float sigma = 2.0f;
+  for (const double dt : {0.1, 5.0}) {
+    projectairsim::GaussianMarkov markov(tau, sigma);
+    // Act: run it for a long time.
+    const int steps = static_cast<int>(100000 / dt);
+    double sum_of_squares = 0.0;
+    for (int i = 0; i < steps; ++i) {
+      markov.Update(dt);
+      sum_of_squares += markov.getOutput() * markov.getOutput();
+    }
+    // Assert: its standard deviation is sigma.
+    EXPECT_NEAR(std::sqrt(sum_of_squares / steps), sigma, 0.1 * sigma)
+        << "in steps of " << dt << " s";
+  }
+}

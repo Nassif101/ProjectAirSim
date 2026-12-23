@@ -56,6 +56,10 @@ class AirspeedSensor::Impl : public SensorImpl {
 
   void Load(ConfigJson config_json);
 
+  const AirspeedSensorParams& GetAirspeedSettings() const {
+    return airspeedsensor_settings_;
+  }
+
   void Initialize(const Kinematics&, const Environment&);
 
   void OnBeginUpdate() override;
@@ -110,6 +114,10 @@ void AirspeedSensor::Initialize(const Kinematics& kinematics,
                                 const Environment& environment) {
   static_cast<AirspeedSensor::Impl*>(pimpl.get())
       ->Initialize(kinematics, environment);
+}
+
+const AirspeedSensorParams& AirspeedSensor::GetAirspeedSettings() const {
+  return static_cast<AirspeedSensor::Impl*>(pimpl.get())->GetAirspeedSettings();
 }
 
 void AirspeedSensor::BeginUpdate() {

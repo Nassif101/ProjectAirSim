@@ -50,6 +50,10 @@ class Barometer::Impl : public SensorImpl {
 
   void Load(ConfigJson config_json);
 
+  const BarometerParams& GetBarometerSettings() const {
+    return barometer_settings_;
+  }
+
   void Initialize(const Kinematics&, const Environment&);
 
   void OnBeginUpdate() override;
@@ -106,6 +110,10 @@ void Barometer::Initialize(const Kinematics& kinematics,
                            const Environment& environment) {
   static_cast<Barometer::Impl*>(pimpl.get())
       ->Initialize(kinematics, environment);
+}
+
+const BarometerParams& Barometer::GetBarometerSettings() const {
+  return static_cast<Barometer::Impl*>(pimpl.get())->GetBarometerSettings();
 }
 
 void Barometer::BeginUpdate() {
