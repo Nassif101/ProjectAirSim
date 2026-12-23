@@ -556,6 +556,95 @@ def test_rotate_by_yaw_rate_async(client):
         raise Exception(str(err))
 
 
+async def command_later_stages_async(world, drone):
+    take_off = await drone.takeoff_async()
+    await take_off
+    hover_throttle = 0.716  # of the sample quadrotor
+    more_throttle = hover_throttle + 0.005
+    z = drone.get_ground_truth_pose()["translation"]["z"] - 5.0
+
+    async def follow(command, args, seconds):
+        # The command lasts longer, so the drone still follows it afterwards
+        await command(*args, seconds + 1.0)
+        await asyncio.sleep(0.05)  # until the simulator has got it
+        world.continue_for_sim_time(int(seconds * 1e9))
+
+    async def get_angles_after(command, args, seconds=2.0):
+        await follow(drone.move_by_roll_pitch_yaw_z_async, (0, 0, 0, z), 2.0)
+        await follow(command, args, seconds)
+        q = drone.get_ground_truth_pose()["rotation"]
+        return quaternion_to_rpy(q["w"], q["x"], q["y"], q["z"])
+
+    world.pause()
+
+    for command, args, expected in (
+        # The right side down, the nose down, facing right of north
+        (drone.move_by_roll_pitch_yaw_z_async, (0.1, -0.2, 0.5, z), (0.1, -0.2, 0.5)),
+        (
+            drone.move_by_roll_pitch_yaw_throttle_async,
+            (0.1, -0.2, 0.5, hover_throttle),
+            (0.1, -0.2, 0.5),
+        ),
+        # Turning for as long as the command lasts
+        (
+            drone.move_by_roll_pitch_yaw_rate_z_async,
+            (0.1, -0.2, 0.25, z),
+            (0.1, -0.2, 0.5),
+        ),
+        (
+            drone.move_by_roll_pitch_yaw_rate_throttle_async,
+            (0.1, -0.2, 0.25, hover_throttle),
+            (0.1, -0.2, 0.5),
+        ),
+        (drone.move_by_angle_rates_z_async, (0.05, -0.1, 0.25, z), (0.1, -0.2, 0.5)),
+        (
+            drone.move_by_angle_rates_throttle_async,
+            (0.05, -0.1, 0.25, hover_throttle),
+            (0.1, -0.2, 0.5),
+        ),
+    ):
+        angles = await get_angles_after(command, args)
+        assert angles[:2] == pytest.approx(expected[:2], abs=0.05), command.__name__
+        # It turns more slowly than it leans
+        assert angles[2] == pytest.approx(expected[2], abs=0.2), command.__name__
+        height_error = drone.get_ground_truth_pose()["translation"]["z"] - z
+        assert abs(height_error) < 1.5, command.__name__
+
+    # In the order front right, rear left, front left, rear right
+    roll, pitch, _ = await get_angles_after(
+        drone.move_by_motor_pwms_async,
+        (hover_throttle, more_throttle, more_throttle, hover_throttle),
+        seconds=0.5,
+    )
+    assert roll > 0.02 and abs(pitch) < 0.01, "the left side should go up"
+    roll, pitch, _ = await get_angles_after(
+        drone.move_by_motor_pwms_async,
+        (more_throttle, hover_throttle, more_throttle, hover_throttle),
+        seconds=0.5,
+    )
+    assert pitch > 0.02 and abs(roll) < 0.01, "the nose should go up"
+
+    world.resume()
+    # A command is successful if it was followed until its time was over
+    task = await drone.move_by_roll_pitch_yaw_z_async(0, 0, 0, z, 1.0)
+    assert await task is True
+
+
+@pytest.mark.runtime
+def test_commands_for_later_stages(client):
+    try:
+        world = World(client, "scene_test_drone.jsonc", 1)
+        drone = Drone(client, world, "Drone1")
+
+        assert drone.enable_api_control() is True
+        assert drone.arm() is True
+        asyncio.run(command_later_stages_async(world, drone))
+        assert drone.disarm() is True
+        assert drone.disable_api_control() is True
+    except NNGException as err:
+        raise Exception(str(err))
+
+
 @pytest.mark.runtime
 def test_get_sim_clock_type(client):
     try:

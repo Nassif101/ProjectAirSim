@@ -1149,24 +1149,19 @@ bool TestDroneAPIsUseExpectedServiceMethods() {
   };
 
   const std::vector<AsyncCase> async_cases = {
-      {"TakeoffAsync",
-       [&]() { return env.drone->TakeoffAsync(5.0f); },
+      {"TakeoffAsync", [&]() { return env.drone->TakeoffAsync(5.0f); },
        "/Sim/SceneUnit/robots/Drone1/Takeoff",
        [](const json& p) { return p["timeout_sec"] == 5.0f; }},
-      {"LandAsync",
-       [&]() { return env.drone->LandAsync(6.0f); },
+      {"LandAsync", [&]() { return env.drone->LandAsync(6.0f); },
        "/Sim/SceneUnit/robots/Drone1/Land",
        [](const json& p) { return p["timeout_sec"] == 6.0f; }},
-      {"GoHomeAsync",
-       [&]() { return env.drone->GoHomeAsync(7.0f, 1.5f); },
+      {"GoHomeAsync", [&]() { return env.drone->GoHomeAsync(7.0f, 1.5f); },
        "/Sim/SceneUnit/robots/Drone1/GoHome",
        [](const json& p) {
          return p["timeout_sec"] == 7.0f && p["velocity"] == 1.5f;
        }},
-      {"HoverAsync",
-       [&]() { return env.drone->HoverAsync(); },
-       "/Sim/SceneUnit/robots/Drone1/Hover",
-       [](const json&) { return true; }},
+      {"HoverAsync", [&]() { return env.drone->HoverAsync(); },
+       "/Sim/SceneUnit/robots/Drone1/Hover", [](const json&) { return true; }},
       {"RequestControlAsync",
        [&]() { return env.drone->RequestControlAsync(); },
        "/Sim/SceneUnit/robots/Drone1/RequestControl",
@@ -1176,7 +1171,9 @@ bool TestDroneAPIsUseExpectedServiceMethods() {
        "/Sim/SceneUnit/robots/Drone1/SetMissionMode",
        [](const json&) { return true; }},
       {"SetVTOLModeAsync",
-       [&]() { return env.drone->SetVTOLModeAsync(asc::Drone::VTOLMode::FixedWing); },
+       [&]() {
+         return env.drone->SetVTOLModeAsync(asc::Drone::VTOLMode::FixedWing);
+       },
        "/Sim/SceneUnit/robots/Drone1/SetVTOLMode",
        [](const json& p) { return p["vtol_mode"] == 1; }},
       {"MoveByHeadingAsync",
@@ -1190,9 +1187,7 @@ bool TestDroneAPIsUseExpectedServiceMethods() {
                 p["vz"] == -0.5f;
        }},
       {"MoveByVelocityAsync",
-       [&]() {
-         return env.drone->MoveByVelocityAsync(1.0f, 2.0f, 3.0f, 4.0f);
-       },
+       [&]() { return env.drone->MoveByVelocityAsync(1.0f, 2.0f, 3.0f, 4.0f); },
        "/Sim/SceneUnit/robots/Drone1/MoveByVelocity",
        [](const json& p) { return p["vx"] == 1.0f && p["duration"] == 4.0f; }},
       {"MoveByVelocityZAsync",
@@ -1227,15 +1222,97 @@ bool TestDroneAPIsUseExpectedServiceMethods() {
          return env.drone->MoveOnPathAsync({{1.0f, 2.0f, -3.0f}}, 4.0f, 5.0f);
        },
        "/Sim/SceneUnit/robots/Drone1/MoveOnPath",
-       [](const json& p) { return p["path"].size() == 1 && p["velocity"] == 4.0f; }},
+       [](const json& p) {
+         return p["path"].size() == 1 && p["velocity"] == 4.0f;
+       }},
       {"RotateToYawAsync",
        [&]() { return env.drone->RotateToYawAsync(90.0f, 5.0f, 0.1f, 0.2f); },
        "/Sim/SceneUnit/robots/Drone1/RotateToYaw",
-       [](const json& p) { return p["yaw"] == 90.0f && p["timeout_sec"] == 5.0f; }},
+       [](const json& p) {
+         return p["yaw"] == 90.0f && p["timeout_sec"] == 5.0f;
+       }},
       {"RotateByYawRateAsync",
        [&]() { return env.drone->RotateByYawRateAsync(0.5f, 2.0f); },
        "/Sim/SceneUnit/robots/Drone1/RotateByYawRate",
-       [](const json& p) { return p["yaw_rate"] == 0.5f && p["duration"] == 2.0f; }},
+       [](const json& p) {
+         return p["yaw_rate"] == 0.5f && p["duration"] == 2.0f;
+       }},
+      {"MoveByRollPitchYawZAsync",
+       [&]() {
+         return env.drone->MoveByRollPitchYawZAsync(0.125f, -0.25f, 0.5f,
+                                                    -0.75f, 2.0f);
+       },
+       "/Sim/SceneUnit/robots/Drone1/MoveByRollPitchYawZ",
+       [](const json& p) {
+         return p.size() == 5 && p["roll"] == 0.125f && p["pitch"] == -0.25f &&
+                p["yaw"] == 0.5f && p["z"] == -0.75f && p["duration"] == 2.0f;
+       }},
+      {"MoveByRollPitchYawThrottleAsync",
+       [&]() {
+         return env.drone->MoveByRollPitchYawThrottleAsync(0.125f, -0.25f, 0.5f,
+                                                           -0.75f, 2.0f);
+       },
+       "/Sim/SceneUnit/robots/Drone1/MoveByRollPitchYawThrottle",
+       [](const json& p) {
+         return p.size() == 5 && p["roll"] == 0.125f && p["pitch"] == -0.25f &&
+                p["yaw"] == 0.5f && p["throttle"] == -0.75f &&
+                p["duration"] == 2.0f;
+       }},
+      {"MoveByRollPitchYawRateZAsync",
+       [&]() {
+         return env.drone->MoveByRollPitchYawRateZAsync(0.125f, -0.25f, 0.5f,
+                                                        -0.75f, 2.0f);
+       },
+       "/Sim/SceneUnit/robots/Drone1/MoveByRollPitchYawrateZ",
+       [](const json& p) {
+         return p.size() == 5 && p["roll"] == 0.125f && p["pitch"] == -0.25f &&
+                p["yaw_rate"] == 0.5f && p["z"] == -0.75f &&
+                p["duration"] == 2.0f;
+       }},
+      {"MoveByRollPitchYawRateThrottleAsync",
+       [&]() {
+         return env.drone->MoveByRollPitchYawRateThrottleAsync(
+             0.125f, -0.25f, 0.5f, -0.75f, 2.0f);
+       },
+       "/Sim/SceneUnit/robots/Drone1/MoveByRollPitchYawrateThrottle",
+       [](const json& p) {
+         return p.size() == 5 && p["roll"] == 0.125f && p["pitch"] == -0.25f &&
+                p["yaw_rate"] == 0.5f && p["throttle"] == -0.75f &&
+                p["duration"] == 2.0f;
+       }},
+      {"MoveByAngleRatesZAsync",
+       [&]() {
+         return env.drone->MoveByAngleRatesZAsync(0.125f, -0.25f, 0.5f, -0.75f,
+                                                  2.0f);
+       },
+       "/Sim/SceneUnit/robots/Drone1/MoveByAngleRatesZ",
+       [](const json& p) {
+         return p.size() == 5 && p["roll_rate"] == 0.125f &&
+                p["pitch_rate"] == -0.25f && p["yaw_rate"] == 0.5f &&
+                p["z"] == -0.75f && p["duration"] == 2.0f;
+       }},
+      {"MoveByAngleRatesThrottleAsync",
+       [&]() {
+         return env.drone->MoveByAngleRatesThrottleAsync(0.125f, -0.25f, 0.5f,
+                                                         -0.75f, 2.0f);
+       },
+       "/Sim/SceneUnit/robots/Drone1/MoveByAngleRatesThrottle",
+       [](const json& p) {
+         return p.size() == 5 && p["roll_rate"] == 0.125f &&
+                p["pitch_rate"] == -0.25f && p["yaw_rate"] == 0.5f &&
+                p["throttle"] == -0.75f && p["duration"] == 2.0f;
+       }},
+      {"MoveByMotorPWMsAsync",
+       [&]() {
+         return env.drone->MoveByMotorPWMsAsync(0.125f, -0.25f, 0.5f, -0.75f,
+                                                2.0f);
+       },
+       "/Sim/SceneUnit/robots/Drone1/MoveByMotorPWMs",
+       [](const json& p) {
+         return p.size() == 5 && p["front_right_pwm"] == 0.125f &&
+                p["rear_left_pwm"] == -0.25f && p["front_left_pwm"] == 0.5f &&
+                p["rear_right_pwm"] == -0.75f && p["duration"] == 2.0f;
+       }},
   };
 
   for (const auto& c : async_cases) {

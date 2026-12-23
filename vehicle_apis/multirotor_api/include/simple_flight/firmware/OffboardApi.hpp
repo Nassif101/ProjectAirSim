@@ -257,9 +257,11 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
   }
 
   // Turning at 0 rad/s means to keep the heading. Otherwise every gust would
-  // turn the drone a little further.
+  // turn the drone a little further. But whoever asks for all three turn rates
+  // takes care of the angles.
   void KeepHeading() {
-    if (goal_mode_[2] != GoalModeType::kAngleRate || goal_[2] != 0) {
+    if (goal_mode_[2] != GoalModeType::kAngleRate || goal_[2] != 0 ||
+        goal_mode_[0] == GoalModeType::kAngleRate) {
       is_heading_kept_ = false;
       return;
     }

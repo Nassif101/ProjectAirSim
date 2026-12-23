@@ -245,6 +245,63 @@ void MultirotorApiBase::RegisterServiceMethods() {
       &MultirotorApiBase::RotateByYawRateServiceMethod, *this);
   sim_robot_.RegisterServiceMethod(method, method_handler);
 
+  // Register MoveByRollPitchYawZ
+  method = ServiceMethod(
+      "MoveByRollPitchYawZ",
+      {"roll", "pitch", "yaw", "z", "duration", "_service_method_start_time"});
+  method_handler = method.CreateMethodHandler(
+      &MultirotorApiBase::MoveByRollPitchYawZ, *this);
+  sim_robot_.RegisterServiceMethod(method, method_handler);
+
+  // Register MoveByRollPitchYawThrottle
+  method = ServiceMethod("MoveByRollPitchYawThrottle",
+                         {"roll", "pitch", "yaw", "throttle", "duration",
+                          "_service_method_start_time"});
+  method_handler = method.CreateMethodHandler(
+      &MultirotorApiBase::MoveByRollPitchYawThrottle, *this);
+  sim_robot_.RegisterServiceMethod(method, method_handler);
+
+  // Register MoveByRollPitchYawrateZ
+  method = ServiceMethod("MoveByRollPitchYawrateZ",
+                         {"roll", "pitch", "yaw_rate", "z", "duration",
+                          "_service_method_start_time"});
+  method_handler = method.CreateMethodHandler(
+      &MultirotorApiBase::MoveByRollPitchYawrateZ, *this);
+  sim_robot_.RegisterServiceMethod(method, method_handler);
+
+  // Register MoveByRollPitchYawrateThrottle
+  method = ServiceMethod("MoveByRollPitchYawrateThrottle",
+                         {"roll", "pitch", "yaw_rate", "throttle", "duration",
+                          "_service_method_start_time"});
+  method_handler = method.CreateMethodHandler(
+      &MultirotorApiBase::MoveByRollPitchYawrateThrottle, *this);
+  sim_robot_.RegisterServiceMethod(method, method_handler);
+
+  // Register MoveByAngleRatesZ
+  method = ServiceMethod("MoveByAngleRatesZ",
+                         {"roll_rate", "pitch_rate", "yaw_rate", "z",
+                          "duration", "_service_method_start_time"});
+  method_handler =
+      method.CreateMethodHandler(&MultirotorApiBase::MoveByAngleRatesZ, *this);
+  sim_robot_.RegisterServiceMethod(method, method_handler);
+
+  // Register MoveByAngleRatesThrottle
+  method = ServiceMethod("MoveByAngleRatesThrottle",
+                         {"roll_rate", "pitch_rate", "yaw_rate", "throttle",
+                          "duration", "_service_method_start_time"});
+  method_handler = method.CreateMethodHandler(
+      &MultirotorApiBase::MoveByAngleRatesThrottle, *this);
+  sim_robot_.RegisterServiceMethod(method, method_handler);
+
+  // Register MoveByMotorPWMs
+  method = ServiceMethod(
+      "MoveByMotorPWMs",
+      {"front_right_pwm", "rear_left_pwm", "front_left_pwm", "rear_right_pwm",
+       "duration", "_service_method_start_time"});
+  method_handler =
+      method.CreateMethodHandler(&MultirotorApiBase::MoveByMotorPWMs, *this);
+  sim_robot_.RegisterServiceMethod(method, method_handler);
+
   // Register RequestControl
   method = ServiceMethod("RequestControl", {"_service_method_start_time"});
   method_handler =

@@ -50,6 +50,27 @@ With `precise-control` a quadrotor or hexarotor flies as accurately as its rotor
 
 It does not affect VTOL airframes.  Its limits are those of the drone.  When the wind takes more lean than `MC_ROLL_MAX` and `MC_PITCH_MAX` allow, the drone is blown away.  Moves brake with half of that lean, so with a tail wind that takes the other half, they end too far.
 
+## Commanding lean, turn rates, or motors
+
+Simple Flight works in stages.  It turns a position error into a speed, a speed error into a lean, a lean error into a turn rate, and that into the power of the rotors.  A program that does the first stages itself, such as your own position controller, can command a later one:
+
+| Command | What it sets |
+| ------- | ------------ |
+| `move_by_roll_pitch_yaw_z_async(roll, pitch, yaw, z, duration)` | Lean, heading, and height |
+| `move_by_roll_pitch_yaw_throttle_async(roll, pitch, yaw, throttle, duration)` | Lean, heading, and throttle |
+| `move_by_roll_pitch_yaw_rate_z_async(roll, pitch, yaw_rate, z, duration)` | Lean, yaw rate, and height |
+| `move_by_roll_pitch_yaw_rate_throttle_async(roll, pitch, yaw_rate, throttle, duration)` | Lean, yaw rate, and throttle |
+| `move_by_angle_rates_z_async(roll_rate, pitch_rate, yaw_rate, z, duration)` | Turn rates about all three axes of the drone, and height |
+| `move_by_angle_rates_throttle_async(roll_rate, pitch_rate, yaw_rate, throttle, duration)` | Turn rates about all three axes of the drone, and throttle |
+| `move_by_motor_pwms_async(front_right_pwm, rear_left_pwm, front_left_pwm, rear_right_pwm, duration)` | The power of each rotor, for quadrotors only |
+
+- Angles are in radians and turn rates in radians/second.  Roll is positive with the right side down, pitch with the nose up, and yaw goes clockwise seen from above.  To fly forward, the drone needs a negative pitch.
+- `z` is the height in meters down (NED).  The throttle and the power of a rotor go from 0 to 1.  With these the drone does not keep its height: which throttle holds it up depends on its weight, its rotors, and its lean.
+- The angles are not limited to `MC_ROLL_MAX` and `MC_PITCH_MAX`.
+- After `duration` seconds the drone hovers, unless the next command comes before.  A controller of your own makes `duration` longer than the time between its commands.
+
+The [C++ client](../cpp_client.md) has the same commands, for example `Drone::MoveByRollPitchYawZAsync()`.
+
 ## Parameters
 
 The `parameters` in the [Simple Flight settings](../config_robot.md#simple-flight-settings) change the limits and gains of the controller.  These are the most useful ones for multirotors:
