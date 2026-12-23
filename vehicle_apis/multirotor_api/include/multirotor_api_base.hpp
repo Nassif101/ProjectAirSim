@@ -403,9 +403,7 @@ class MultirotorApiBase : public IController,
 
       // if we can't get lock, cancel previous call
       if (!token.Try_lock()) {
-        // TODO: should we worry about spurious failures in try_lock?
-        token.Cancel();
-        token.Lock();
+        token.CancelAndLock();
       }
 
       if (IsRootCall()) {

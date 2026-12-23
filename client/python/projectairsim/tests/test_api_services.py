@@ -440,6 +440,50 @@ def test_move_on_geo_path_async(client):
         raise Exception(str(err))
 
 
+async def fly_and_record_async(world, drone):
+    """Fly some moves on a stepped clock and return where the drone was"""
+    states = []
+    for start_move, seconds in (
+        (lambda: drone.takeoff_async(), 5),
+        (lambda: drone.move_by_velocity_async(3, -2, -0.5, 3), 3),
+        (lambda: drone.move_on_path_async([[5, 0, -8], [5, 5, -4]], 4), 7),
+        (lambda: drone.rotate_to_yaw_async(2.0), 3),
+        (lambda: drone.land_async(), 3),
+    ):
+        await start_move()
+        await asyncio.sleep(0.05)  # until the move has arrived
+        for _ in range(seconds * 10):
+            robots = world.step(100_000_000)["robots"]
+            states.append(next(iter(robots.values()))["state"])
+            await asyncio.sleep(0)
+    return states
+
+
+@pytest.mark.runtime
+def test_the_same_flight_repeats_exactly(client):
+    try:
+        flights = []
+        for _ in range(2):
+            world = World(client, "scene_test_drone.jsonc", 1)
+            drone = Drone(client, world, "Drone1")
+
+            world.pause()  # first, so that the rotors start in the same step
+            assert drone.enable_api_control() is True
+            assert drone.arm() is True
+            flights.append(asyncio.run(fly_and_record_async(world, drone)))
+            drone.cancel_last_task()
+            world.resume()
+            assert drone.disarm() is True
+            assert drone.disable_api_control() is True
+
+        # It has come to the end of the path
+        end = flights[0][-1]["position"]
+        assert abs(end["x"] - 5) < 2 and abs(end["y"] - 5) < 2
+        assert flights[1] == flights[0]
+    except NNGException as err:
+        raise Exception(str(err))
+
+
 async def rotate_to_yaw_async(drone):
     # basic test for now to make sure no exceptions are thrown
     take_off = await drone.takeoff_async()
