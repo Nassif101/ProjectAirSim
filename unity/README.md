@@ -50,9 +50,11 @@ Unity again when configuring directly. Direct Make/NMake users can pass
 Open `BlocksUnity` in Unity and choose *Project AirSim > Build Blocks*, or run
 
 ```bash
-Unity -batchmode -quit -projectPath unity/BlocksUnity \
+unity run unity/BlocksUnity -- \
       -executeMethod UnityProjectAirSim.Editor.BuildBlocks.Build
 ```
+
+`unity` is Unity's own command line tool.
 
 The app is written to `unity/BlocksUnity/Build`.
 
