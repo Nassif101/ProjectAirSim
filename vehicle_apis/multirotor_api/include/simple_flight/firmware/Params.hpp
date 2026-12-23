@@ -6,6 +6,8 @@
 #ifndef MULTIROTOR_API_SIMPLE_FLIGHT_FIRMWARE_PARAMS_HPP_
 #define MULTIROTOR_API_SIMPLE_FLIGHT_FIRMWARE_PARAMS_HPP_
 
+#include <utility>
+
 #include "interfaces/CommonStructs.hpp"
 
 namespace simple_flight {
@@ -478,7 +480,13 @@ struct Params {
   VehicleStateType default_vehicle_state = VehicleStateType::kInactive;
   uint64_t api_goal_timeout = 60;  // milliseconds
   ControllerType controller_type = ControllerType::kCascade;
-  bool gains_changed = false;
+  int gains_version = 0;  // goes up with every change of the gains
+
+  // True once for every caller after the gains have changed. `seen` belongs to
+  // the caller and starts at 0.
+  bool HaveGainsChanged(int& seen) const {
+    return std::exchange(seen, gains_version) != gains_version;
+  }
 };
 
 }  // namespace simple_flight

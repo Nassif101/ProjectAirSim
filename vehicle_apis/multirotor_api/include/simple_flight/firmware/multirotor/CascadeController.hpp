@@ -64,10 +64,10 @@ class CascadeController : public IController {
       last_goal_val_ = goal_val;
     }
 
+    const bool gains_changed = params_->HaveGainsChanged(seen_gains_);
     for (unsigned int axis = 0; axis < Axis4r::AxisCount(); ++axis) {
       // re-create axis controllers if goal mode was changed since last time
-      if (goal_mode[axis] != last_goal_mode_[axis] ||
-          params_->gains_changed == true) {
+      if (goal_mode[axis] != last_goal_mode_[axis] || gains_changed) {
         switch (goal_mode[axis]) {
           case GoalModeType::kAngleRate:
             axis_controllers_[axis].reset(
@@ -136,6 +136,7 @@ class CascadeController : public IController {
   AxisNr output_;
 
   GoalMode last_goal_mode_;
+  int seen_gains_ = 0;  // see Params::HaveGainsChanged()
   Axis4r last_goal_val_;
 
   std::unique_ptr<IAxisController> axis_controllers_[Axis4r::AxisCount()];
