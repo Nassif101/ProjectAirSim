@@ -341,7 +341,7 @@ namespace UnityProjectAirSim.Config
         }
 
         [JsonProperty("fov-degrees")]
-        public int FovDegrees
+        public float FovDegrees
         {
             get;
             set;

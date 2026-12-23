@@ -190,28 +190,17 @@ struct InteropImageMessage {
   bool big_endian = false;
   uint32_t step;
   unsigned char* image_data_uint;
+  uint32_t image_data_size = 0;  // bytes, compressed images differ in size
   InteropVector3 pos;
   InteropQuaternion rot;
 };
 
 static projectairsim::ImageMessage ToSimImageMessage(
-    const InteropImageMessage& interop_image_message,
-    projectairsim::ImageType imageType) {
-  bool isDepthImage =
-      imageType == projectairsim::ImageType::kDepthPerspective ||
-      imageType == projectairsim::ImageType::kDepthPlanar;
-  uint32_t data_len;
-  if (isDepthImage) {
-    data_len = interop_image_message.height * interop_image_message.width * 2;
-  } else {
-    data_len = interop_image_message.height * interop_image_message.width * 3;
-  }
-
-  std::vector<uint8_t> out_image_data(data_len);
-  for (int i = 0; i < data_len; i++) {
-    out_image_data[i] =
-        static_cast<uint8_t>(interop_image_message.image_data_uint[i]);
-  }
+    const InteropImageMessage& interop_image_message) {
+  std::vector<uint8_t> out_image_data(
+      interop_image_message.image_data_uint,
+      interop_image_message.image_data_uint +
+          interop_image_message.image_data_size);
 
   return projectairsim::ImageMessage(
       interop_image_message.time_stamp, interop_image_message.height,

@@ -130,7 +130,7 @@ class Camera::Impl : public SensorImpl {
 
   bool GetCaptureQueueFrontImageTime(TimeNano* timestamp);
 
-  bool WaitForEarlierCaptures(const TimeNano& timestep, int sleep_interval_ns);
+  bool WaitForEarlierCaptures(const TimeNano& timestep);
 
   void AddRequestToCaptureQueue(TimeNano time_stamp);
 
@@ -141,6 +141,8 @@ class Camera::Impl : public SensorImpl {
   void OnEndUpdate() override;
 
   bool HasSubscribers(int iimage_type) const;
+
+  TimeNano GetImageRequestTime() const;
 
  private:
   void OnSubscribed(const Topic& topic, bool is_subscribed);
@@ -249,6 +251,9 @@ class Camera::Impl : public SensorImpl {
   Onnx onnx_;                   // Onnx-related data
 #endif
 
+  std::atomic<TimeNano> image_request_time =
+      -1;  // Sim time of the latest GetImages() request
+
   std::queue<TimeNano> capture_queue;  // Queue of image capture times
   std::map<ImageType, ImageMessage>
       captured_images;  // Mapping from image type to image captured from scene
@@ -278,6 +283,10 @@ class Camera::Impl : public SensorImpl {
   // Timeout limit for waiting for new images after receiving a GetImages()
   // service method request
   static constexpr TimeMilli kTimeoutGetCaptures = 5000;
+
+  // How often to look for new images while waiting for them. This is real time
+  // and so must not depend on the capture interval, which is sim time.
+  static constexpr std::chrono::milliseconds kImagePollInterval{1};
 
   // Timeout limit for waiting for renderer to process camera pose updates
   static constexpr int kTimeoutCameraPoseUpdate = 1000;
@@ -326,6 +335,10 @@ void Camera::AddRequestToCaptureQueue(TimeNano time_stamp) {
 
 bool Camera::HasSubscribers(int iimage_type) const {
   return static_cast<Camera::Impl*>(pimpl.get())->HasSubscribers(iimage_type);
+}
+
+TimeNano Camera::GetImageRequestTime() const {
+  return static_cast<Camera::Impl*>(pimpl.get())->GetImageRequestTime();
 }
 
 bool Camera::IsCaptureQueueFull() const {
@@ -505,8 +518,6 @@ json Camera::Impl::GetImages(std::vector<int> image_type_ids) {
   json images_json = json({});
   ImageGenerationOverride image_generation_override(this,
                                                     image_type_ids.size());
-  auto sleep_interval_ns =
-      static_cast<int>(camera_settings.capture_interval * 1.0e9f);
   TimeNano t_now;
   std::chrono::steady_clock::time_point t_start;
 
@@ -522,6 +533,7 @@ json Camera::Impl::GetImages(std::vector<int> image_type_ids) {
   // GetImages request.
   t_start = std::chrono::steady_clock::now();
   t_now = SimClock::Get()->NowSimNanos();
+  image_request_time = t_now;
 
   // logger_.LogVerbose(name_,
   //                    "[%s] Waiting to receive captured_images newer than "
@@ -538,7 +550,7 @@ json Camera::Impl::GetImages(std::vector<int> image_type_ids) {
       throw Error("GetImages() Timeout waiting for new captured_images.");
     }
 
-    std::this_thread::sleep_for(std::chrono::nanoseconds(sleep_interval_ns));
+    std::this_thread::sleep_for(kImagePollInterval);
   }
 
   {
@@ -1033,8 +1045,7 @@ bool Camera::Impl::GetCaptureQueueFrontImageTime(TimeNano* timestamp) {
   }
 }
 
-bool Camera::Impl::WaitForEarlierCaptures(const TimeNano& timestamp,
-                                          int sleep_interval_ns) {
+bool Camera::Impl::WaitForEarlierCaptures(const TimeNano& timestamp) {
   const auto t_start = std::chrono::steady_clock::now();
   TimeNano queue_front_img_time = 0;  // sets by GetCaptureQueueFrontImageTime()
   while (GetCaptureQueueFrontImageTime(&queue_front_img_time) == false ||
@@ -1051,22 +1062,20 @@ bool Camera::Impl::WaitForEarlierCaptures(const TimeNano& timestamp,
     }
 
     // Wait for other threads to process the capture queue
-    std::this_thread::sleep_for(std::chrono::nanoseconds(sleep_interval_ns));
+    std::this_thread::sleep_for(kImagePollInterval);
   }
   return true;
 }
 
 void Camera::Impl::PublishImages(std::map<ImageType, ImageMessage>&& images) {
   bool publish_images = false;
-  const auto sleep_interval_ns =
-      static_cast<int>(camera_settings.capture_interval * 1.0e9f);
 
   if (!images.empty()) {
     // Wait to publish this set of images until earlier capture requests in the
     // queue have finished publishing
     const TimeNano first_img_timestamp =
         (*images.begin()).second.GetTimestamp();
-    if (!WaitForEarlierCaptures(first_img_timestamp, sleep_interval_ns)) {
+    if (!WaitForEarlierCaptures(first_img_timestamp)) {
       return;
     }
     publish_images = true;
@@ -1124,6 +1133,10 @@ void Camera::Impl::PublishImages(std::map<ImageType, ImageMessage>&& images) {
 
   // Finished publishing this image capture request
   capture_queue.pop();
+}
+
+TimeNano Camera::Impl::GetImageRequestTime() const {
+  return image_request_time;
 }
 
 void Camera::Impl::AddRequestToCaptureQueue(TimeNano time_stamp) {

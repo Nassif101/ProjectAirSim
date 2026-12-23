@@ -24,8 +24,17 @@ namespace UnityProjectAirSim.Robot
         int SimRobotIndex = -1;
         InteropKinematics RobotKinematics;
         Int64 KinematicsUpdatedTimeStamp = 0;
+
+        // The latest transform of each moving link
         Dictionary<string, InteropActuatedTransform> RobotActuatedTransforms =
             new Dictionary<string, InteropActuatedTransform>();
+
+        /// <summary>Where the robot and its moving links are at one moment.</summary>
+        public class State
+        {
+            public InteropPose Pose;
+            public Dictionary<string, InteropActuatedTransform> ActuatedTransforms;
+        }
         InteropCollisionInfo CollisionInfo;
         Mutex UpdateMutex = new Mutex();
 
@@ -53,47 +62,40 @@ namespace UnityProjectAirSim.Robot
 
         // FixedUpdate is called once per fixed time step for Unity physics
         // set in the project settings > Time > Fixed Timestep (0.02 sec default)
-        void FixedUpdate()
+        void FixedUpdate() { Place(GetState()); }
+
+        /// <summary>The latest state. Can be called from any thread.</summary>
+        public State GetState()
         {
             UpdateMutex.WaitOne();
-
+            var state = new State
             {
-                // Set UnityRobot's pose to the latest kinematics pose
-                transform.position =
-                    UnityTransform.NEDToUnityEUN(RobotKinematics.pose.position);
-                transform.rotation =
-                    UnityTransform.NEDToUnityEUN(RobotKinematics.pose.orientation);
-            }
-
-            {
-                // Copy KinematicsUpdatedTimeStamp to sensors to match this updated pose
-                foreach ((var sensorId, var sensor) in _sensors)
-                {
-                    if (!sensor) continue;  // non-Unity sensor (e.g. IMU)
-                    sensor.PoseUpdatedTimeStamp = KinematicsUpdatedTimeStamp;
-                }
-            }
-
-            {
-                // Apply actuated transforms to their target links
-                foreach (KeyValuePair<string, InteropActuatedTransform> actuatedTransform in
-                             RobotActuatedTransforms)
-                {
-                    if (_linkChildObjectsDict.ContainsKey(actuatedTransform.Key))
-                    {
-                        var unityRobotLink = _linkChildObjectsDict[actuatedTransform.Key].GetComponent<UnityRobotLink>();
-                        unityRobotLink.SetActuatedTransform(actuatedTransform.Value);
-                    }
-                    else
-                    {
-                        // TODO Log warning
-                    }
-                }
-                // Clear the actuated transforms that have been applied
-                RobotActuatedTransforms.Clear();
-            }
-
+                Pose = RobotKinematics.pose,
+                ActuatedTransforms =
+                    new Dictionary<string, InteropActuatedTransform>(RobotActuatedTransforms)
+            };
             UpdateMutex.ReleaseMutex();
+            return state;
+        }
+
+        /// <summary>Moves the robot and its links to where they are in the state.</summary>
+        public void Place(State state)
+        {
+            transform.position = UnityTransform.NEDToUnityEUN(state.Pose.position);
+            transform.rotation = UnityTransform.NEDToUnityEUN(state.Pose.orientation);
+
+            foreach (var actuatedTransform in state.ActuatedTransforms)
+            {
+                if (_linkChildObjectsDict.TryGetValue(actuatedTransform.Key, out var link))
+                {
+                    link.GetComponent<UnityRobotLink>().SetActuatedTransform(
+                        actuatedTransform.Value);
+                }
+                else
+                {
+                    // TODO Log warning
+                }
+            }
         }
 
         public void Initialize(RobotConfig robotConfig, string robotName,
@@ -115,6 +117,8 @@ namespace UnityProjectAirSim.Robot
             PInvokeWrapper.SetRobotKinematicsCallback(
                 SimRobotIndex,
                 Marshal.GetFunctionPointerForDelegate(SetKinematicsDelegateInstance));
+
+            CaptureSchedule.Add(this);
 
             SetActuatedTransformDelegateInstance = this.SetUnityRobotActuatedTransform;
             PInvokeWrapper.SetActuatedTransformCallback(
@@ -178,6 +182,7 @@ namespace UnityProjectAirSim.Robot
                 UnitySensorFactory.CreateSensor(SimRobotIndex, sensorConfig, gameObject,
                                                 out var id, out var sensor);
                 _sensors.Add((id, sensor));
+                if (sensor is ITimedSensor timedSensor) CaptureSchedule.Add(timedSensor);
             }
         }
 

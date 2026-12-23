@@ -4,6 +4,7 @@
 
 #include "core_sim/sensors/lidar.hpp"
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <string>
@@ -58,6 +59,8 @@ class Lidar::Impl : public SensorImpl {
 
   void PublishLidarMsg(const LidarMessage& lidar_msg);
 
+  bool HasSubscribers() const;
+
   void OnEndUpdate() override;
 
  private:
@@ -68,6 +71,7 @@ class Lidar::Impl : public SensorImpl {
   LidarSettings lidar_settings;
 
   Topic lidar_topic;
+  std::atomic<bool> is_subscribed_ = false;
   std::vector<Topic> topics;
 };
 
@@ -282,6 +286,10 @@ void Lidar::PublishLidarMsg(const LidarMessage& lidar_msg) {
   static_cast<Lidar::Impl*>(pimpl.get())->PublishLidarMsg(lidar_msg);
 }
 
+bool Lidar::HasSubscribers() const {
+  return static_cast<Lidar::Impl*>(pimpl.get())->HasSubscribers();
+}
+
 void Lidar::EndUpdate() { static_cast<Lidar::Impl*>(pimpl.get())->EndUpdate(); }
 
 // class lidar::impl
@@ -329,7 +337,10 @@ const LidarSettings& Lidar::Impl::GetLidarSetting() const {
 }
 
 void Lidar::Impl::OnBeginUpdate() {
-  topic_manager_.RegisterTopic(lidar_topic);
+  topic_manager_.RegisterTopic(lidar_topic,
+                               [this](const Topic&, bool is_subscribed) {
+                                 is_subscribed_ = is_subscribed;
+                               });
 }
 
 void Lidar::Impl::PublishLidarMsg(const LidarMessage& lidar_msg) {
@@ -337,6 +348,8 @@ void Lidar::Impl::PublishLidarMsg(const LidarMessage& lidar_msg) {
 
   topic_manager_.PublishTopic(lidar_topic, (Message&)lidar_msg);
 }
+
+bool Lidar::Impl::HasSubscribers() const { return is_subscribed_; }
 
 void Lidar::Impl::OnEndUpdate() {
   topic_manager_.UnregisterTopic(lidar_topic);

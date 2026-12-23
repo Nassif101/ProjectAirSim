@@ -110,6 +110,9 @@ class Scene::Impl : public ComponentWithTopicsAndServiceMethods {
 
   void SetCallbackPhysicsStop(const std::function<void()>& callback);
 
+  void SetCallbackStepFinished(
+      const std::function<void(TimeNano sim_time)>& callback);
+
   void SetCallbackTopicPublished(
       const std::function<void(const std::string&, const MessageType&,
                                const std::string&)>& callback);
@@ -220,6 +223,7 @@ class Scene::Impl : public ComponentWithTopicsAndServiceMethods {
   std::function<void()> physics_set_wrenches_callback_;
   std::function<void(TimeNano)> physics_step_callback_;
   std::function<void()> physics_stop_callback_;
+  std::function<void(TimeNano)> step_finished_callback_;
   ScheduledExecutor executor_;
   TimeNano sim_time_;
   Topic clock_topic_;
@@ -318,6 +322,11 @@ void Scene::SetCallbackPhysicsStep(
 
 void Scene::SetCallbackPhysicsStop(const std::function<void()>& callback) {
   pimpl_->SetCallbackPhysicsStop(callback);
+}
+
+void Scene::SetCallbackStepFinished(
+    const std::function<void(TimeNano)>& callback) {
+  pimpl_->SetCallbackStepFinished(callback);
 }
 
 void Scene::SetCallbackTopicPublished(
@@ -518,6 +527,11 @@ void Scene::Impl::SetCallbackPhysicsStep(
 void Scene::Impl::SetCallbackPhysicsStop(
     const std::function<void()>& callback) {
   physics_stop_callback_ = callback;
+}
+
+void Scene::Impl::SetCallbackStepFinished(
+    const std::function<void(TimeNano)>& callback) {
+  step_finished_callback_ = callback;
 }
 
 void Scene::Impl::SetCallbackTopicPublished(
@@ -1148,6 +1162,11 @@ bool Scene::Impl::SceneTick() {
       set_wrenches_physics_func = physics_set_wrenches_callback_;
       if (step_physics_func != nullptr) {
         set_wrenches_physics_func();  // Store Wrench on physics bodies
+      }
+
+      // 6. Let the renderer capture the finished step
+      if (step_finished_callback_ != nullptr) {
+        step_finished_callback_(sim_time_);
       }
 
       // // This is just for test logging the ticks

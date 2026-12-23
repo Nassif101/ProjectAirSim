@@ -38,6 +38,9 @@ namespace UnityProjectAirSim
             IntPtr unloadUnityScenePtr);
 
         [DllImport(DLL_NAME)]
+        public static extern void SetStepFinishedCallback(IntPtr stepFinishedPtr);
+
+        [DllImport(DLL_NAME)]
         public static extern IntPtr GetSceneConfigJSON();
 
         [DllImport(DLL_NAME)]
@@ -95,6 +98,29 @@ namespace UnityProjectAirSim
 
         [DllImport(DLL_NAME)]
         public static extern IntPtr GetEcefToNeuRotationMatrix();
+
+        // C++ returns one byte for a bool, the default for C# is four
+        [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        public static extern bool CameraHasSubscribers(Int32 actorIndex, Int32 sensorIndex);
+
+        [DllImport(DLL_NAME)]
+        public static extern Int64 CameraGetImageRequestTime(Int32 actorIndex, Int32 sensorIndex);
+
+        [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        public static extern bool CameraIsSettingsUpdatePending(Int32 actorIndex, Int32 sensorIndex);
+
+        [DllImport(DLL_NAME)]
+        public static extern void CameraMarkSettingsUpdateAsCompleted(Int32 actorIndex, Int32 sensorIndex);
+
+        // Horizontal, in degrees
+        [DllImport(DLL_NAME)]
+        public static extern float CameraGetFieldOfView(Int32 actorIndex, Int32 sensorIndex, Int32 imageType);
+
+        [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        public static extern bool LidarHasSubscribers(Int32 actorIndex, Int32 sensorIndex);
 
         [DllImport(DLL_NAME)]
         public static extern bool CameraIsPoseUpdatePending(Int32 actorIndex, Int32 sensorIndex);
