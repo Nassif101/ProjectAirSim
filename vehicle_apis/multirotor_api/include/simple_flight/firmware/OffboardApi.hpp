@@ -94,6 +94,10 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
 
   bool IsOnGround() const override { return !has_left_ground_; }
 
+  bool MustLiftOff() const override {
+    return !has_left_ground_ && GetAskedSinking() < -kHeld;
+  }
+
   // The controllers ask for this much throttle. The rotors may work harder than
   // that on average, if the drone wants to lean at the same time.
   void SetAskedThrottle(TReal throttle) { asked_throttle_ = throttle; }
@@ -294,7 +298,7 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
       return;
     }
     // Perhaps it has just touched the ground. That will be clear in a moment.
-    if (IsStanding()) return;
+    if (!was_moved && IsStanding()) return;
 
     const Axis4r position =
         Axis4r::XyzToAxis4(state_estimator_->GetPosition(), true);
@@ -302,9 +306,14 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
       if (!was_moved)
         comm_link_->Log("API call was not received, staying in place");
       is_api_timedout_ = true;
+      // North and east belong together. Its controllers can't take one of them
+      // for a place and the other for a speed.
+      const bool is_near =
+          std::hypot(goal_[0] - position[0], goal_[1] - position[1]) < kNear;
+      const bool is_height_near = std::abs(goal_[3] - position[3]) < kNear;
       for (const int axis : {0, 1, 3}) {
         if (goal_mode_[axis] == GoalModeType::kPositionWorld && !was_moved &&
-            std::abs(goal_[axis] - position[axis]) < kNear)
+            (axis == 3 ? is_height_near : is_near))
           continue;
         goal_mode_[axis] = GoalModeType::kVelocityWorld;
         goal_[axis] = 0;
@@ -338,7 +347,7 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
       stood_at_ = position.Z();
       last_position_ = position;
       last_heading_ = heading;
-      last_time_ = now;
+      last_time_ = stuck_since_ = now;
     }
 
     // It can have flown this far and turned this much by itself
@@ -357,6 +366,14 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
     if (was_moved && landed_) stood_at_ = position.Z();
     if (speed > kMoving || std::abs(position.Z() - stood_at_) > kAway)
       has_left_ground_ = true;
+    // It can also touch the ground without landing there. Then it should climb
+    // but does not move.
+    if (speed > kMoving || GetAskedSinking() > -kMoving - kHeld)
+      stuck_since_ = now;
+    if (now - stuck_since_ > kStuckTime) {
+      has_left_ground_ = false;
+      stood_at_ = position.Z();
+    }
 
     // A ship or a car that it stands on does not speed up downwards like this
     const TReal sinking = state_estimator_->GetLinearVelocity().Z();
@@ -388,19 +405,26 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
            IsAlmostZero(velocity.Y()) && IsAlmostZero(velocity.Z());
   }
 
+  // Precise control: how fast it should go down
+  TReal GetAskedSinking() const {
+    switch (goal_mode_[3]) {
+      case GoalModeType::kPositionWorld:
+        return (goal_[3] - state_estimator_->GetPosition().Z()) *
+               params_->position_pid.p.Throttle() *
+               params_->velocity_pid.max_limit.Throttle();
+      case GoalModeType::kVelocityWorld:
+      case GoalModeType::kVelocityBody:
+        return goal_[3];
+      default:
+        return 0;
+    }
+  }
+
   // Precise control: true if the drone is sent down, but does not sink as fast
   // as it should. If this lasts, the ground holds it.
   bool IsStanding() const {
-    const TReal asked = goal_mode_[3] == GoalModeType::kPositionWorld
-                            ? (goal_[3] - state_estimator_->GetPosition().Z()) *
-                                  params_->position_pid.p.Throttle() *
-                                  params_->velocity_pid.max_limit.Throttle()
-                        : goal_mode_[3] == GoalModeType::kVelocityWorld ||
-                                goal_mode_[3] == GoalModeType::kVelocityBody
-                            ? goal_[3]
-                            : 0;
     const TReal sinking = state_estimator_->GetLinearVelocity().Z();
-    return asked > kHeld + std::max(sinking, TReal(0)) && IsStill();
+    return GetAskedSinking() > kHeld + std::max(sinking, TReal(0)) && IsStill();
   }
 
   void DetectLanding() {
@@ -473,6 +497,7 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
   static constexpr TReal kMoving = 0.1f;          // m/s
   static constexpr TReal kAway = 0.1f;            // m
   static constexpr TReal kHeld = 0.02f;           // m/s, too slow by this much
+  static constexpr int64_t kStuckTime = 200'000;  // microseconds
   static constexpr uint64_t kStandingTime = 500;  // milliseconds
   static constexpr uint64_t kLongStandingTime = 3000;
   static constexpr TReal kFalling = 5.0f;     // m/s^2, half of gravity
@@ -507,6 +532,7 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
   int64_t last_time_;
   TReal last_sinking_;
   uint64_t falls_since_;
+  int64_t stuck_since_;
   TReal stood_at_;  // height (down) before it left the ground
   bool has_left_ground_;
   uint64_t standing_since_;

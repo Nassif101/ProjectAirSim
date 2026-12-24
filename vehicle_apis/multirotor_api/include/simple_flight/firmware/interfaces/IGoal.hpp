@@ -16,6 +16,9 @@ class IGoal {
   virtual const Axis4r& GetGoalValue() const = 0;
   virtual const GoalMode& GetGoalMode() const = 0;
   virtual bool IsOnGround() const { return false; }
+  // True while it stands on the ground although it should climb. It must not
+  // lean then, because that takes the power that it needs to lift off.
+  virtual bool MustLiftOff() const { return false; }
 
   virtual ~IGoal() = default;
 };

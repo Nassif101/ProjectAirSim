@@ -337,6 +337,21 @@ TEST(SimpleFlightPrecise, StopsClimbingIfItIsFarFromTheHeight) {
   EXPECT_LT(quad.Velocity().norm(), 0.01f);
 }
 
+// Then it is close to the goal in one direction, but not in the other
+TEST(SimpleFlightPrecise, StopsOnItsWayWhicheverWayItFaces) {
+  for (const float heading : {0.0f, 0.8f, -2.0f}) {
+    for (const Vector3& goal : {Vector3(30, 0.5f, -20), Vector3(0, -30, -20)}) {
+      PreciseQuad quad({0, 0, 0}, heading);
+      quad.AskForPosition(goal);
+      quad.Fly(2);
+      const Vector3 at_first = quad.Position();
+      quad.FlyAlone(15);
+      EXPECT_LT(quad.Off(at_first), 6) << heading << ", " << goal.transpose();
+      EXPECT_LT(quad.Velocity().norm(), 0.01f);
+    }
+  }
+}
+
 // Simple Flight also flies without arm()
 TEST(SimpleFlightPrecise, StopsWhenLeftAloneEvenIfItIsNotArmed) {
   PreciseQuad quad;
@@ -344,6 +359,7 @@ TEST(SimpleFlightPrecise, StopsWhenLeftAloneEvenIfItIsNotArmed) {
   EXPECT_TRUE(quad.Api().Disarm(message));
   quad.AskForVelocity({5, 0, 0});
   quad.Fly(5);
+  EXPECT_NEAR(quad.Velocity().x(), 5, 0.1f);
   quad.FlyAlone(8);
   EXPECT_LT(quad.Velocity().norm(), 0.01f);
   quad.Land();
@@ -407,6 +423,8 @@ INSTANTIATE_TEST_SUITE_P(
         HandMove{"RightAfterASpeed", {30, 0, -10}, 1, true, 0},
         HandMove{"OnlyTurned", {0, 0, -20}, 1, false, 1},
         HandMove{"OnlyTurnedRightAfterASpeed", {0, 0, -20}, 1, true, 0},
+        HandMove{"Higher", {0, 0, -30}, 0, false, 1},
+        HandMove{"HigherRightAfterAPosition", {30, 0, -30}, 1, false, 0},
         HandMove{"Close", {0.5f, 0, -20}, 0, false, 1},
         HandMove{"CloseRightAfterAPosition", {0.5f, 0, -20}, 0, false, 0}),
     [](const auto& test) { return test.param.name; });
@@ -457,6 +475,37 @@ TEST(SimpleFlightPrecise, StopsItsRotorsAfterLanding) {
   quad.Fly(3);
   EXPECT_FALSE(quad.IsLanded());
   EXPECT_LT(quad.Position().z(), -21.0f);
+}
+
+// It can't lean on the ground, and trying to would take the power that it needs
+// to lift off
+TEST_P(SimpleFlightPreciseTurn, LiftsOffFirstIfAMoveStartsOnTheGround) {
+  const OtherDrone& drone = GetParam();
+  const std::function<void(FlownQuad&)> moves[] = {
+      [](auto& quad) { quad.AskForPosition({20, 10, quad.ground - 10}); },
+      [](auto& quad) { quad.AskForVelocity({4, 4, -1}); },
+      [](auto& quad) { quad.AskForBodyVelocity({4, 4, -1}); }};
+  for (const auto& move : moves) {
+    // Less than half a second after the touchdown it does not know yet that it
+    // stands on the ground
+    for (const float time_on_ground : {3.0f, 0.1f}) {
+      FlownQuad quad(
+          0.8f, PreciseQuad::Settings(drone.turning_power, drone.throttle));
+      quad.strength = PreciseQuad::kHover / drone.throttle;
+      quad.turning = drone.turning_power / PreciseQuad::kSample / quad.strength;
+      quad.wind = Vector3(0, 5, 0);
+      quad.AskForPosition({0, 0, -20});
+      quad.Fly(10);
+      quad.ground = quad.Position().z() + 1;
+      quad.AskForVelocity({0, 0, 1});
+      while (quad.Position().z() < quad.ground) quad.Fly(0.003f);
+      quad.Fly(time_on_ground);
+      move(quad);
+      quad.Fly(3);
+      EXPECT_LT(quad.Position().z(), quad.ground - 1) << time_on_ground;
+      EXPECT_GT(quad.Velocity().head<2>().norm(), 2) << time_on_ground;
+    }
+  }
 }
 
 TEST(SimpleFlightPrecise, LandsEvenIfTheCommandEndsRightAfterTheTouchdown) {
@@ -545,6 +594,14 @@ TEST(SimpleFlightPrecise, FliesEvenIfItHardlyClimbs) {
   const Vector3 here = quad.Position();
   quad.FlyAlone(5);
   EXPECT_LT(quad.Off(here), 0.05f);
+}
+
+TEST(SimpleFlightPrecise, LeansInTheAirEvenIfItHardlyClimbs) {
+  PreciseQuad quad;
+  quad.Land();
+  quad.AskForVelocity({3, 0, -0.05f});
+  quad.Fly(8);
+  EXPECT_NEAR(quad.Velocity().x(), 3, 0.1f);
 }
 
 TEST(SimpleFlightPrecise, FliesWhereItWasPutAfterALanding) {

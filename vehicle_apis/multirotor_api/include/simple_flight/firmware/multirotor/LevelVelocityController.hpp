@@ -155,7 +155,9 @@ class LevelVelocityController : public IAxisController,
     // Limit the whole lean, not each direction: diagonally the drone would
     // lean so far that the rotors can no longer hold it up.
     const TReal size = std::hypot(push[0] / GetUnit(0), push[1] / GetUnit(1));
-    const TReal limited = push[axis_] / std::max(size, TReal(1));
+    const bool can_lean = !goal_->MustLiftOff();
+    const TReal limited =
+        can_lean ? push[axis_] / std::max(size, TReal(1)) : TReal(0);
     // Rolling right moves it right, but pitching up moves it back
     child_goal_[axis_] = axis_ == 0 ? limited : -limited;
     child_controller_->Update();
