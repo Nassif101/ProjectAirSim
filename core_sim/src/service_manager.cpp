@@ -369,13 +369,13 @@ std::string ServiceManager::Impl::ProcessRequest(
       // Message decl?
       return SerializeResponse(
           ResponseSuccessMessage(id, result_json, kApiVersion));
-    } catch (Error e) {
+    } catch (const Error& e) {
       json error;
       error["code"] =
           1.0;  // Make this more meaningful; Using an error registry?
       error["message"] = e.what();
       return SerializeResponse(ResponseFailureMessage(id, error, kApiVersion));
-    } catch (std::exception e) {
+    } catch (const std::exception& e) {
       json error;
       error["code"] =
           2.0;  // Make this more meaningful; Using an error registry?

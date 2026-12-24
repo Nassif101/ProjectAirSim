@@ -63,6 +63,7 @@ add_executable(
     gtest_pose_message.cpp
     gtest_kinematics_message.cpp
     gtest_rotor_message.cpp
+    gtest_service_manager.cpp
     gtest_service_method.cpp
     gtest_lidar.cpp
     gtest_gps.cpp
