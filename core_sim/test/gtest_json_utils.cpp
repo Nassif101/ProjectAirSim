@@ -326,6 +326,22 @@ TEST(JsonUtils, GetVector3) {
       json::type_error);
 }
 
+TEST(JsonUtils, PlacesAnOriginToTheCentimetre) {
+  // 0.0001 degrees are 11.118 m to the north and 7.516 m to the east there
+  const projectairsim::GeoPoint home(47.641468, -122.140165, 122.0f);
+  for (int i = 0; i < 10; ++i) {
+    const double latitude = home.latitude + i * 1e-5;
+    const double longitude = home.longitude + i * 1e-5;
+    const std::string place =
+        std::to_string(latitude) + " " + std::to_string(longitude) + " 125.5";
+    const auto transform = projectairsim::JsonUtils::GetTransform(
+        json{{"origin", {{"geo-point", place}}}}, "origin", home);
+    EXPECT_NEAR(transform.translation_.x(), i * 1.1118, 0.01) << place;
+    EXPECT_NEAR(transform.translation_.y(), i * 0.7516, 0.01) << place;
+    EXPECT_NEAR(transform.translation_.z(), -3.5, 0.001) << place;
+  }
+}
+
 TEST(JsonUtils, GetTransform) {
   // General description:
   // Verifies get transform for JsonUtils.
