@@ -210,6 +210,18 @@ TEST(ImuErrors, AreExactWithoutErrors) {
   }
 }
 
+TEST(ImuErrors, AreExactIfEverySettingIsZero) {
+  // General description:
+  // Verifies that this is a way to get a perfect IMU, although nothing can
+  // drift within 0 seconds.
+  ImuFlight flight(
+      Exact({{"accelerometer", {{"tau", 0}}}, {"gyroscope", {{"tau", 0}}}}));
+  for (const auto& reading : flight.Read(100)) {
+    EXPECT_EQ(reading.GetAngularVelocity(), Vector3::Zero());
+    EXPECT_NEAR((reading.GetLinearAcceleration() - kResting).norm(), 0, 1e-4f);
+  }
+}
+
 TEST(ImuErrors, StartWithDefinedValuesWithoutSettings) {
   // General description:
   // Verifies an IMU without an accelerometer or gyroscope section uses their
@@ -456,6 +468,8 @@ TEST(ImuErrors, RejectsImpossibleSettings) {
        {json{{"update-frequency", -1}}, json{{"update-latency", -0.1}},
         json{{"accelerometer", {{"turn-on-bias-sigma", -1.0}}}},
         json{{"gyroscope", {{"turn-on-bias-sigma", -1.0}}}},
+        json{{"accelerometer", {{"tau", 0}, {"bias-stability", 1.0}}}},
+        json{{"gyroscope", {{"tau", -1.0}, {"bias-stability", 1.0}}}},
         json{{"vibration", {{"accelerometer", -1.0}, {"motor-speed", 1.0}}}},
         json{{"vibration", {{"gyroscope", -1.0}, {"motor-speed", 1.0}}}},
         json{{"vibration", {{"accelerometer", 1.0}}}},
