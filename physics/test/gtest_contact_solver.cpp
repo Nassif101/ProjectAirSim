@@ -360,6 +360,42 @@ TEST_F(ContactSolver, GetsOutGently) {
 }
 
 // What is left of the depth could add up when a body is pushed again and again
+TEST_F(ContactSolver, GetsOutGentlyWhereItDoesNotFit) {
+  std::mt19937 random(3);
+  const auto any = [&] { return 2.0 * random() / random.max() - 1.0; };
+  SetSize({0.2, 0.25, 0.05});
+  for (int i = 0; i < 1000; ++i) {
+    // Two walls that are too close to each other
+    Place(Vector::Zero(),
+          Rotation(Eigen::AngleAxisd(any(), Vector::UnitZ()) *
+                   Eigen::AngleAxisd(any(), Vector::UnitX())),
+          Vector::Zero(), Vector::Zero());
+    std::vector<projectairsim::Contact> contacts;
+    for (double side : {-1.0, 1.0}) {
+      const Vector out = Vector(-side, 0.3 * any(), 0).normalized();
+      const double depth = 0.025 * (1 + any());
+      double deepest = 1e9;
+      for (const auto& corner : corners_)
+        deepest = std::min(deepest, out.dot(Attitude(state_) * corner));
+      for (const auto& corner : corners_) {
+        projectairsim::Contact contact;
+        contact.arm = Attitude(state_) * corner;
+        contact.normal = out;
+        contact.gap = out.dot(contact.arm) - deepest - depth;
+        contacts.push_back(contact);
+      }
+    }
+    const auto before = state_;
+    auto next = Free(Vector::Zero());
+    Solve(&contacts, &next);
+    for (const auto& corner : corners_) {
+      const Vector way = Position(next) + Attitude(next) * corner -
+                         Position(before) - Attitude(before) * corner;
+      ASSERT_LE(way.norm(), 1.01 * kStep) << "At most 1 m/s, case " << i;
+    }
+  }
+}
+
 TEST_F(ContactSolver, StaysOnlySlightlyInside) {
   SetSize({0.2, 0.2, 0.05});
   Place({0, 0, -0.0491}, Rotation::Identity(), {0, 0, 0}, {0, 0, 0});
@@ -425,12 +461,20 @@ TEST_F(ContactSolver, NeverGivesEnergy) {
     const double before = Energy(next);
     Solve(&contacts, &next);
     ASSERT_LE(Energy(next), before * (1 + 1e-5)) << "hit " << i;
+    const Vector move = Position(next) - Position(state_);
+    const Eigen::AngleAxisd turn(Attitude(next) * Attitude(state_).conjugate());
+    next.pose = state_.pose;  // the arms belong to the start of the step
     for (const auto& contact : contacts) {
       const double pressed = contact.impulse.dot(contact.normal);
       const double rubbed = (contact.impulse - pressed * contact.normal).norm();
       ASSERT_GE(pressed, -1e-9) << "Should never pull, hit " << i;
-      ASSERT_GE(SpeedAt(next, contact.arm).dot(contact.normal), -1e-3)
-          << "Should not go in, hit " << i;
+      const double gap = contact.normal.dot(
+          move + turn.angle() * turn.axis().cross(contact.arm));
+      ASSERT_GE(gap, -1e-6) << "Should not go in, hit " << i;
+      if (gap < projectairsim::kTouching) {
+        ASSERT_GE(SpeedAt(next, contact.arm).dot(contact.normal), -1e-3)
+            << "Should not go on, hit " << i;
+      }
       ASSERT_LE(rubbed, surface_.friction * pressed + 1e-6) << "hit " << i;
     }
   }

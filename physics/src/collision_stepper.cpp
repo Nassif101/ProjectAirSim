@@ -44,6 +44,35 @@ AlignedBox3d GetBox(const ConvexShape& shape) {
   return AlignedBox3d(box.min() - radius, box.max() + radius);
 }
 
+// The part of its angular acceleration that comes from a torque. The rest is
+// there because a body that spins turns its own axis.
+Vector3 GetTurnFromTorque(const BasePhysicsBody& body, const Kinematics& kin) {
+  const Vector3& spin = kin.twist.angular;
+  return kin.accels.angular +
+         body.GetInertiaInv() * spin.cross(body.GetInertia() * spin);
+}
+
+// How the spin changes during this time without a torque. The mean of the spins
+// before and after that keeps the energy.
+Vector3 GetOwnTurn(const BasePhysicsBody& body, const Vector3& spin,
+                   TimeSec dt_sec) {
+  const Matrix3d inertia = body.GetInertia().cast<double>();
+  const Matrix3d inertia_inv = body.GetInertiaInv().cast<double>();
+  const Vector3d start = spin.cast<double>();
+  // In parts in which it turns only a little
+  const int parts = 1 + static_cast<int>(4.0 * start.norm() * dt_sec);
+  Vector3d now = start;
+  for (int part = 0; part < parts; ++part) {
+    Vector3d next = now;
+    for (int i = 0; i < 6; ++i) {
+      const Vector3d mean = 0.5 * (now + next);
+      next = now - dt_sec / parts * inertia_inv * mean.cross(inertia * mean);
+    }
+    now = next;
+  }
+  return (now - start).cast<float>();
+}
+
 bool IsSamePose(const Pose& a, const Pose& b) {
   return a.position == b.position &&
          a.orientation.coeffs() == b.orientation.coeffs();
@@ -67,7 +96,9 @@ bool CollisionStepper::Step(const Obstacles& obstacles,
   const Kinematics free = *next;
   solutions_left_ = kMaxSolutions;
   if (!Advance(obstacles, body, cur, dt_sec, 0, next)) {
+    const Pose pose = next->pose;  // it may have got there in several parts
     *next = free;
+    next->pose = pose;
     return false;
   }
 
@@ -122,13 +153,17 @@ bool CollisionStepper::Advance(const Obstacles& obstacles,
   // edge. So this takes it in two halves.
   const TimeSec half_sec = 0.5f * dt_sec;
   const Vector3 more_speed = 0.5f * (free.twist.linear - cur.twist.linear);
-  const Vector3 more_spin = 0.5f * (free.twist.angular - cur.twist.angular);
+  const Vector3 more_spin =
+      0.5f * half_sec *
+      (GetTurnFromTorque(body, cur) + GetTurnFromTorque(body, free));
   Kinematics start = cur;
+  bool is_any_hit = false;
   for (int i = 0; i < 2; ++i) {
     *next = start;
     next->accels = free.accels;
     next->twist.linear += more_speed;
-    next->twist.angular += more_spin;
+    next->twist.angular +=
+        more_spin + GetOwnTurn(body, start.twist.angular, half_sec);
     next->pose.position += next->twist.linear * half_sec;
     const float angle = next->twist.angular.norm() * half_sec;
     if (angle > 0.0f) {
@@ -137,10 +172,11 @@ bool CollisionStepper::Advance(const Obstacles& obstacles,
            Quaternion(AngleAxis(angle, next->twist.angular.normalized())))
               .normalized();
     }
-    Advance(obstacles, body, start, half_sec, halvings + 1, next);
+    if (Advance(obstacles, body, start, half_sec, halvings + 1, next))
+      is_any_hit = true;
     start = *next;
   }
-  return true;
+  return is_any_hit;
 }
 
 void CollisionStepper::UpdateNeighbors(const Obstacles& obstacles,

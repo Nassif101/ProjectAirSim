@@ -96,11 +96,17 @@ class CollisionStepperTest : public ::testing::Test {
   void Fly(double seconds, const Vector3d& push = Vector3d::Zero()) {
     for (int i = 0; i < std::lround(seconds / step_sec_); ++i) {
       const Vector3d before = Place();
+      const Vector3d force =
+          body_.GetMass() * (push + Vector3d(0, 0, kGravity));
+      const double energy_before = Energy(), speed_before = Speed().norm();
       Step(push);
-      work_ += body_.GetMass() *
-               (push + Vector3d(0, 0, kGravity)).dot(Place() - before);
+      work_ += force.dot(Place() - before);
       least_room_ = std::min(least_room_, Room());
-      most_gain_ = std::max(most_gain_, Energy() - work_ - start_energy_);
+      // It is only known to a step when it hits something
+      const double most_work =
+          force.norm() * std::max(speed_before, Speed().norm()) * step_sec_;
+      most_gain_ = std::max({most_gain_, Energy() - work_ - start_energy_,
+                             Energy() - energy_before - most_work});
       most_speed_ = std::max(most_speed_, Speed().norm());
     }
   }
@@ -110,7 +116,13 @@ class CollisionStepperTest : public ::testing::Test {
     const float dt = static_cast<float>(step_sec_);
     Kinematics next = now_;
     next.accels.linear = (push + Vector3d(0, 0, kGravity)).cast<float>();
-    next.accels.angular = Vector3::Zero();
+    // The mean of both spins keeps the energy
+    const Vector3d spin = now_.twist.angular.cast<double>();
+    Vector3d next_spin = spin;
+    for (int i = 0; i < 40; ++i)
+      next_spin = spin + step_sec_ * TurnsItself(0.5 * (spin + next_spin));
+    next.twist.angular = next_spin.cast<float>();
+    next.accels.angular = TurnsItself(next_spin).cast<float>();
     next.contact_accel = Vector3::Zero();
     next.pose.position +=
         (now_.twist.linear + 0.5f * now_.accels.linear * dt) * dt;
@@ -127,6 +139,11 @@ class CollisionStepperTest : public ::testing::Test {
     now_ = next;
   }
 
+  // How a spin turns its own axis, as an acceleration
+  Vector3d TurnsItself(const Vector3d& spin) const {
+    const Eigen::Matrix3d inertia = body_.GetInertia().cast<double>();
+    return -inertia.inverse() * spin.cross(inertia * spin);
+  }
   // Between the vehicle and the nearest obstacle, 0 if it is in one
   double Room() {
     ConvexShape placed;
@@ -197,7 +214,7 @@ class CollisionStepperTest : public ::testing::Test {
   bool is_hit_ = false;
   double start_energy_ = 0.0;
   double work_ = 0.0;       // of the motors and gravity
-  double most_gain_ = 0.0;  // of energy that did not come from them
+  double most_gain_ = 0.0;  // of other energy, in a step or since the start
   double most_speed_ = 0.0;
   double least_room_ = 0.0;
 };
@@ -271,6 +288,41 @@ TEST_F(CollisionStepperTest, ComesToRestOnTheGround) {
     Fly(3.0);
     EXPECT_EQ(pose.position, now_.pose.position) << "Should stay there";
     EXPECT_EQ(pose.orientation.coeffs(), now_.pose.orientation.coeffs());
+  }
+}
+
+TEST_F(CollisionStepperTest, BouncesAsHighAsItShould) {
+  AddGround();
+  for (double step_sec : {0.001, 0.003, 0.01, 0.02}) {
+    for (double restitution : {0.1, 0.5, 0.8}) {
+      SCOPED_TRACE(testing::Message() << step_sec << " s, " << restitution);
+      step_sec_ = step_sec;
+      body_.SetRestitution(static_cast<float>(restitution));
+      Start({0, 0, -1.1});
+      while (Speed().z() >= 0.0) Fly(step_sec);
+      EXPECT_NEAR(Room(), kSkin, 1e-4) << "Should turn round at the ground";
+      const double fast = std::sqrt(2.0 * kGravity);  // after a fall of 1 m
+      EXPECT_NEAR(-Speed().z(), restitution * fast, 0.01 * fast);
+      ExpectNoEnergyWasAdded();
+    }
+  }
+}
+
+TEST_F(CollisionStepperTest, StopsToHopAtAnyStep) {
+  AddGround();
+  for (double step_sec : {0.001, 0.003, 0.01, 0.02}) {
+    SCOPED_TRACE(step_sec);
+    step_sec_ = step_sec;
+    body_.SetRestitution(0.9f);
+    Start({0, 0, -0.6}, Vector3d::Zero(), 0.02, 0.01);
+    Fly(8.0);
+    EXPECT_TRUE(StandsStill());
+    ExpectNoEnergyWasAdded();
+
+    body_.SetRestitution(1.0f);
+    Start({0, 0, -0.6}, Vector3d::Zero(), 0.02, 0.01);
+    Fly(8.0);
+    ExpectNoEnergyWasAdded();
   }
 }
 
@@ -453,6 +505,57 @@ TEST_F(CollisionStepperTest, CanBePushedIntoACorner) {
   EXPECT_LT(Place().z(), -9.0);
 }
 
+// Friction can hold it at any height there
+TEST_F(CollisionStepperTest, ComesToRestInANarrowGroove) {
+  for (double side : {-1.0, 1.0}) {
+    const Vector3d up(0, 0.13 * side, -1), out(0, side, 0.13);
+    std::vector<Vector3d> wall;
+    for (double x : {-9.0, 9.0})
+      for (double u : {-1.0, 9.0})
+        for (double o : {0.0, 1.0})
+          wall.push_back(x * Vector3d::UnitX() + u * up + o * out);
+    Add(wall, 0.0);
+  }
+  std::mt19937 random(2);
+  const auto any = [&] { return 2.0 * random() / random.max() - 1.0; };
+  for (int i = 0; i < 40; ++i) {
+    SCOPED_TRACE(i);
+    const double roll = 3 * any(), pitch = any(), yaw = 3 * any();
+    const Vector3d spin(5 * any(), 0, 5 * any());
+    Start({0, 0, -5}, {any(), 0, 3}, roll, pitch, yaw, spin);
+    Fly(5.0);
+    ExpectNothingWasEntered();
+    ExpectNoEnergyWasAdded();
+    if (StandsStill()) continue;
+    // Held at two corners it can turn on, like a wheel on its axle
+    ASSERT_EQ(stepper_.GetTouches().size(), 2u);
+    const Vector3d axle =
+        (stepper_.GetTouches()[1].place - stepper_.GetTouches()[0].place)
+            .normalized();
+    const Vector3d turning =
+        (now_.pose.orientation * now_.twist.angular).cast<double>();
+    EXPECT_LT(turning.cross(axle).norm(), 0.02 * turning.norm());
+  }
+}
+
+// It turns so fast that some steps are taken in several parts
+TEST_F(CollisionStepperTest, DoesNotSpeedUpAPoleThatSpins) {
+  AddGround();
+  SetVehicle({1.5, 0.025, 0.025}, 2.0);
+  body_.SetInertia(Vector3(0.00083f, 1.5f, 1.5f).asDiagonal());
+  std::mt19937 random(4);
+  const auto any = [&] { return 2.0 * random() / random.max() - 1.0; };
+  for (int i = 0; i < 100; ++i) {
+    SCOPED_TRACE(i);
+    const double roll = 3 * any(), pitch = any();
+    const Vector3d spin(200 * any(), 8 * any(), 8 * any());
+    Start({0, 0, -1.6}, {0, 0, 4}, roll, pitch, 0.0, spin);
+    Fly(1.5);
+    ExpectNothingWasEntered();
+    ExpectNoEnergyWasAdded();
+  }
+}
+
 TEST_F(CollisionStepperTest, CanStartInsideSomething) {
   // Deep in a house: it flies out as if nothing was there, but not in again
   AddBox({-5, -5, -10}, {5, 5, 0});
@@ -536,7 +639,7 @@ TEST_F(CollisionStepperTest, WorksForAllSizesAndSteps) {
   };
   for (const Vehicle& vehicle :
        {Vehicle{{0.04, 0.04, 0.01}, 0.03}, Vehicle{{0.25, 0.25, 0.1}, 1.5},
-        Vehicle{{4, 6, 1}, 1200.0}}) {
+        Vehicle{{4, 6, 1}, 1200.0}, Vehicle{{6, 8, 1.5}, 8000.0}}) {
     SetVehicle(vehicle.half, vehicle.mass);
     for (double step : {0.001, 0.003, 0.01, 0.02}) {
       SCOPED_TRACE(testing::Message()
@@ -546,7 +649,7 @@ TEST_F(CollisionStepperTest, WorksForAllSizesAndSteps) {
       Fly(5.0, {2, 0, -kGravity});
       Fly(12.0);
       ExpectNothingWasEntered();
-      EXPECT_LT(Speed().norm(), 1e-3);
+      EXPECT_TRUE(StandsStill());
       EXPECT_LT(Tilt(), 1e-4);
     }
   }
