@@ -608,6 +608,48 @@ TEST_F(CollisionStepperTest, DoesNotSpeedUpAPoleInAGroove) {
   }
 }
 
+TEST_F(CollisionStepperTest, NeverHangsInTheAir) {
+  // Thin and smooth poles with a mass that does not fit their shape turn so
+  // fast after a hit that no part of a step is short enough
+  std::mt19937 random(3);
+  const auto any = [&] { return 2.0 * random() / random.max() - 1.0; };
+  const auto vector = [&]() -> Vector3d {
+    const double x = any(), y = any();
+    return Vector3d(x, y, any());
+  };
+  AddGround();
+  AddBox({3.6, -20, -20}, {5, 20, 0});
+  const Vector3d half(2.8, 0.05, 0.05);
+  SetVehicle(half, 27);
+  body_.SetRestitution(0.1f);
+  body_.SetFriction(0.0f);
+  for (int i = 0; i < 80; ++i) {
+    SCOPED_TRACE(i);
+    const Vector3d wide = 27 * 0.3 * half.cwiseProduct(half);
+    const Vector3d inertia = Vector3d::Constant(wide.sum()) - wide;
+    const Eigen::Matrix3d turn =
+        Eigen::AngleAxisd(3 * any(), vector().normalized()).toRotationMatrix();
+    body_.SetInertia(
+        (turn * inertia.asDiagonal() * turn.transpose()).cast<float>());
+    const double roll = 3 * any(), pitch = 1.4 * any(), yaw = 3 * any();
+    const Vector3d velocity = 15 * vector();
+    Start({0, 0, -2.9}, velocity, roll, pitch, yaw, 10 * vector());
+    now_.accels.linear.z() = kGravity;
+    int hangs = 0;
+    for (int step = 0; step < 700 && hangs < 5; ++step) {
+      const Pose before = now_.pose;
+      Fly(step_sec_);
+      const bool moves =
+          now_.pose.position != before.position ||
+          now_.pose.orientation.coeffs() != before.orientation.coeffs();
+      hangs = moves || StandsStill() ? 0 : hangs + 1;
+    }
+    EXPECT_LT(hangs, 5) << "Hangs at a height of " << -Place().z();
+    ExpectNothingWasEntered();
+    ExpectNoEnergyWasAdded();
+  }
+}
+
 TEST_F(CollisionStepperTest, CanStartInsideSomething) {
   // Deep in a house: it flies out as if nothing was there, but not in again
   AddBox({-5, -5, -10}, {5, 5, 0});

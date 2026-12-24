@@ -147,9 +147,22 @@ bool CollisionStepper::Advance(const Obstacles& obstacles,
     if (contacts.size() == count_before) break;
   }
 
-  if (is_last) {  // It stays where it is, only its speed changes
-    next->pose = cur.pose;
+  if (is_last) {
     AddTouches(cur, contacts);
+    // It moves on without turning. Then no corner gets closer than the contacts
+    // tell, and it is pushed out, so it cannot hang there for ever.
+    Kinematics start = cur, moved = *next;
+    start.twist.angular = moved.twist.angular = Vector3::Zero();
+    if (SolveContacts(start, body.GetMassInv(), 1e-9f * body.GetInertiaInv(),
+                      ContactSurface(), dt_sec, &contacts, &moved)) {
+      next->twist.linear = moved.twist.linear;
+    } else {
+      moved.pose.position =
+          cur.pose.position + moved.twist.linear * static_cast<float>(dt_sec);
+    }
+    moved.pose.orientation = cur.pose.orientation;
+    next->pose =
+        IsWayFree(cur, moved, dt_sec, &contacts) ? moved.pose : cur.pose;
     return true;
   }
 
