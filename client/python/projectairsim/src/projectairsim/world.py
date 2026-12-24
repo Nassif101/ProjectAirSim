@@ -42,6 +42,7 @@ class World(object):
         delay_after_load_sec: int = 0,
         sim_config_path: str = "sim_config/",
         sim_instance_idx: int = -1,
+        attach: bool = False,
     ):
         """ProjectAirSim World Interface.
 
@@ -51,12 +52,18 @@ class World(object):
             delay_after_load_sec (int): Time in seconds to wait after the scene is loaded
             sim_config_path (string): Relative path to search for the scene_config
             sim_instance_idx (int): the instance index of the simulation (for distributed sim only)
+            attach (bool): Use the scene that is already running, for example because the
+                ROS bridge loaded it, instead of loading it again
         """
         self.client = client
         self.sim_config_path = sim_config_path
         self.sim_instance_idx = sim_instance_idx
         self.parent_topic = "/Sim/SceneBasicDrone"  # default-scene's ID
 
+        if attach and not scene_config_name:
+            raise ValueError(
+                "attach=True needs the scene config file of the running scene"
+            )
         self.sim_config = None
         self.home_geo_point = None
         if scene_config_name:
@@ -69,7 +76,10 @@ class World(object):
             self.scene_config_path = config_paths[0]
             self.robot_config_paths = config_paths[1]
             self.envactor_config_paths = config_paths[2]
-            self.load_scene(config_dict, delay_after_load_sec=delay_after_load_sec)
+            if attach:
+                self.attach_to_scene(config_dict)
+            else:
+                self.load_scene(config_dict, delay_after_load_sec=delay_after_load_sec)
         random.seed()
         self.import_ned_trajectory(
             "null_trajectory", [0, 1], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0]
@@ -1074,7 +1084,8 @@ class World(object):
         self.sim_config = scene_config_dict
         self.client.unsubscribe_all()
         scene_id = self.client.request(load_scene_req)
-        self.client.get_topic_info()  # get new scene's list of registered topic info
+        if self.client.socket_topics is not None:
+            self.client.get_topic_info()  # get new scene's list of registered topic info
         time.sleep(delay_after_load_sec)
         self.parent_topic = f"/Sim/{scene_id}"
         self.home_geo_point: Dict = scene_config_dict.get("home-geo-point", {})
@@ -1100,6 +1111,25 @@ class World(object):
             "Note: Any previous Drone object instances may no longer be valid."
         )
         return scene_id
+
+    def attach_to_scene(self, scene_config_dict: Dict):
+        """Uses a scene that is already running in the sim server
+
+        Args:
+            scene_config_dict (Dict): a Dict with all configuration info of that scene
+        """
+        self.sim_config = scene_config_dict
+        self.parent_topic = f"/Sim/{scene_config_dict['id']}"
+        self.home_geo_point = scene_config_dict.get("home-geo-point", {})
+        try:
+            self.get_sim_time()
+        except RuntimeError as err:
+            raise RuntimeError(
+                f"Cannot attach to the scene '{scene_config_dict['id']}', because "
+                "it is not running."
+            ) from err
+        if self.client.socket_topics is not None:
+            self.client.get_topic_info()
 
     def load_scene_objects_from_config(self, scene_objects: List[Dict]) -> List[str]:
         """Loads both sim-packaged objects or objects from file from the scene config to the scene
