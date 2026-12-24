@@ -55,6 +55,9 @@ struct ImuData {
 // even turn in a second (rad), so the motors' vibrations don't stay in step.
 constexpr float kPropellerWander = 2.0f;
 
+// How long the accelerometer feels a hit (s), see docs/sensors/imu.md
+constexpr float kHitTime = 0.01f;
+
 // How fast the bias drifts, per square root of a second
 static float GetBiasWalk(float bias_stability, float tau) {
   return bias_stability == 0.0f ? 0.0f : bias_stability / std::sqrt(tau);
@@ -91,7 +94,7 @@ class Imu::Impl : public SensorImpl {
  private:
   friend class Imu::Loader;
 
-  void AddMotion();
+  void AddMotion(TimeSec dt);
 
   void AddVibration(TimeSec dt);
 
@@ -128,6 +131,9 @@ class Imu::Impl : public SensorImpl {
     TimeSec time = 0;
     int steps = 0;
   } sum_;
+
+  // The change of speed by hits that the accelerometer has yet to feel
+  Vector3 unfelt_speed_ = Vector3::Zero();
 
   struct Motor {
     float speed = 0.0f;  // rad/s
@@ -222,6 +228,7 @@ void Imu::Impl::Initialize(const Kinematics& kinematics,
           .cwiseProduct(noise_.NextVector());
 
   sum_ = Sum();
+  unfelt_speed_ = Vector3::Zero();
   motors_.clear();
   has_reading_ = false;
   next_reading_time_ = 0;
@@ -247,7 +254,7 @@ void Imu::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
   std::lock_guard<std::mutex> lock(update_lock_);
 
   const TimeSec dt = sim_dt_nanos / 1.0e9;
-  AddMotion();
+  AddMotion(dt);
   AddVibration(dt);
   sum_.time += dt;
   sum_.steps++;
@@ -298,12 +305,24 @@ void Imu::Impl::SetMotorSpeeds(const std::vector<float>& motor_speeds) {
   }
 }
 
-void Imu::Impl::AddMotion() {
-  sum_.angular_velocity += ground_truth_.kinematics->twist.angular;
+void Imu::Impl::AddMotion(TimeSec dt) {
+  const auto& kinematics = *ground_truth_.kinematics;
+  Vector3 acceleration =
+      kinematics.accels.linear - ground_truth_.environment->env_info.gravity;
+
+  // The physics stops the robot within one step when it hits something. The
+  // accelerometer feels that for longer, because nothing is perfectly stiff.
+  if (dt > 0) {
+    const float step = static_cast<float>(dt);
+    unfelt_speed_ += step * kinematics.contact_accel;
+    const Vector3 felt = (1 - std::exp(-step / kHitTime)) * unfelt_speed_;
+    unfelt_speed_ -= felt;
+    acceleration += felt / step;
+  }
+
+  sum_.angular_velocity += kinematics.twist.angular;
   sum_.linear_acceleration += PhysicsUtils::TransformVectorToBodyFrame(
-      ground_truth_.kinematics->accels.linear -
-          ground_truth_.environment->env_info.gravity,
-      ground_truth_.kinematics->pose.orientation);
+      acceleration, kinematics.pose.orientation);
 }
 
 // Each motor pushes once per turn sideways, because its propeller is never

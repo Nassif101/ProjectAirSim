@@ -3,8 +3,10 @@
 // MIT License. All rights reserved.
 // Tests for the errors of the IMU
 
+#include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core_sim/config_json.hpp"
@@ -294,6 +296,37 @@ TEST(ImuErrors, KeepsStepWithTheSimulation) {
     last = time;
   }
   EXPECT_EQ(last, 19990 * 3 * kMillisecond);
+}
+
+TEST(ImuErrors, FeelsWhenTheRobotHitsSomething) {
+  // General description:
+  // Verifies the IMU feels a landing at 0.7 m/s. Nothing is perfectly stiff, so
+  // it is a push over some milliseconds, however long a step of the physics is.
+  // Slow readings don't miss a part of it.
+  for (const auto& [frequency, step] :
+       {std::pair(0.0, kMillisecond), std::pair(0.0, 3 * kMillisecond),
+        std::pair(100.0, kMillisecond)}) {
+    SCOPED_TRACE(std::to_string(frequency) + " Hz, step of " +
+                 std::to_string(step) + " ns");
+    ImuFlight flight(Exact({{"update-frequency", frequency}}), "IMU1",
+                     "/Drone1", step);
+    flight.Read(20);
+    flight.kinematics.contact_accel = Vector3(0.0f, 0.0f, -0.7e9f / step);
+    auto readings = flight.Read(1);
+    flight.kinematics.contact_accel = Vector3::Zero();
+    for (const auto& reading : flight.Read(100)) readings.push_back(reading);
+
+    const auto felt = Accelerations(readings);
+    float speed = 0.0f, hardest = 0.0f;
+    for (const auto& push : felt) {
+      speed -= push.z() * step * 1e-9f;
+      hardest = std::max(hardest, -push.z());
+    }
+    EXPECT_NEAR(speed, 0.7f, 0.001f);
+    EXPECT_GT(hardest, 3 * 9.81f);
+    EXPECT_LT(hardest, 8 * 9.81f);
+    EXPECT_NEAR(felt.back().norm(), 0.0f, 0.01f) << "Should be over";
+  }
 }
 
 TEST(ImuErrors, NoiseGetsSmallerWithLongerReadings) {

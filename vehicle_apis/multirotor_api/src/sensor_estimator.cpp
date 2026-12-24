@@ -185,13 +185,13 @@ void SensorEstimator::Update(const Kinematics& truth) {
   WriteEstimate(false);
 }
 
-// The physics stops a robot within one step when it touches the ground or hits
-// something, and on the ground it also makes it level at once. The simulated
-// IMU does not feel that, but a real one would.
+// The physics makes a robot level at once when it touches the ground. The
+// simulated IMU does not feel that, but a real one would. Some physics also
+// stop it without telling what the IMU feels then (contact_accel).
 void SensorEstimator::AddUnfeltMotion(const Kinematics& truth) {
   const float dt = step_ * 1e-9f;
-  const Vector3 change =
-      truth.twist.linear - last_truth_.twist.linear - truth.accels.linear * dt;
+  const Vector3 change = truth.twist.linear - last_truth_.twist.linear -
+                         (truth.accels.linear + truth.contact_accel) * dt;
   const Rotation felt =
       last_truth_.pose.orientation.cast<double>() *
       ToRotation(truth.twist.angular.cast<double>() * static_cast<double>(dt));

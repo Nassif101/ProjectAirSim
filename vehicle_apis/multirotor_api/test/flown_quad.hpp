@@ -97,6 +97,8 @@ class QuadBody {
 
     const Vector3 lift(0, 0, -thrust);
     auto& velocity = state.twist.linear;
+    const Vector3 last_velocity = velocity;
+    state.contact_accel = Vector3::Zero();
     state.accels.linear =
         (attitude * lift - kDrag * (velocity - wind)) / kMass +
         Vector3(0, 0, kGravity);
@@ -112,12 +114,14 @@ class QuadBody {
       attitude = microsoft::projectairsim::TransformUtils::ToQuaternion(
           0, 0, Heading());
       velocity = spin = state.accels.linear = Vector3::Zero();
+      if (tells_hits) state.contact_accel = -last_velocity / kStep;
     }
   }
 
   microsoft::projectairsim::Kinematics state;
   Vector3 wind = Vector3::Zero();
   bool held = false;     // true: something stops it from moving
+  bool tells_hits = true;  // false: like physics that don't report them
   float turning = 1;     // how strongly it turns compared with the sample drone
   float strength = 1;    // the same for its rotors
   float rotor_drag = 0;  // N for each m/s of a rotor sideways, at full power

@@ -78,7 +78,7 @@ The IMU must also be fast enough.  With an `update-frequency` below about 100 Hz
 
 Gains that work with the exact state can still be too nervous, above all those that react to changes (`..._D`).  The example tiltrotor needs `MC_YAWRATE_D` set to 0, or the vibration makes it climb away.  Many example drones have an IMU with an `angle-random-walk` of 0.0123, which makes them tremble.  Real ones have 0.0001 to 0.0005.
 
-The estimate comes from an error-state Kalman filter, as in PX4 and ArduPilot.  It only gets the true state at the start, after `set_pose()`, and for what a real IMU feels but the simulated one does not: touchdowns, collisions, and that the drone stands still.
+The estimate comes from an error-state Kalman filter, as in PX4 and ArduPilot.  It only gets the true state at the start, after `set_pose()`, and for what a real IMU feels but the simulated one does not: that the drone becomes level when it touches the ground, and that it stands still.
 
 ## Commanding lean, turn rates, or motors
 

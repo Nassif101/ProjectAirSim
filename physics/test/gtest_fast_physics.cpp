@@ -3,6 +3,9 @@
 
 // MIT License. All rights reserved.
 
+#include <algorithm>
+#include <memory>
+
 #include "core_sim/actor.hpp"
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/simulator.hpp"
@@ -1156,6 +1159,91 @@ TEST(FastPhysicsModel, StepPhysicsBody) {
       EXPECT_NE(kin_robot.twist.linear.z(), vel_linear_z_robot);
     }
   }
+}
+
+// What an accelerometer feels must add up to the change of speed, also when the
+// ground or a wall stops the vehicle. Otherwise a flight controller believes
+// that it is still moving.
+class FeltAcceleration : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    simulator_.LoadSceneWithJSON(physics_test_config);
+    robot_ = dynamic_cast<projectairsim::Robot*>(
+        &simulator_.GetScene().GetActors()[0].get());
+    body_ = std::make_shared<projectairsim::TestFastPhysicsBody>(*robot_);
+  }
+
+  // One step with this push from the motors (a share of the weight). Something
+  // with this normal is in the way behind the given place.
+  void Step(float thrust, const projectairsim::Vector3& normal,
+            const projectairsim::Vector3& place) {
+    const auto& position = robot_->GetKinematics().pose.position;
+    const float depth = normal.dot(place - position);
+    robot_->UpdateCollisionInfo(projectairsim::CollisionInfo(
+        depth > 0, normal, position, position, depth, 0, "obj", 0));
+    body_->SetExternalWrench(projectairsim::Wrench(
+        projectairsim::Vector3(0, 0, -thrust * body_->GetMass() * kGravity),
+        projectairsim::Vector3::Zero()));
+    model_.StepPhysicsBody(kStep, body_);
+
+    const auto& kinematics = robot_->GetKinematics();
+    felt_ += (kinematics.accels.linear + kinematics.contact_accel) * kStepSec;
+    hardest_ = std::max(hardest_, kinematics.contact_accel.norm());
+  }
+
+  projectairsim::Vector3 Speed() const {
+    return robot_->GetKinematics().twist.linear;
+  }
+
+  static constexpr TimeNano kStep = 3000000;
+  static constexpr float kStepSec = 0.003f;
+  static constexpr float kGravity = projectairsim::EarthUtils::kGravity;
+
+  projectairsim::Simulator simulator_;
+  projectairsim::Robot* robot_ = nullptr;
+  std::shared_ptr<projectairsim::TestFastPhysicsBody> body_;
+  projectairsim::FastPhysicsModel model_;
+  projectairsim::Vector3 felt_ = projectairsim::Vector3::Zero();
+  float hardest_ = 0.0f;  // the strongest acceleration from hitting something
+};
+
+TEST_F(FeltAcceleration, AddsUpWhenLanding) {
+  const projectairsim::Vector3 up(0, 0, -1), ground(0, 0, -3.8f);
+
+  Step(0.5f, up, ground);
+  for (int i = 0; i < 1000 && Speed().z() > 0.0f; ++i) {
+    ASSERT_NEAR(felt_.z(), Speed().z(), 0.01f) << "Should feel the fall";
+    Step(0.5f, up, ground);
+  }
+  EXPECT_FLOAT_EQ(Speed().z(), 0.0f);
+  EXPECT_NEAR(felt_.z(), 0.0f, 1e-3f) << "Should feel the landing";
+
+  // The motors nearly lift the vehicle, so it hops a little.
+  for (int hop = 0; hop < 100; ++hop) {
+    for (int i = 0; i < 5; ++i) Step(1.1f, up, ground);
+    for (int i = 0; i < 20; ++i) Step(0.8f, up, ground);
+    EXPECT_FLOAT_EQ(Speed().z(), 0.0f) << "Should be back on the ground";
+  }
+  EXPECT_NEAR(felt_.z(), 0.0f, 1e-2f) << "Should feel every hop";
+
+  hardest_ = 0.0f;
+  for (int i = 0; i < 10; ++i) Step(0.8f, up, ground);
+  EXPECT_EQ(hardest_, 0.0f) << "Should feel only gravity when standing still";
+}
+
+TEST_F(FeltAcceleration, AddsUpWhenHittingAWall) {
+  auto kinematics = robot_->GetKinematics();
+  kinematics.twist.linear = projectairsim::Vector3(5, 0, 0);
+  robot_->UpdateKinematics(kinematics);
+  felt_ = kinematics.twist.linear;
+
+  for (int i = 0; i < 300; ++i) {
+    Step(1.0f, projectairsim::Vector3(-1, 0, 0),
+         projectairsim::Vector3(1, 0, 0));
+  }
+  EXPECT_GT(hardest_, 0.0f) << "Should reach the wall";
+  EXPECT_LT(Speed().x(), 0.5f);
+  EXPECT_NEAR(felt_.x(), Speed().x(), 0.02f);
 }
 
 // TODO TEST(FastPhysicsModel, SetWrenchesOnPhysicsBody) {}
