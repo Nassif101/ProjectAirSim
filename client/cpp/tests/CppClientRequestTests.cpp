@@ -14,6 +14,7 @@
 #include <ProjectAirSimMessage/request_message.hpp>
 #include <ProjectAirSimMessage/response_message.hpp>
 #include <chrono>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <memory>
@@ -79,13 +80,12 @@ class TestServer {
   }
 
   void Answer(Request& request, const std::string& result) {
-    const std::string text = microsoft::projectairsim::ResponseMessage(
-                                 0, result, asc::kClientAPIVersion)
-                                 .Serialize();
-    nng_msg* data = nullptr;
-    nng_msg_alloc(&data, 0);
-    nng_msg_append(data, text.data(), text.size());
-    if (nng_ctx_sendmsg(request.context, data, 0) != 0) nng_msg_free(data);
+    Send(request, {0, result, asc::kClientAPIVersion});
+  }
+
+  // As the simulator does while it loads a scene
+  void Refuse(Request& request) {
+    Send(request, {0, 1, "try again", asc::kClientAPIVersion});
   }
 
   void SetTopic(const std::string& path) {
@@ -94,6 +94,15 @@ class TestServer {
   }
 
  private:
+  static void Send(Request& request,
+                   microsoft::projectairsim::ResponseMessage message) {
+    const std::string text = message.Serialize();
+    nng_msg* data = nullptr;
+    nng_msg_alloc(&data, 0);
+    nng_msg_append(data, text.data(), text.size());
+    if (nng_ctx_sendmsg(request.context, data, 0) != 0) nng_msg_free(data);
+  }
+
   // As in the simulator, the client only gets the list when it asks for it
   void ServeTopicList() {
     void* data = nullptr;
@@ -268,6 +277,75 @@ bool TestDisconnectDuringARequest() {
                 "Disconnecting should end a request");
 }
 
+// Runs a function in another thread. Returns false if that takes too long.
+bool EndsInTime(std::function<void()> function) {
+  auto end = std::make_shared<std::promise<void>>();
+  auto future = end->get_future();
+  std::thread([function, end]() {
+    function();
+    end->set_value();
+  }).detach();
+  return future.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+}
+
+// A cancel also has to end a request that is just being sent.
+bool TestCancelRequestsThatJustStarted() {
+  Connection connection;
+  if (!Expect(connection.is_ready, "Should connect to the server"))
+    return false;
+  int missed = 0;
+  for (int i = 0; i < 3000; ++i) {
+    auto request = connection.client.RequestAsync("Move", json::object());
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start <
+           std::chrono::microseconds(i % 150)) {
+    }
+    connection.client.CancelAllRequests();
+    if (!request.FIsDone()) ++missed;
+  }
+  return Expect(missed == 0, "CancelAllRequests should end all requests, but " +
+                                 std::to_string(missed) + " went on");
+}
+
+// A program can end while the simulator loads a scene and refuses everything.
+bool TestDisconnectFromABusyServer() {
+  TestServer server;
+  auto* client = new asc::Client();
+  if (!Expect(client->Connect("127.0.0.1", kPortTopics, kPortServices) ==
+                  asc::Status::OK,
+              "Should connect to the server"))
+    return false;
+  client->Subscribe("/Sim/FirstScene/clock",
+                    [](const std::string&, const std::string&) {});
+  std::thread refusing([&server]() { server.Refuse(*server.Receive()); });
+  const bool ok = Expect(EndsInTime([client]() {
+                           client->Disconnect();
+                           delete client;
+                         }),
+                         "Disconnecting from a busy server should end");
+  refusing.join();
+  return ok;
+}
+
+// If the simulator does not load a scene, the one from before goes on.
+bool TestTopicsAfterARefusedScene() {
+  Connection connection;
+  if (!Expect(connection.is_ready, "Should connect to the server"))
+    return false;
+  auto& [server, client, is_ready] = connection;
+
+  auto* p_client = &client;
+  auto load = std::async(std::launch::async, [p_client]() {
+    asc::Message answer;
+    p_client->RequestLoadScene("{}", &answer);
+  });
+  server.Refuse(*server.Receive());
+  load.wait();
+  return Expect(client.GetTopicInfo() ==
+                    std::vector<std::string>{"/Sim/FirstScene/clock"},
+                "The client should still know the topics after a refusal");
+}
+
 // Another program may load a scene while this one stays connected.
 bool TestTopicInfoIsUpToDate() {
   Connection connection;
@@ -293,6 +371,9 @@ int main() {
   failed += TestCancelAllRequests() ? 0 : 1;
   failed += TestCancelOneRequest() ? 0 : 1;
   failed += TestDisconnectDuringARequest() ? 0 : 1;
+  failed += TestCancelRequestsThatJustStarted() ? 0 : 1;
+  failed += TestTopicsAfterARefusedScene() ? 0 : 1;
+  failed += TestDisconnectFromABusyServer() ? 0 : 1;
   failed += TestTopicInfoIsUpToDate() ? 0 : 1;
   if (failed != 0) {
     std::cerr << "[FAIL] " << failed << " test(s) failed" << std::endl;

@@ -9,6 +9,7 @@
 #include <ProjectAirSimMessage/response_message.hpp>
 #include <atomic>
 #include <chrono>
+#include <set>
 #include <sstream>
 #include <string>
 #include <unordered_set>
@@ -300,7 +301,9 @@ class Client::Impl {
   std::string GetUrl(const char* address, unsigned int port);
   static void OnResponse(void* psent_request);
   void RequestSendingThreadProc(void);
-  Status SendRequest(const std::string& str_method,
+  RequestID BeginSending(void);
+  void EndSending(RequestID request_id);
+  Status SendRequest(RequestID request_id, const std::string& str_method,
                      const nlohmann::json& json_parameters,
                      internal::TAsyncResultProvider<Message>* parp = nullptr);
 
@@ -320,12 +323,13 @@ class Client::Impl {
   std::condition_variable
       cv_sent_request_;  // Condition variable to signal when a request is
                          // removed from uset_psent_request_
-  bool is_connected_;    // We're connected to a client
+  std::atomic<bool> is_connected_;  // We're connected to a server
   ListPendingRequestEntry
       list_pending_request_entry_;  // List of pending requests to the server
   std::mutex
       mutex_message_queues_;  // Access guard to list_pending_request_entry_
-  std::mutex mutex_sent_requests_;  // Access guard to uset_psent_request_
+  std::mutex mutex_sent_requests_;  // Access guard to uset_psent_request_ and
+                                    // set_request_id_sending_
   nngi::nng_socket nng_socket_services_;  // NNG socket to Project AirSim server
                                           // services interface
   nngi::nng_socket nng_socket_topics_;    // NNG socket to Project AirSim server
@@ -341,6 +345,8 @@ class Client::Impl {
       um_str_vecpsubscription_token_;  // Mapping from topic name to
                                        // subscription tokens
   USetPSentRequest uset_psent_request_;  // Requests waiting for a response
+  std::set<RequestID> set_request_id_sending_;  // Requests that left the queue
+                                                // but are not sent yet
 };                                       // class Client::Impl
 
 ASC_DECL Client::Client(void) noexcept : pclient_impl_(new Impl()) {}
@@ -469,7 +475,9 @@ void Client::Impl::CancelAllRequests(void) noexcept {
     std::unique_lock ul(mutex_sent_requests_);
     const RequestID request_id_end = request_id_next_;
     auto cancel_sent_requests = [this, request_id_end]() {
-      bool found = false;
+      // One that is just being sent can only be canceled in a moment
+      bool found = !set_request_id_sending_.empty() &&
+                   *set_request_id_sending_.begin() < request_id_end;
 
       for (auto* psent_request : uset_psent_request_) {
         if (psent_request->request_id < request_id_end) {
@@ -663,13 +671,13 @@ Status Client::Impl::RequestLoadScene(const std::string& str_scene_config,
                            // we're about to replace
   topics_.StopReceiving();  // Stop topics processing and reset everything
 
-  if ((status = Request("/Sim/LoadScene", json_params,
-                        pmessage_response_out)) == Status::OK) {
-    ResponseMessage rm;
+  status = Request("/Sim/LoadScene", json_params, pmessage_response_out);
 
-    rm.Deserialize(*pmessage_response_out);
-    if (rm.GetErrorCode() == 0)
-      status = topics_.StartReceiving();  // Start topics processing
+  // Start topics processing.  If the new scene was refused, the one from before
+  // goes on.
+  if (is_connected_) {
+    const Status status_topics = topics_.StartReceiving();
+    if (status == Status::OK) status = status_topics;
   }
 
   return (status);
@@ -740,14 +748,33 @@ TAsyncResult<Message> Client::Impl::RequestPriorityAsync(
   Status status;
 
   // Send request directly, jumping the line
-  if ((status = SendRequest(str_method, json_parameters, parp)) != Status::OK)
+  if ((status = SendRequest(BeginSending(), str_method, json_parameters,
+                            parp)) != Status::OK)
     parp->SetDone(status);
 
   return (ar);
 }
 
+// CancelAllRequests() can only end a request once it is sent.  Between
+// BeginSending() and EndSending() it waits for that.
+Client::Impl::RequestID Client::Impl::BeginSending(void) {
+  std::lock_guard lg(mutex_sent_requests_);
+  const RequestID request_id = request_id_next_++;
+
+  set_request_id_sending_.insert(request_id);
+  return (request_id);
+}
+
+void Client::Impl::EndSending(RequestID request_id) {
+  std::lock_guard lg(mutex_sent_requests_);
+
+  set_request_id_sending_.erase(request_id);
+  cv_sent_request_.notify_all();
+}
+
 void Client::Impl::RequestSendingThreadProc(void) {
   while (run_request_threads_) {
+    RequestID request_id = 0;
     json json_params;  // Method parameters
     internal::TAsyncResultProvider<Message>* pasyncresultprovider_message =
         nullptr;  // Pointer to async result provider to receive the result
@@ -770,6 +797,7 @@ void Client::Impl::RequestSendingThreadProc(void) {
                         // prevent entry from releasing it
 
           list_pending_request_entry_.pop_front();
+          request_id = BeginSending();
           break;
         }
 
@@ -784,6 +812,7 @@ void Client::Impl::RequestSendingThreadProc(void) {
     if (!run_request_threads_) {
       // If we retrieved a pending request already, cancel and release it
       if (pasyncresultprovider_message != nullptr) {
+        EndSending(request_id);
         pasyncresultprovider_message->SetDone(Status::Canceled);
         pasyncresultprovider_message->Release();
       }
@@ -793,13 +822,14 @@ void Client::Impl::RequestSendingThreadProc(void) {
     // If the request has been canceled, ignore it and go to the next
     if (!pasyncresultprovider_message->FIsCanceled()) {
       // Send the request to the server and queue entry to wait for response
-      Status status =
-          SendRequest(str_method, json_params, pasyncresultprovider_message);
+      Status status = SendRequest(request_id, str_method, json_params,
+                                  pasyncresultprovider_message);
 
       // If the send failed, complete the async result with the error
             if (status != Status::OK)
                 pasyncresultprovider_message->SetDone(status);
         } else {
+            EndSending(request_id);
             // Complete the async result so a caller blocked in Wait() is
             // released.
             pasyncresultprovider_message->SetDone(Status::Canceled);
@@ -850,13 +880,19 @@ void Client::Impl::OnResponse(void* pv_sent_request) {
 // only by the send process thread or by methods like CancelAllTasks() that
 // send requests outside the queue.
 Status Client::Impl::SendRequest(
-    const std::string& str_method, const nlohmann::json& json_parameters,
+    RequestID request_id, const std::string& str_method,
+    const nlohmann::json& json_parameters,
     internal::TAsyncResultProvider<Message>* parp) {
+  // Calls EndSending() on every way out
+  struct Sending {
+    ~Sending() { pimpl->EndSending(request_id); }
+    Impl* pimpl;
+    RequestID request_id;
+  } sending{this, request_id};
   nngi::nng_msg* pnng_msg = nullptr;
   int err = 0;
 
   try {
-    RequestID request_id = request_id_next_++;
     auto psent_request = std::make_unique<SentRequest>(this, request_id, parp);
     RequestMessage request_message(request_id, str_method, json_parameters,
                                    client::kClientAPIVersion);
@@ -973,9 +1009,11 @@ Status Client::Impl::Unsubscribe(const std::vector<std::string>& vec_topic_name,
         auto json_error = response_message.GetResult();
         std::string message = json_error["message"];
 
+        // Forget the subscriptions anyway.  Or closing the client would try
+        // again without a connection and wait forever.
         log.ErrorF("Failed to unsubscribe topics: error %d - %s", err,
                    message.c_str());
-        return (Status::RejectedByServer);
+        status = Status::RejectedByServer;
       }
     } catch (std::exception e) {
       log.ErrorF("Failed to unsubscribe topics--internal error: %s", e.what());
