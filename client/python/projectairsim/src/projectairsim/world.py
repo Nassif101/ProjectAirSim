@@ -60,6 +60,10 @@ class World(object):
         self.sim_instance_idx = sim_instance_idx
         self.parent_topic = "/Sim/SceneBasicDrone"  # default-scene's ID
 
+        if attach and not scene_config_name:
+            raise ValueError(
+                "attach=True needs the scene config file of the running scene"
+            )
         self.sim_config = None
         self.home_geo_point = None
         if scene_config_name:

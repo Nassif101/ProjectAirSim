@@ -140,6 +140,14 @@ class ProjectAirSimClient:
             self.topics[topic.path] = topic
         self.topic_info_updated = True
 
+    def __check_topics(self):
+        """Explains what is wrong if this client is only connected for requests"""
+        if self.socket_topics is None:
+            raise RuntimeError(
+                "This client has no connection for topics. Use connect() instead of "
+                "connect_services(), if no other program uses them."
+            )
+
     def subscribe(self, topic, callback, reliability=1.0):
         """Subscribes to a server topic
 
@@ -147,11 +155,7 @@ class ProjectAirSimClient:
             topic (str): the name of the topic
             callback (callable): function to call when data is received
         """
-        if self.socket_topics is None:
-            raise RuntimeError(
-                "This client cannot receive topics. Use connect() instead of "
-                "connect_services(), if no other program receives them."
-            )
+        self.__check_topics()
         # Lazily start the recv thread on first subscribe call
         if self.recv_topic_thread is None:
             self.socket_topics.recv_timeout = 100  # ms — bounded block for clean shutdown
@@ -177,6 +181,7 @@ class ProjectAirSimClient:
 
     def publish(self, topic, message):
         """Publishes a message to a given server topic"""
+        self.__check_topics()
         frame = self.__make_message_frame(topic, message)
         # self.socket_topics.send(frame)
         self.try_send(frame)
