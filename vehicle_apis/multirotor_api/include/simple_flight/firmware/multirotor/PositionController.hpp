@@ -106,6 +106,8 @@ class PositionController : public IAxisController,
 
   const GoalMode& GetGoalMode() const override { return velocity_mode_; }
 
+  bool MustLiftOff() const override { return goal_->MustLiftOff(); }
+
  private:
   unsigned int axis_;
   const IGoal* goal_;

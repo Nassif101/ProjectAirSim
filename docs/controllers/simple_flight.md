@@ -45,6 +45,7 @@ With `precise-control` a quadrotor or hexarotor flies as accurately as its rotor
 - A yaw rate of 0 means to keep the heading.
 - When commands stop, it brakes and stays where it comes to a stop.  `hover_async()` does the same.  If the last command was a position less than 1 m away, it still flies there.
 - After `set_pose()` it stays where it was put.
+- A move that starts on the ground first lifts off and then leans.
 - `go_home_async()` ends at take-off height above the home position, not on the ground.
 - After landing it reports the landed state, and its rotors idle until the next command.
 
