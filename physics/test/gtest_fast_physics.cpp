@@ -1466,6 +1466,23 @@ TEST_F(Obstacle, LetsAMovedVehicleFall) {
   }
 }
 
+TEST_F(Obstacle, GoesOnFromWhereAScriptPutsItDuringAStep) {
+  for (bool knows_obstacles : {true, false}) {
+    SCOPED_TRACE(knows_obstacles);
+    Start({0, 0, -5}, Vector3::Zero(), 0.0f, 0.0f, 0.0f);
+    if (knows_obstacles) MakeVehicle();
+    Fly(0.03f, Vector3::Zero());
+
+    body_->ReadRobotData();
+    const auto next_kinematics = robot_->GetKinematics();
+    Start({3, 0, -9}, {1, 0, 0}, 0.0f, 0.0f, 0.0f);
+    EXPECT_FALSE(body_->WriteRobotData(next_kinematics));
+    EXPECT_EQ(Place(), Vector3(3, 0, -9));
+    Fly(0.03f, Vector3::Zero());
+    EXPECT_LT((Place() - Vector3(3.03f, 0, -8.996f)).norm(), 0.002f);
+  }
+}
+
 // The motors can push it over the ground and lift it off
 TEST_F(Obstacle, StandsUntilTheMotorsMoveIt) {
   body_->SetFriction(0.5f);

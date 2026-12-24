@@ -47,10 +47,8 @@ class RobotContacts {
   bool Step(const BasePhysicsBody& body, const Kinematics& cur, TimeSec dt_sec,
             Kinematics* next);
 
-  // Where the robot is after a step. Before the next one this tells if somebody
-  // has put it somewhere else since then.
-  void SetLastPose(const Pose& pose);
-  bool IsMovedByOthers(const Pose& pose);
+  // To be called when somebody else has moved the robot
+  void Forget() { stepper_.Forget(); }
 
   // Tells the robot when it begins to touch an obstacle and when nothing
   // touches it any more
@@ -60,8 +58,6 @@ class RobotContacts {
   const Obstacles* obstacles_ = nullptr;
   CollisionStepper stepper_;
   std::map<int, TimeNano> touched_;  // which obstacles, and when the last time
-  Pose last_pose_;
-  bool has_last_pose_ = false;
 };
 
 }  // namespace projectairsim

@@ -586,6 +586,34 @@ TEST_F(AirplaneAmongObstacles, StartsWhereItWasPut) {
   }
 }
 
+TEST_F(AirplaneAmongObstacles, GoesOnFromWhereAScriptPutsIt) {
+  AddGround(0);
+  for (bool has_body : {true, false}) {
+    SCOPED_TRACE(has_body);
+    Load("c310", "constant", {0, 0, -100}, {50, 0, 0}, 0.0f, has_body);
+    Fly(0.03f);
+
+    // In the middle of a step
+    const Vector3 place(500, 20, -200);
+    body_->ReadRobotData();
+    const auto next_kinematics = robot_->GetKinematics();
+    robot_->UpdateKinematics(MakeKinematics(
+        place, projectairsim::Quaternion::Identity(), {40, 0, 0}));
+    EXPECT_FALSE(body_->WriteRobotData(next_kinematics));
+    EXPECT_EQ(Position(), place);
+    Step();
+    EXPECT_LT((Position() - place - Vector3(0.12f, 0, 0)).norm(), 0.002f);
+    EXPECT_LT((Velocity() - Vector3(40, 0, 0)).norm(), 0.1f);
+
+    // It stays there but gets another speed
+    auto kinematics = robot_->GetKinematics();
+    kinematics.twist.linear = Vector3(60, 0, 0);
+    robot_->UpdateKinematics(kinematics);
+    Step();
+    EXPECT_LT((Velocity() - Vector3(60, 0, 0)).norm(), 0.1f);
+  }
+}
+
 // The earth of JSBSim is round, but the world around the airplane is flat
 TEST_F(AirplaneAmongObstacles, StandsOnTheGroundFarAway) {
   AddGround(0);

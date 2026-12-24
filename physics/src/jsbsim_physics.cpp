@@ -405,7 +405,8 @@ void JSBSimPhysicsBody::CalculateExternalWrench() {
 }
 
 void JSBSimPhysicsBody::ReadRobotData() {
-  kinematics_ = sim_robot_.GetKinematics();
+  const uint64_t last_version = kinematics_version_;
+  kinematics_ = sim_robot_.GetKinematicsForStep(&kinematics_version_);
   collision_info_ = sim_robot_.GetCollisionInfoSnapshot();
   const auto& cur_env = sim_robot_.GetEnvironment();
   const auto& cur_env_info = cur_env.env_info;
@@ -413,15 +414,17 @@ void JSBSimPhysicsBody::ReadRobotData() {
   env_air_density_ = cur_env_info.air_density;
   env_wind_velocity_ = cur_env.wind_velocity;
 
-  // Goes on from where somebody has put it
-  if (contacts_.IsMovedByOthers(kinematics_.pose))
+  // Goes on from where somebody else has put it
+  if (kinematics_version_ != last_version) {
+    contacts_.Forget();
     SyncJSBSimStateToKinematics(kinematics_);
+  }
 }
 
-void JSBSimPhysicsBody::WriteRobotData(const Kinematics& kinematics,
-                                     TimeNano external_time_stamp) {
-  sim_robot_.UpdateKinematics(kinematics, external_time_stamp);
-  contacts_.SetLastPose(kinematics.pose);
+bool JSBSimPhysicsBody::WriteRobotData(const Kinematics& kinematics,
+                                       TimeNano external_time_stamp) {
+  return sim_robot_.UpdateKinematicsAfterStep(kinematics, external_time_stamp,
+                                              &kinematics_version_);
 }
 
 bool JSBSimPhysicsBody::IsStillGrounded() {
@@ -515,8 +518,7 @@ void JSBSimPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
     }
 
     // Step 4 - Save new kinematics to body's referenced sim robot
-    fp_body->WriteRobotData(next_kin);
-    if (fp_body->FindsObstacles())
+    if (fp_body->WriteRobotData(next_kin) && fp_body->FindsObstacles())
       fp_body->contacts_.Report(next_kin.pose.position, &fp_body->sim_robot_);
   }
 }

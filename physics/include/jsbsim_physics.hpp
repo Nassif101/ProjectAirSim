@@ -36,7 +36,9 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   void CalculateExternalWrench() override;
 
   void ReadRobotData();
-  void WriteRobotData(const Kinematics& kinematics,
+  // Returns false and changes nothing if somebody else has moved the robot
+  // since it was read
+  bool WriteRobotData(const Kinematics& kinematics,
                       TimeNano external_time_stamp = -1);
 
   bool IsStillGrounded();
@@ -77,6 +79,7 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
 
   const Obstacles* ground_ = nullptr;
   RobotContacts contacts_;                // which it finds itself if told to
+  uint64_t kinematics_version_ = 0;       // of the robot's, after the last step
   std::vector<Eigen::Vector3d> corners_;  // that others have told
   const JSBSimUprightGroundCallback* wheel_ground_ = nullptr;  // JSBSim owns it
   bool is_upright_ = true;

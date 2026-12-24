@@ -82,21 +82,6 @@ bool RobotContacts::SetObstacles(const Obstacles* obstacles,
   return true;
 }
 
-void RobotContacts::SetLastPose(const Pose& pose) {
-  last_pose_ = pose;
-  has_last_pose_ = true;
-}
-
-bool RobotContacts::IsMovedByOthers(const Pose& pose) {
-  if (!has_last_pose_ ||
-      (pose.position == last_pose_.position &&
-       pose.orientation.coeffs() == last_pose_.orientation.coeffs())) {
-    return false;
-  }
-  stepper_.Forget();
-  return true;
-}
-
 bool RobotContacts::Step(const BasePhysicsBody& body, const Kinematics& cur,
                          TimeSec dt_sec, Kinematics* next) {
   return stepper_.Step(*obstacles_, body, cur, dt_sec, next);

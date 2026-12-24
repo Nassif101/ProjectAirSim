@@ -180,6 +180,10 @@ class Robot::Impl : public ActorImpl {
   void UpdateActuators(const TimeNano sim_time, const TimeNano sim_dt_nanos);
   void UpdateKinematics(const Kinematics& kinematics,
                         TimeNano external_time_stamp = -1);
+  Kinematics GetKinematicsForStep(uint64_t* version);
+  bool UpdateKinematicsAfterStep(const Kinematics& kinematics,
+                                 TimeNano external_time_stamp,
+                                 uint64_t* version);
   void UpdateEnvironment(const TimeNano sim_dt_nanos = 0);
   void UpdateSensors(const TimeNano sim_time, const TimeNano sim_dt_nanos);
   void UpdateCameraPose(Camera* camera);
@@ -206,7 +210,12 @@ class Robot::Impl : public ActorImpl {
   std::vector<Link> links_;
   std::vector<Joint> joints_;
 
+  // The caller has locked update_lock_
+  void SetKinematics(const Kinematics& kinematics,
+                     TimeNano external_time_stamp);
+
   Kinematics kinematics_;
+  uint64_t kinematics_version_ = 0;  // goes up with every change
   Environment environment_;
   CollisionInfo collision_info_;
   Vector3 ext_force_ = Vector3::Zero();
@@ -582,6 +591,17 @@ void Robot::UpdateKinematics(const Kinematics& kinematics,
                              TimeNano external_time_stamp) {
   static_cast<Robot::Impl*>(pimpl_.get())
       ->UpdateKinematics(kinematics, external_time_stamp);
+}
+
+Kinematics Robot::GetKinematicsForStep(uint64_t* version) const {
+  return static_cast<Robot::Impl*>(pimpl_.get())->GetKinematicsForStep(version);
+}
+
+bool Robot::UpdateKinematicsAfterStep(const Kinematics& kinematics,
+                                      TimeNano external_time_stamp,
+                                      uint64_t* version) {
+  return static_cast<Robot::Impl*>(pimpl_.get())
+      ->UpdateKinematicsAfterStep(kinematics, external_time_stamp, version);
 }
 
 void Robot::UpdateEnvironment(const TimeNano sim_dt_nanos) {
@@ -1541,9 +1561,30 @@ void Robot::Impl::UpdateActuators(const TimeNano sim_time,
 void Robot::Impl::UpdateKinematics(const Kinematics& kinematics,
                                    TimeNano external_time_stamp) {
   std::lock_guard<std::mutex> lock(update_lock_);
+  SetKinematics(kinematics, external_time_stamp);
+}
 
+Kinematics Robot::Impl::GetKinematicsForStep(uint64_t* version) {
+  std::lock_guard<std::mutex> lock(update_lock_);
+  *version = kinematics_version_;
+  return kinematics_;
+}
+
+bool Robot::Impl::UpdateKinematicsAfterStep(const Kinematics& kinematics,
+                                            TimeNano external_time_stamp,
+                                            uint64_t* version) {
+  std::lock_guard<std::mutex> lock(update_lock_);
+  if (*version != kinematics_version_) return false;
+  SetKinematics(kinematics, external_time_stamp);
+  *version = kinematics_version_;
+  return true;
+}
+
+void Robot::Impl::SetKinematics(const Kinematics& kinematics,
+                                TimeNano external_time_stamp) {
   // Copy new kinematics to robot's kinematics_
   kinematics_ = kinematics;
+  ++kinematics_version_;
 
   TimeNano time_stamp = external_time_stamp == -1
                             ? SimClock::Get()->NowSimNanos()

@@ -264,7 +264,8 @@ FastPhysicsBody::InitializeLiftDragLinks(const std::vector<Link>& links) {
 }
 
 void FastPhysicsBody::ReadRobotData() {
-  kinematics_ = sim_robot_.GetKinematics();
+  const uint64_t last_version = kinematics_version_;
+  kinematics_ = sim_robot_.GetKinematicsForStep(&kinematics_version_);
   collision_info_ = sim_robot_.GetCollisionInfoSnapshot();
   ext_force_ = sim_robot_.GetExternalForce();
   const auto& cur_env = sim_robot_.GetEnvironment();
@@ -273,15 +274,17 @@ void FastPhysicsBody::ReadRobotData() {
   env_air_density_ = cur_env_info.air_density;
   env_wind_velocity_ = cur_env.GetWindVelocity();
 
-  // Nothing holds a vehicle that somebody has put somewhere else
-  if (FindsObstacles() && contacts_.IsMovedByOthers(kinematics_.pose))
+  // Nothing holds a vehicle that somebody else has moved
+  if (FindsObstacles() && kinematics_version_ != last_version) {
+    contacts_.Forget();
     is_grounded_ = false;
+  }
 }
 
-void FastPhysicsBody::WriteRobotData(const Kinematics& kinematics,
+bool FastPhysicsBody::WriteRobotData(const Kinematics& kinematics,
                                      TimeNano external_time_stamp) {
-  sim_robot_.UpdateKinematics(kinematics, external_time_stamp);
-  contacts_.SetLastPose(kinematics.pose);
+  return sim_robot_.UpdateKinematicsAfterStep(kinematics, external_time_stamp,
+                                              &kinematics_version_);
 }
 
 bool FastPhysicsBody::IsStillGrounded() {
@@ -344,7 +347,7 @@ bool FastPhysicsBody::SetObstacles(const Obstacles* obstacles,
   const auto propellers = GetPropellerCorners(sim_robot_);
   corners.insert(corners.end(), propellers.begin(), propellers.end());
   if (!contacts_.SetObstacles(obstacles, corners)) return false;
-  contacts_.SetLastPose(sim_robot_.GetKinematics().pose);
+  sim_robot_.GetKinematicsForStep(&kinematics_version_);
   friction_ = GetContactFriction(sim_robot_);
   return true;
 }
@@ -439,8 +442,7 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
     }
 
     // Step 4 - Save new kinematics to body's referenced sim robot
-    fp_body->WriteRobotData(next_kin);
-    if (fp_body->FindsObstacles())
+    if (fp_body->WriteRobotData(next_kin) && fp_body->FindsObstacles())
       fp_body->contacts_.Report(next_kin.pose.position, &fp_body->sim_robot_);
   }
 }

@@ -801,6 +801,38 @@ TEST(Robot, JSBSimDtRejectsInvalidValues) {
   }
 }
 
+// The physics works on the next step all the time, also when a script comes
+TEST(Robot, StaysWhereAScriptPutsItDuringAStep) {
+  auto robot = projectairsim::Scene::MakeRobot("moved_robot");
+  json config{{"physics-type", "non-physics"},
+              {"links", {{{"name", "Frame"}}}}};
+  projectairsim::Scene::LoadRobot(robot, config);
+  const auto at = [](float x) {
+    projectairsim::Kinematics kinematics;
+    kinematics.pose.position = projectairsim::Vector3(x, 0, 0);
+    return kinematics;
+  };
+  uint64_t version = 0;
+  const auto get_x = [&] {
+    return robot.GetKinematicsForStep(&version).pose.position.x();
+  };
+
+  robot.UpdateKinematics(at(1));
+  EXPECT_EQ(get_x(), 1);
+  EXPECT_TRUE(robot.UpdateKinematicsAfterStep(at(2), 100, &version));
+  EXPECT_TRUE(robot.UpdateKinematicsAfterStep(at(3), 200, &version));
+  const uint64_t version_after_step = version;
+  EXPECT_EQ(get_x(), 3);
+  EXPECT_EQ(version, version_after_step) << "Nobody else has moved it";
+
+  robot.UpdateKinematics(at(100));
+  EXPECT_FALSE(robot.UpdateKinematicsAfterStep(at(4), 300, &version));
+  EXPECT_EQ(get_x(), 100);
+  EXPECT_NE(version, version_after_step);
+  EXPECT_TRUE(robot.UpdateKinematicsAfterStep(at(101), 400, &version));
+  EXPECT_EQ(get_x(), 101);
+}
+
 TEST(Robot, LateTickAndHostCallbacksDoNotPublishAfterEndUpdate) {
   std::atomic<int> errors{0};
   projectairsim::Logger logger(

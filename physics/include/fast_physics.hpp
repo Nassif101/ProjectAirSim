@@ -43,7 +43,9 @@ class FastPhysicsBody : public BasePhysicsBody {
       const std::vector<Link>& links);
 
   void ReadRobotData();
-  void WriteRobotData(const Kinematics& kinematics,
+  // Returns false and changes nothing if somebody else has moved the robot
+  // since it was read
+  bool WriteRobotData(const Kinematics& kinematics,
                       TimeNano external_time_stamp = -1);
 
   bool IsStillGrounded();
@@ -101,6 +103,7 @@ class FastPhysicsBody : public BasePhysicsBody {
   std::vector<ExternalWrenchEntry> external_wrench_entries_;
 
   RobotContacts contacts_;  // if it finds obstacles itself
+  uint64_t kinematics_version_ = 0;  // of the robot's, after the last step
 
   CollisionInfo collision_info_;
 

@@ -159,6 +159,15 @@ class Robot : public Actor {
   // external components like the physics model or API calls?
   void UpdateKinematics(const Kinematics& kinematics,
                         TimeNano external_time_stamp = -1);
+  // For the physics, because a script can move the robot at any time, also
+  // while a step is being calculated. The first one tells the state where the
+  // step begins and its version. The second one takes the result and tells its
+  // version. But it returns false and does nothing if somebody has changed the
+  // state since then.
+  Kinematics GetKinematicsForStep(uint64_t* version) const;
+  bool UpdateKinematicsAfterStep(const Kinematics& kinematics,
+                                 TimeNano external_time_stamp,
+                                 uint64_t* version);
   // Pass the time since the last update to move the gusts on.
   void UpdateEnvironment(const TimeNano sim_dt_nanos = 0);
   void UpdateSensors(const TimeNano sim_time, const TimeNano sim_dt_nanos);
