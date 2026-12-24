@@ -24,6 +24,8 @@ struct Contact {
   Eigen::Vector3d impulse = Eigen::Vector3d::Zero();
 };
 
+constexpr double kTouching = 1e-4;  // m, a smaller gap counts as none
+
 // How a body bounces off obstacles and rubs along them
 struct ContactSurface {
   float restitution = 0.0f;  // 1 to come back as fast as it hit, 0 to stop

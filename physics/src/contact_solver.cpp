@@ -16,12 +16,11 @@ using Matrix6 = Eigen::Matrix<double, 6, 6>;
 using Vector2 = Eigen::Vector2d;
 using Vector = Eigen::Vector3d;
 
-constexpr double kTouching = 1e-4;      // m, a smaller gap counts as none
 constexpr double kBounceSpeed = 0.3;    // m/s, slower hits do not bounce
-constexpr double kAllowedDepth = 1e-3;  // m, a body may stay this deep inside
+constexpr double kAllowedDepth = 3e-4;  // m, a body may stay this deep inside
 constexpr double kRecovery = 0.2;       // of the depth beyond that, per step
 constexpr double kMaxRecoverySpeed = 1.0;  // m/s
-constexpr double kStill = 1e-6;            // m/s
+constexpr double kStill = 1e-5;            // m/s
 
 // How the body moves and turns: six numbers, scaled so that its mass and its
 // inertia are 1 in every direction. Then one vector per place and direction
@@ -276,6 +275,7 @@ bool SolveContacts(const Kinematics& cur, float mass_inv,
                    const Matrix3x3& inertia_inv, const ContactSurface& surface,
                    TimeSec dt_sec, std::vector<Contact>* contacts,
                    Kinematics* next) {
+  if (contacts->empty()) return false;
   const double dt = dt_sec;
   const Eigen::Quaterniond attitude =
       cur.pose.orientation.cast<double>().normalized();

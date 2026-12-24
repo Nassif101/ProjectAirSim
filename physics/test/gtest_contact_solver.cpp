@@ -168,6 +168,13 @@ TEST_F(ContactSolver, LeavesAFreeStepAlone) {
     EXPECT_EQ(next.accels.linear, free.accels.linear);
     EXPECT_EQ(next.contact_accel, projectairsim::Vector3::Zero());
   }
+
+  // Also if it cannot say how a push would turn the body
+  inertia_(0, 0) = 0.0;
+  auto next = Free(Weight());
+  std::vector<projectairsim::Contact> no_contacts;
+  EXPECT_FALSE(Solve(&no_contacts, &next));
+  EXPECT_TRUE(next.twist.angular.allFinite());
 }
 
 // What a hit does to the turning follows from two laws: the push changes the
@@ -329,6 +336,21 @@ TEST_F(ContactSolver, GetsOutGently) {
   EXPECT_LT(longest_jump_, 0.0031) << "Should not jump out";
   EXPECT_EQ(state_.twist.linear, projectairsim::Vector3::Zero())
       << "Should not be thrown out";
+}
+
+// What is left of the depth could add up when a body is pushed again and again
+TEST_F(ContactSolver, StaysOnlySlightlyInside) {
+  SetSize({0.2, 0.2, 0.05});
+  Place({0, 0, -0.0491}, Rotation::Identity(), {0, 0, 0}, {0, 0, 0});
+  Fly(0.3, Weight());
+  EXPECT_GT(Gap(), -3.1e-4);
+}
+
+TEST_F(ContactSolver, StopsABodyThatOnlyCreeps) {
+  SetSize({0.2, 0.2, 0.05});
+  Place({0, 0, -0.05}, Rotation::Identity(), {5e-6, 0, 0}, {0, 0, 0});
+  Fly(2 * kStep, Weight());
+  EXPECT_EQ(Speed(state_), Vector::Zero());
 }
 
 TEST_F(ContactSolver, MovesAlongWithAMovingObstacle) {
