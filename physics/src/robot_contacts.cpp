@@ -14,10 +14,25 @@
 namespace microsoft {
 namespace projectairsim {
 
+namespace {
+
+// The configuration gives a box for the drag. If not, this is the one that has
+// the same inertia.
+Vector3 GetBodyBox(const Inertial& inertial) {
+  const Vector3& box = inertial.GetBodyBox();
+  if (!box.isZero() || inertial.GetMass() <= 0.0f) return box;
+  const Vector3 moments = inertial.GetInertia().diagonal();
+  const Vector3 squares = 6.0f / inertial.GetMass() *
+                          (Vector3::Constant(moments.sum()) - 2.0f * moments);
+  return squares.cwiseMax(0.0f).cwiseSqrt();
+}
+
+}  // namespace
+
 std::vector<Eigen::Vector3d> GetBodyCorners(const Robot& robot) {
   const Inertial& inertial = robot.GetLinks().front().GetInertial();
   const Transform& origin = inertial.GetOrigin();
-  const Vector3 half_box = 0.5f * inertial.GetBodyBox();
+  const Vector3 half_box = 0.5f * GetBodyBox(inertial);
   std::vector<Eigen::Vector3d> corners;
   for (float x : {-1.0f, 1.0f})
     for (float y : {-1.0f, 1.0f})

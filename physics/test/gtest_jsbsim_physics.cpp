@@ -477,6 +477,8 @@ class AirplaneAmongObstacles : public ::testing::Test {
       config["jsbsim-systems-path"] = model + "/Systems";
     }
     if (!has_friction_) config["links"][0]["collision"].erase("friction");
+    config["links"][0]["inertial"]["inertia"]["geometry"]["box"]["size"] =
+        body_box_;
     projectairsim::Scene::LoadRobot(*robot_, config);
     robot_->SetStartLanded(false);
     robot_->UpdateKinematics(MakeKinematics(
@@ -522,6 +524,7 @@ class AirplaneAmongObstacles : public ::testing::Test {
   }
 
   bool has_friction_ = true;  // does the configuration tell it?
+  std::string body_box_ = "0.180 0.110 0.040";
   projectairsim::Obstacles obstacles_;
   std::unique_ptr<projectairsim::Robot> robot_;
   std::shared_ptr<projectairsim::JSBSimPhysicsBody> body_;
@@ -618,7 +621,7 @@ TEST_F(AirplaneAmongObstacles, LandsWithoutWheels) {
   AddGround(-1);
   Load("x8", "constant", {0, 0, -3}, {15, 0, 0}, 0.3f);
   Fly(10);
-  EXPECT_NEAR(Position().z(), -1.001f, 0.002f);
+  EXPECT_NEAR(Position().z(), -1.021f, 0.002f) << "Its body is 4 cm high";
   const auto& kinematics = robot_->GetKinematics();
   EXPECT_TRUE(Velocity().isZero(0.0f));
   EXPECT_NEAR(
@@ -658,6 +661,7 @@ TEST_F(AirplaneAmongObstacles, StopsIfNobodyHasSetAFriction) {
 // Neither its wheels nor anything else may throw it back up, whatever it falls
 // on
 TEST_F(AirplaneAmongObstacles, GainsNothingFromAFall) {
+  body_box_ = "1.2 0.2 0.2";
   AddGround(0);
   AddBox("Wall", {4, -5, -15}, {14, 5, 0});
   for (const std::string model : {"Rascal110-JSBSim", "c310", "x8"})

@@ -511,6 +511,20 @@ TEST(FastPhysicsBody, KnowsItsSize) {
   EXPECT_LT((body.max() - half_box).norm(), 1e-5);
   EXPECT_LT((body.min() + half_box).norm(), 1e-5);
 
+  // Without a box for the drag, its inertia tells the size
+  auto config = nlohmann::json::parse(physics_test_config);
+  config["actors"][0]["robot-config"]["links"][0]["inertial"].erase(
+      "aerodynamics");
+  projectairsim::Simulator other_simulator;
+  other_simulator.LoadSceneWithJSON(config.dump());
+  Eigen::AlignedBox3d other_body;
+  for (const auto& corner :
+       projectairsim::GetBodyCorners(dynamic_cast<projectairsim::Robot&>(
+           other_simulator.GetScene().GetActors()[0].get())))
+    other_body.extend(corner);
+  EXPECT_LT((other_body.max() - half_box).norm(), 1e-5);
+  EXPECT_LT((other_body.min() + half_box).norm(), 1e-5);
+
   const double reach = 0.253 + 0.5 * 0.2286;  // to the tip of a propeller
   const Eigen::Vector3d farthest(reach, reach, -0.01);
   EXPECT_LT((propellers.max() - farthest).norm(), 1e-5);
