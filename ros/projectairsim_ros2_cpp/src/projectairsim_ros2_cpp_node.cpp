@@ -1144,6 +1144,10 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
   }
 
   bool LoadSceneRuntime(const std::string& scene_file, bool is_primary_client) {
+    // The next one waits for its turn. Or it would cancel this one, although
+    // the simulator does not stop loading.
+    std::lock_guard<std::mutex> replacement(replace_scene_mutex_);
+    if (!rclcpp::ok()) return false;
     const auto lock = LockSceneAlone();
     ForgetScene();
     if (!is_primary_client) {
@@ -1590,6 +1594,7 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
   std::shared_ptr<pasc::World> world_;
   projectairsim_ros2_cpp::RobotTypeCache robot_types_;
   // Shared by all who use the scene, and held alone to replace it
+  std::mutex replace_scene_mutex_;
   std::shared_timed_mutex scene_mutex_;
   std::mutex client_mutex_;  // Guards what the client knows about topics
   std::mutex drones_mutex_;
