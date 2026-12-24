@@ -39,6 +39,9 @@ class CollisionStepper {
   bool Step(const Obstacles& obstacles, const BasePhysicsBody& body,
             const Kinematics& cur, TimeSec dt_sec, Kinematics* next);
 
+  // To be called when somebody has put the vehicle somewhere else
+  void Forget() { touches_.clear(); }
+
   // One for each obstacle that was in the way in the last step
   const std::vector<Touch>& GetTouches() const { return touches_; }
 
@@ -89,6 +92,7 @@ class CollisionStepper {
   std::vector<int> owners_;       // to which of these a contact belongs
   std::vector<Touch> touches_;
   int solutions_left_ = 0;
+  bool was_touching_ = false;  // in the step before
 };
 
 }  // namespace projectairsim

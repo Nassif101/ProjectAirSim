@@ -313,6 +313,7 @@ void FastPhysicsBody::ReadRobotData() {
        pose.orientation.coeffs() != last_pose_.orientation.coeffs())) {
     is_grounded_ = false;
     reported_surfaces_.Clear();
+    stepper_.Forget();
   }
 }
 

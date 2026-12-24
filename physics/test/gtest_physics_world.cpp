@@ -266,6 +266,26 @@ TEST_F(RobotAmongObstacles, IsHeldAfterAStartOnTheGround) {
   EXPECT_NEAR(Height(), 0.051, 5e-4) << "Somebody moved it, so it should fall";
 }
 
+// Who puts it below the ground can read that back before it comes out again
+TEST_F(RobotAmongObstacles, IsLiftedAfterItWasPutBelowTheGround) {
+  world_.GetObstacles().Add("Floor", Box({-99, -99, 0}, {99, 99, 10}));
+  ASSERT_TRUE(world_.SetRobotBody("Drone1",
+                                  Box({-0.2, -0.2, -0.05}, {0.2, 0.2, 0.05})));
+  Put({0, 0, -0.1f});
+  Fly(1.0);
+  EXPECT_NEAR(Height(), 0.051, 5e-4);
+  for (float height : {-3.0f, -0.02f, 0.02f}) {
+    SCOPED_TRACE(height);
+    Put({1, 2, -height});
+    Fly(0.003);
+    EXPECT_EQ(Height(), height);
+    Fly(0.003);
+    EXPECT_GT(Height(), height);
+    Fly(4.0);
+    EXPECT_NEAR(Height(), 0.051, 5e-4);
+  }
+}
+
 TEST_F(RobotAmongObstacles, NeedsReportsIfItDoesNotKnowThem) {
   world_.GetObstacles().Add("Floor", Box({-9, -9, 0}, {9, 9, 1}));
   EXPECT_FALSE(world_.SetRobotBody("Somebody else", {}));

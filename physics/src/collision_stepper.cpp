@@ -61,6 +61,7 @@ void CollisionStepper::SetShape(const ConvexShape& shape) {
 bool CollisionStepper::Step(const Obstacles& obstacles,
                             const BasePhysicsBody& body, const Kinematics& cur,
                             TimeSec dt_sec, Kinematics* next) {
+  was_touching_ = !touches_.empty();
   touches_.clear();
   if (!HasShape()) return false;
   const Kinematics free = *next;
@@ -87,6 +88,10 @@ bool CollisionStepper::Advance(const Obstacles& obstacles,
   auto contacts = FindAllContacts(obstacles, body, cur, free, dt_sec);
   if (close_.empty()) return false;
   if (is_last) contacts = FindSimpleContacts(cur, reach_);
+  if (!was_touching_) {
+    // Whoever was put into something stops there before it is moved out
+    for (Contact& contact : contacts) contact.gap = std::max(contact.gap, 0.0);
+  }
 
   const ContactSurface surface{body.GetRestitution(), body.GetFriction()};
   for (int attempt = 0; attempt < (is_last ? 1 : kMaxAttempts); ++attempt) {
