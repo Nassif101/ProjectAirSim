@@ -108,3 +108,26 @@ TEST(Link, GetID) {
   // Assert: check result from `EXPECT_EQ(link.GetID(), "a");`.
   EXPECT_EQ(link.GetID(), "a");
 }
+
+// A restitution above 1 or a negative friction would add energy
+TEST(Link, LimitsRestitutionAndFriction) {
+  struct Case {
+    double restitution, friction;
+    float expected_restitution, expected_friction;
+  };
+  for (const Case& settings :
+       {Case{0.1, 0.5, 0.1f, 0.5f}, Case{1.0, 1.5, 1.0f, 1.5f},
+        Case{2.0, -0.5, 1.0f, 0.0f}, Case{-1.0, 0.0, 0.0f, 0.0f}}) {
+    SCOPED_TRACE(testing::Message()
+                 << settings.restitution << ", " << settings.friction);
+    const json config = {{"name", "a"},
+                         {"collision",
+                          {{"restitution", settings.restitution},
+                           {"friction", settings.friction}}}};
+    auto link = projectairsim::Robot::MakeLink();
+    projectairsim::Robot::LoadLink(link, config);
+    const auto& collision = link.GetCollision();
+    EXPECT_EQ(collision.GetRestitution(), settings.expected_restitution);
+    EXPECT_EQ(collision.GetFriction(), settings.expected_friction);
+  }
+}

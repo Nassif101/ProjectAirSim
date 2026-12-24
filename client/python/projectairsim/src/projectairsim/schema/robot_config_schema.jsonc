@@ -613,8 +613,8 @@
     "collision": { //non-physics has a different definition of collision
       "type": "object",
       "properties": {
-        "restitution": { "type": "number" },
-        "friction": { "type": "number" },
+        "restitution": { "type": "number", "minimum": 0, "maximum": 1 },
+        "friction": { "type": "number", "minimum": 0 },
         "enabled": { "type": "boolean" }
       }
     },

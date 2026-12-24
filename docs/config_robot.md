@@ -241,8 +241,8 @@ The link's collision settings consist of an enabled flag and parameters for rest
 | Parameter | Value | Description |
 | --------- | ----- | ----------- |
 | `enabled` | bool | Flag to enable/disable collision detection for this link's **[visual mesh](#visual-settings)**. Disabling collision may be useful for non-physics "computer vision" mode while still being able to see the robot's mesh visually. This defaults to `true` if omitted, but if the link does not specify a visual mesh, collisions cannot be detected so this setting would not be used. |
-| `restitution` | float | Restitution coefficient for how the link's velocity will react normal to the collision (0.0 = no bounce, 1.0 = bounce off with equal velocity as impact). |
-| `friction` | float | Friction coefficient for how the link's velocity will react tangential to the collision (0.0 = no tangential velocity reduction, 1.0 = full tangential velocity reduction). |
+| `restitution` | float | How fast the vehicle comes back after a hit, as a part of the speed that it hit with: from 0.0 (does not bounce) to 1.0 (comes back as fast as it hit). Hits below 0.3 m/s never bounce. |
+| `friction` | float | The usual friction coefficient, 0.0 or more: the most that the vehicle rubs along what it touches, as a part of the pressure. It slides down a slope whose tangent is larger than that, so 0.5 holds it up to 27 degrees and 1.0 up to 45 degrees. |
 
 ### Visual settings
 
