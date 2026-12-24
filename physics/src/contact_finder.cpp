@@ -188,12 +188,13 @@ std::vector<Vector3d> FindPlacesOverSide(const ConvexShape& shape,
 
 ContactFinder::ContactFinder(const ConvexShape& vehicle, const Affine3d& motion,
                              const Vector3d& center, double range,
-                             TimeSec dt_sec)
+                             TimeSec dt_sec, bool was_still)
     : start_(vehicle),
       motion_(motion),
       center_(center),
       range_(range),
       max_sag_(std::max(0.5 * kSkin, 2.0 * kGravity * dt_sec * dt_sec)),
+      was_still_(was_still),
       end_(GetMoment(1.0)) {
   for (int i = 0; i < 3; ++i) {
     const float size = std::abs(static_cast<float>(center[i]));
@@ -285,11 +286,12 @@ bool ContactFinder::FindHit(const ConvexShape& obstacle,
   const double closer = room + level - end_.vehicle.FindLowest(hit->normal);
   const bool is_slow = closer <= max_sag_;
   if (!is_through) {
-    // Whoever lies on an edge may be this deep in its skin. If the next corner
-    // would count before that, it would be in the way like a stone. And an edge
-    // that comes close fast can still pass by.
-    const double touching =
-        is_edge ? hit->skin - kAllowedDepth : hit->skin + kTouching;
+    // Whoever slides over an edge may be this deep in its skin. If the next
+    // corner would count before that, it would be in the way like a stone. And
+    // an edge that comes close fast can still pass by. But whoever stands on
+    // edges must feel them all the time.
+    const double touching = is_edge && !was_still_ ? hit->skin - kAllowedDepth
+                                                   : hit->skin + kTouching;
     if (gap >= touching + GetGrain(hit->normal) || (is_edge && !is_slow))
       return false;
   }

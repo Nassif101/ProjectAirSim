@@ -40,9 +40,11 @@ class ContactFinder {
 
   // `motion` takes the vehicle from the start to the end. `center` is its
   // centre of gravity at the start. Whatever happens to it, no point of it can
-  // move farther than `range` in this step.
+  // move farther than `range` in this step. `was_still` tells that it had no
+  // speed at the start.
   ContactFinder(const ConvexShape& vehicle, const Eigen::Affine3d& motion,
-                const Eigen::Vector3d& center, double range, TimeSec dt_sec);
+                const Eigen::Vector3d& center, double range, TimeSec dt_sec,
+                bool was_still = false);
 
   // Does the vehicle get into the skin of the obstacle? A vehicle that already
   // `is_held` by contacts there may stay in it, but not go through it.
@@ -100,6 +102,7 @@ class ContactFinder {
   const Eigen::Vector3d center_;
   const double range_;
   const double max_sag_;  // so far gravity bends the skin in a step
+  const bool was_still_;
   Eigen::Vector3d grain_;
   Moment end_;
 };

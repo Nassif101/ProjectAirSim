@@ -292,7 +292,10 @@ ContactFinder CollisionStepper::MakeFinder(const Kinematics& cur,
   motion.linear() = GetRotation(next.pose) * GetRotation(cur.pose).transpose();
   motion.translation() =
       next.pose.position.cast<double>() - motion.linear() * center;
-  return ContactFinder(shape_at_start_, motion, center, range_, dt_sec);
+  const bool was_still =
+      cur.twist.linear.isZero(0.0f) && cur.twist.angular.isZero(0.0f);
+  return ContactFinder(shape_at_start_, motion, center, range_, dt_sec,
+                       was_still);
 }
 
 bool CollisionStepper::IsWayFree(const Kinematics& cur, const Kinematics& next,

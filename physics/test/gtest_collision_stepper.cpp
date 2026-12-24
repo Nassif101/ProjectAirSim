@@ -573,6 +573,47 @@ TEST_F(CollisionStepperTest, StandsStillAtAnyHeightOfTheSkin) {
   }
 }
 
+// Whoever stands on tips and ridges has to feel them in every step
+TEST_F(CollisionStepperTest, StandsStillOnTipsAndRidges) {
+  const auto add_ridge = [this](double x, double y, double depth, double half) {
+    std::vector<Vector3d> points{{x, y - half, depth}, {x, y + half, depth}};
+    for (double side : {-0.05, 0.05}) {
+      points.emplace_back(x + side, y - half - 0.05, 0.1);
+      points.emplace_back(x + side, y + half + 0.05, 0.1);
+    }
+    Add(points, 0.0);
+  };
+  for (const std::string kind : {"tips", "ridges", "tips at three heights",
+                                 "two tips and a post", "tips and a ridge"}) {
+    obstacles_.Clear();
+    solids_.clear();
+    if (kind == "ridges") {
+      for (double x : {-0.15, 0.15}) add_ridge(x, 0, 0, 0.2);
+    } else {
+      const double lower = kind == "tips at three heights" ? 3e-4 : 0.0;
+      add_ridge(-0.1, 0.12, 0, 0);
+      add_ridge(-0.1, -0.12, lower, 0);
+      if (kind == "two tips and a post") {
+        AddBox({0.14, -0.01, 0}, {0.16, 0.01, 0.1});
+      } else {
+        add_ridge(0.15, 0, 2 * lower, kind == "tips and a ridge" ? 0.1 : 0.0);
+      }
+    }
+    for (double height = 1e-4; height < 1.2e-3; height += 2e-5) {
+      SCOPED_TRACE(kind + ", " + std::to_string(1e3 * height) + " mm");
+      Start({0, 0, -0.1 - height});
+      for (int i = 0; i < 100; ++i) Step(Vector3d::Zero());
+      const Vector3d place = Place();
+      for (int i = 0; i < 5; ++i) {
+        Step(Vector3d::Zero());
+        EXPECT_TRUE(is_hit_);
+        EXPECT_TRUE(StandsStill());
+        EXPECT_EQ(Place(), place);
+      }
+    }
+  }
+}
+
 // Many obstacles that form one flat floor have to feel like a single one
 TEST_F(CollisionStepperTest, SlidesOverTilesWithoutAStumble) {
   body_.SetFriction(0.0f);
