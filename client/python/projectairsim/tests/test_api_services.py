@@ -2256,6 +2256,8 @@ def test_next_to_a_program_that_receives_topics(client):
         assert poses, "The first program must still receive topics"
         with pytest.raises(RuntimeError, match="connect"):
             second_client.subscribe(drone.robot_info["actual_pose"], print)
+        with pytest.raises(RuntimeError, match="connect"):
+            second_client.publish("/Sim/desired_pose", {})
 
         before = world.get_sim_time()
         World(second_client, scene)
@@ -2276,6 +2278,8 @@ def test_attach_to_a_scene_that_another_program_loaded(client):
     assert f"{world.parent_topic}/robots/Drone1/actual_pose" in client.topics
     with pytest.raises(RuntimeError, match="SceneLidarDrone"):
         World(client, "scene_test_lidar_drone.jsonc", attach=True)
+    with pytest.raises(ValueError, match="scene"):
+        World(client, "", attach=True)
 
 
 # def test_debug_image_integrity(drone):
