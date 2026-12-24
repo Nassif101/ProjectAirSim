@@ -87,6 +87,13 @@ SensorEstimator::SensorEstimator(const Robot& robot)
                 robot.GetID() + "' has no enabled " +
                 (imu_ == nullptr ? "IMU" : "GPS") + " in its 'sensors'.");
   }
+  if (magnetometer_ != nullptr &&
+      magnetometer_->GetMagnetometerSettings().scale_factor <= 0) {
+    throw Error(
+        "'fly-on-sensors' needs a compass that shows the field, but "
+        "the 'scale-factor' of the magnetometer of robot '" +
+        robot.GetID() + "' is not above zero.");
+  }
   filter_ = NavigationFilter(GetErrors());
 }
 
@@ -146,8 +153,10 @@ void SensorEstimator::Start(const Kinematics& truth) {
         robot_.GetEnvironment().env_info.geo_point);
     magnetic_heading_ = std::atan2(field.y(), field.x());
     const auto& settings = magnetometer_->GetMagnetometerSettings();
+    // The scale factor only applies to the field
     const double noise =
-        GetWorst(settings.noise_bias, settings.noise_sigma.maxCoeff());
+        GetWorst(settings.noise_bias, settings.noise_sigma.maxCoeff()) /
+        settings.scale_factor;
     compass_noise_ =
         std::max(kHeadingNoise, noise / std::hypot(field.x(), field.y()));
   }

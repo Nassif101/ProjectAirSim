@@ -50,6 +50,16 @@ TEST_P(SimpleFlightDisarm, KeepsTheRotorsOff) {
 INSTANTIATE_TEST_SUITE_P(Seconds, SimpleFlightDisarm,
                          ::testing::Values(0.0f, 0.03f, 0.2f));
 
+// Simple Flight also flies without arm()
+TEST(SimpleFlightHover, LeansAlthoughItIsNotArmed) {
+  FlownQuad quad;
+  std::string message;
+  EXPECT_TRUE(quad.Api().Disarm(message));
+  quad.AskForVelocity({5, 0, 0});
+  quad.Fly(5);
+  EXPECT_GT(quad.Velocity().x(), 3);
+}
+
 TEST(SimpleFlightHover, GoesOnWhenApiControlIsRequestedAgain) {
   FlownQuad quad;
   quad.AskForPosition(quad.Position());
