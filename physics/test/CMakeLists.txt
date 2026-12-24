@@ -27,7 +27,6 @@ add_executable(
     gtest_contact_solver.cpp
     gtest_convex_shape.cpp
     gtest_obstacles.cpp
-    gtest_reported_surfaces.cpp
     gtest_fast_physics.cpp
     gtest_unreal_physics.cpp
     gtest_matlab_physics.cpp

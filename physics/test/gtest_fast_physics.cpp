@@ -33,9 +33,6 @@ class TestFastPhysicsBody : public FastPhysicsBody {
   void SetIsGrounded(bool is_grounded) { is_grounded_ = is_grounded; }
   void SetKinematics(Kinematics kinematics) { kinematics_ = kinematics; }
   void SetCollisionInfo(CollisionInfo col_info) { collision_info_ = col_info; }
-  void SetCorners(const std::vector<Vector3>& corners) {
-    reported_surfaces_.SetCorners(corners);
-  }
   void SetExternalWrenchEntries(
       std::vector<ExternalWrenchEntry> external_wrench_entries) {
     external_wrench_entries_ = external_wrench_entries;
@@ -1237,7 +1234,6 @@ class FeltAcceleration : public ::testing::Test {
 
 TEST_F(FeltAcceleration, AddsUpWhenLanding) {
   const projectairsim::Vector3 up(0, 0, -1), ground(0, 0, -3.8f);
-  body_->SetRestitution(0.0f);
 
   Step(0.5f, up, ground);
   for (int i = 0; i < 1000 && Speed().z() > 0.0f; ++i) {
@@ -1275,9 +1271,7 @@ TEST_F(FeltAcceleration, AddsUpWhenHittingAWall) {
   EXPECT_NEAR(felt_.x(), Speed().x(), 0.02f);
 }
 
-// A vehicle runs into something flat that does not move. The game engines report
-// a single point of the contact. Unity does it once when the contact begins and
-// tells when it is over. Unreal looks in every frame what is in the way.
+// A vehicle runs into something flat that does not move
 class Obstacle : public ::testing::Test {
  protected:
   using Vector3 = projectairsim::Vector3;
@@ -1292,19 +1286,27 @@ class Obstacle : public ::testing::Test {
   void MakeVehicle() {
     body_ = std::make_shared<projectairsim::TestFastPhysicsBody>(*robot_);
     SetSize({0.49f, 0.49f, 0.15f});
-    robot_->SetHasCollided(false);
-    touching_ = false;
-    step_ = 0;
   }
 
   // Half of the length, width and height of the vehicle
   void SetSize(const Vector3& half) {
     corners_.clear();
-    for (float x : {-1.0f, 1.0f})
-      for (float y : {-1.0f, 1.0f})
-        for (float z : {-1.0f, 1.0f})
+    std::vector<Eigen::Vector3d> points, obstacle;
+    const auto turn =
+        projectairsim::Quaternion::FromTwoVectors(Vector3::UnitZ(), normal_);
+    for (float x : {-1.0f, 1.0f}) {
+      for (float y : {-1.0f, 1.0f}) {
+        for (float z : {-1.0f, 1.0f}) {
           corners_.push_back(half.cwiseProduct(Vector3(x, y, z)));
-    body_->SetCorners(corners_);
+          points.push_back(corners_.back().cast<double>());
+          const Vector3 place(100 * x, 100 * y, 5 * z - 5);
+          obstacle.push_back((surface_ + turn * place).cast<double>());
+        }
+      }
+    }
+    obstacles_.Clear();
+    obstacles_.Add("obstacle", obstacle, 0.0);
+    body_->SetObstacles(&obstacles_, points);
   }
 
   void Start(const Vector3& position, const Vector3& speed, float roll,
@@ -1323,27 +1325,10 @@ class Obstacle : public ::testing::Test {
   // Flies with this push from the motors, in the directions of the world.
   void Fly(float seconds, const Vector3& push) {
     for (int i = 0; i < std::lround(seconds / kStepSec); ++i) {
-      Report();
       body_->SetExternalWrench(projectairsim::Wrench(push, Vector3::Zero()));
       model_.StepPhysicsBody(kStep, body_);
       deepest_ = std::max(deepest_, -Nearest().first);
       most_energy_ = std::max(most_energy_, Energy());
-    }
-  }
-
-  void Report() {
-    const auto [gap, corner] = Nearest();
-    if (is_unreal_) {
-      if (step_++ % 5 != 0) return;  // no new frame
-      touching_ = false;
-    }
-    if (gap < 0.0f && !touching_) {
-      touching_ = true;
-      robot_->UpdateCollisionInfo(projectairsim::CollisionInfo(
-          true, normal_, corner, Place(), -gap, 0, "obstacle", 0));
-    } else if (gap > 0.01f || (is_unreal_ && gap > 0.0f)) {
-      touching_ = false;
-      robot_->SetHasCollided(false);
     }
   }
 
@@ -1398,9 +1383,7 @@ class Obstacle : public ::testing::Test {
   Vector3 normal_ = Vector3(0, 0, -1);  // the ground, at a height of 0
   Vector3 surface_ = Vector3::Zero();
   std::vector<Vector3> corners_;
-  bool is_unreal_ = false;
-  int step_ = 0;
-  bool touching_ = false;
+  projectairsim::Obstacles obstacles_;
   float deepest_ = 0.0f;  // the deepest that a corner was in the obstacle
   double most_energy_ = -1e9;
 };
@@ -1421,23 +1404,16 @@ TEST_F(Obstacle, LetsGoOfTheVehicle) {
 }
 
 TEST_F(Obstacle, StopsATiltedFall) {
-  for (bool is_unreal : {false, true}) {
-    SCOPED_TRACE(is_unreal ? "Unreal" : "Unity");
-    is_unreal_ = is_unreal;
-    for (float roll : {0.0f, 0.1f, 0.5f, 1.2f, 3.1f}) {
-      SCOPED_TRACE(roll);
-      MakeVehicle();
-      Start({0, 0, -1}, {0.3f, 0, 1}, roll, 0.05f, 0.4f);
-      const double energy = Energy();
-      most_energy_ = energy;
-      deepest_ = 0.0f;
-      Fly(5.0f, Vector3::Zero());
-      EXPECT_LE(most_energy_, energy * 1.01) << "Should not gain energy";
-      // It falls for up to 15 ms until Unreal reports the ground
-      EXPECT_LT(deepest_, is_unreal ? 0.1f : 0.05f)
-          << "Should stay out of the ground";
-      ExpectLying();
-    }
+  for (float roll : {0.0f, 0.1f, 0.5f, 1.2f, 3.1f}) {
+    SCOPED_TRACE(roll);
+    MakeVehicle();
+    Start({0, 0, -1}, {0.3f, 0, 1}, roll, 0.05f, 0.4f);
+    const double energy = Energy();
+    most_energy_ = energy;
+    Fly(5.0f, Vector3::Zero());
+    EXPECT_LE(most_energy_, energy * 1.01) << "Should not gain energy";
+    EXPECT_EQ(deepest_, 0.0f) << "Should stay out of the ground";
+    ExpectLying();
   }
 }
 
@@ -1486,7 +1462,7 @@ TEST_F(Obstacle, StopsABigVehicle) {
   const double energy = Energy();
   Fly(5.0f, Vector3::Zero());
   EXPECT_LE(most_energy_, energy * 1.01) << "Should not gain energy";
-  EXPECT_LT(deepest_, 0.05f) << "Should stay out of the ground";
+  EXPECT_EQ(deepest_, 0.0f) << "Should stay out of the ground";
   ExpectLying();
 }
 

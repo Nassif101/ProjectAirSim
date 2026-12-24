@@ -18,7 +18,6 @@
 #include "core_sim/physics_common_types.hpp"
 #include "core_sim/transforms/transform_tree.hpp"
 #include "obstacles.hpp"
-#include "reported_surfaces.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -70,9 +69,6 @@ class FastPhysicsBody : public BasePhysicsBody {
   // touches it any more
   void ReportTouches();
 
-  // Where the body touches a reported obstacle or will do so in the next step
-  std::vector<Contact> FindContacts(const Kinematics& next_kin, TimeSec dt_sec);
-
   // These conversion operators allow this object to be passed directly to
   // TransformTree methods
   operator TransformTree::RefFrame&(void);
@@ -116,8 +112,6 @@ class FastPhysicsBody : public BasePhysicsBody {
   std::map<int, TimeNano> touched_;  // which obstacles, and when the last time
 
   CollisionInfo collision_info_;
-  ReportedSurfaces reported_surfaces_;
-
   // Where it last put the robot, to notice when somebody else moves it
   Pose last_pose_;
   bool has_last_pose_ = false;

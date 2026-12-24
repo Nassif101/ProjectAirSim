@@ -86,7 +86,6 @@ void FastPhysicsBody::InitializeFastPhysicsBody() {
 
   drag_faces_ = InitializeDragFaces(links);
   lift_drag_links_ = InitializeLiftDragLinks(links);
-  reported_surfaces_.SetCorners(InitializeCorners(links));
 
   friction_ = root_link.GetCollision().GetFriction();
   restitution_ = root_link.GetCollision().GetRestitution();
@@ -308,11 +307,10 @@ void FastPhysicsBody::ReadRobotData() {
 
   // Nothing holds a vehicle that somebody has put somewhere else
   const Pose& pose = kinematics_.pose;
-  if (has_last_pose_ && !sim_robot_.HasWheels() &&
+  if (has_last_pose_ && FindsObstacles() &&
       (pose.position != last_pose_.position ||
        pose.orientation.coeffs() != last_pose_.orientation.coeffs())) {
     is_grounded_ = false;
-    reported_surfaces_.Clear();
     stepper_.Forget();
   }
 }
@@ -418,15 +416,6 @@ void FastPhysicsBody::ReportTouches() {
   if (touched_.empty()) sim_robot_.SetHasCollided(false);
 }
 
-std::vector<Contact> FastPhysicsBody::FindContacts(const Kinematics& next_kin,
-                                                   TimeSec dt_sec) {
-  constexpr float kMargin = 0.2f;  // m, for parts that turn quickly
-  const Pose& pose = kinematics_.pose;
-  const float way = (next_kin.pose.position - pose.position).norm();
-  reported_surfaces_.Update(collision_info_, pose, dt_sec);
-  return reported_surfaces_.FindContacts(pose, kMargin + way);
-}
-
 FastPhysicsBody::operator TransformTree::RefFrame&(void) {
   return (const_cast<TransformTree::RefFrame&>(
       operator const TransformTree::RefFrame&()));
@@ -482,12 +471,6 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
     // Step 3 - Calculate kinematics with collision response if needed
     if (fp_body->FindsObstacles()) {
       fp_body->AvoidObstacles(dt_sec, &next_kin);
-    } else if (!fp_body->sim_robot_.HasWheels()) {
-      auto contacts = fp_body->FindContacts(next_kin, dt_sec);
-      SolveContacts(fp_body->kinematics_, fp_body->mass_inv_,
-                    fp_body->inertia_inv_,
-                    {fp_body->restitution_, fp_body->friction_}, dt_sec,
-                    &contacts, &next_kin);
     } else if (fp_body->NeedsCollisionResponse(next_kin)) {
       if (fp_body->IsLandingCollision()) {
         // Calculate the landed position to stick at by offsetting back
@@ -498,8 +481,13 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
             fp_body->collision_info_.normal *
                 (fp_body->collision_info_.penetration_depth +
                  FastPhysicsBody::kCollisionOffset);
-        next_kin =
-            CalcNextKinematicsWithWheels(dt_sec, fp_body, landed_position);
+
+        if (fp_body->sim_robot_.HasWheels()) {
+          next_kin =
+              CalcNextKinematicsWithWheels(dt_sec, fp_body, landed_position);
+        } else
+          next_kin = CalcNextKinematicsGrounded(
+              landed_position, fp_body->kinematics_.pose.orientation);
       } else {
         next_kin = CalcNextKinematicsWithCollision(dt_sec, fp_body);
       }
