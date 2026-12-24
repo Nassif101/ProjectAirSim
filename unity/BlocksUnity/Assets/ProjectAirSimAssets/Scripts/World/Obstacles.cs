@@ -20,6 +20,10 @@ namespace UnityProjectAirSim.World
         private const float CheckTime = 0.05f;  // s, that a collider is somewhere else
         private const float SearchTime = 1.0f;  // s, that it looks different or is new
 
+        // The simulator leaves out corners of a solid with more of them. A dome with a
+        // radius of 10 m would be 0.6 m too low. So it gets the triangles then.
+        private const int MaxCorners = 64;
+
         // A box is no replacement for a mesh that is larger, for example a landscape
         private const float MaxBoxSize = 20.0f;  // m
 
@@ -416,7 +420,10 @@ namespace UnityProjectAirSim.World
         {
             var place = entry.Place;
             var mesh = collider.sharedMesh;
-            if (collider.convex) return SendConvexMesh(place, mesh);
+            if (collider.convex && mesh.vertexCount <= MaxCorners)
+            {
+                return SendConvexMesh(place, mesh);
+            }
             if (!Meshes.TryGetValue(mesh, out var shared))
             {
                 if (!MeshReader.Read(mesh, out var points, out var triangles))

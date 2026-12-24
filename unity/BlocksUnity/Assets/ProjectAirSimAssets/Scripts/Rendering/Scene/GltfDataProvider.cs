@@ -129,9 +129,8 @@ namespace UnityProjectAirSim.Rendering.Scene
             
             meshFilter.mesh.RecalculateBounds();
 
-            var meshConvexCollider = gameObj.AddComponent<MeshCollider>();
-            meshConvexCollider.sharedMesh = meshFilter.mesh;
-            meshConvexCollider.convex = true;
+            // It is not convex, so that robots can fly between the houses
+            gameObj.AddComponent<MeshCollider>().sharedMesh = meshFilter.mesh;
             Obstacles.Add(gameObj);
         }
 

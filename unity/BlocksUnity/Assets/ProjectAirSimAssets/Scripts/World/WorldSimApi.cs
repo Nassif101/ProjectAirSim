@@ -157,12 +157,9 @@ namespace UnityProjectAirSim.World
             // Add mesh collider
             // (Note: The asset also needs to be saved with "Read/Write Enabled"
             // set for collisions to work in stand-alone game binaries.)
-            var collider = newObj.AddComponent<MeshCollider>();
-            // Mesh collider must be set as convex = true to work with RigidBody that
-            // has isKinematic = false
-            collider.convex = true;
-            collider.sharedMesh =  meshFilter.mesh;
-            collider.enabled = true;
+            // It is not convex, so that robots can fly through a gate. It would have to
+            // be if Unity should move it.
+            newObj.AddComponent<MeshCollider>().sharedMesh = loadedMesh;
 
             newObj.transform.position = UnityTransform.NEDToUnityEUN(pose.position);
             newObj.transform.rotation = UnityTransform.NEDToUnityEUN(pose.orientation);

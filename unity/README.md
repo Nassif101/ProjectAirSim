@@ -66,8 +66,9 @@ they bounce and slide is in the robot file, not in a Physics Material.
 
 - **Colliders:** Box, Sphere, Capsule, Mesh and Terrain Colliders and Character
   Controllers count. Vehicles pass through other kinds, for example Wheel
-  Colliders, and a warning in the log names them. A convex Mesh Collider keeps
-  at most 64 corners.
+  Colliders, and a warning in the log names them. A Mesh Collider counts with its
+  triangles, even if it is convex. Only a convex one with up to 64 points is
+  solid inside.
 - **Read/Write:** The simulator needs the points of a mesh. Switch on
   *Read/Write* in the tab *Model* of its import settings. Without it, the
   simulator reads them from the graphics memory. If that does not work, for
