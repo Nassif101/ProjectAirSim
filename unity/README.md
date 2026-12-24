@@ -58,6 +58,22 @@ unity run unity/BlocksUnity -- \
 
 The app is written to `unity/BlocksUnity/Build`.
 
+## Terrain
+
+Vehicles stand on a Unity `Terrain` and hit it like any other object. The
+simulator gets its heights when a scene is loaded and keeps 4 bytes for each,
+which is 67 MB for the largest one with 4097 x 4097. Its holes are holes for
+vehicles too. Unity never turns or scales a terrain, whatever its object says,
+and the simulator doesn't either.
+
+Trees that are painted on a terrain count if *Enable Tree Colliders* is on in its
+Terrain Collider and if their prefabs have box, sphere or capsule colliders.
+Unity supports no mesh colliders there, and it doesn't turn the colliders with
+their tree. A vehicle that hits a tree reports the name of its prefab.
+
+Heights and trees that change while a scene is running only count after a scene
+has been loaded again.
+
 ## Contents
 
 - `BlocksUnity/`: Unity example project, scenes, assets, and C# host code.

@@ -84,6 +84,18 @@ extern "C" EXPORT int AddObstacleMesh(
 extern "C" EXPORT int PlaceObstacleMesh(
     const char* name, int mesh, const UnityInterop::InteropVector3* columns);
 
+// Adds the surface of the ground: count_x * count_y heights, all with the first
+// x, then all with the next one. `step` is the way from one to the next in x
+// and y, and from a height of 0 to one of 1 in z. `origin` is where the first
+// one would be with a height of 0. `is_solid` has a 0 for each cell between
+// them that is a hole. Returns the number of the obstacle or -1.
+extern "C" EXPORT int AddObstacleHeights(const char* name,
+                                         UnityInterop::InteropVector3 origin,
+                                         UnityInterop::InteropVector3 step,
+                                         int count_x, int count_y,
+                                         const float* heights,
+                                         const unsigned char* is_solid);
+
 extern "C" EXPORT void RemoveObstacle(int number);
 
 // Gives a robot the shape of the solid around these points, seen from its

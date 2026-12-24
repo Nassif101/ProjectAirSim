@@ -70,6 +70,11 @@ namespace UnityProjectAirSim
                                                      InteropVector3[] columns);
 
         [DllImport(DLL_NAME)]
+        public static extern Int32 AddObstacleHeights(
+            string name, InteropVector3 origin, InteropVector3 step, Int32 countX,
+            Int32 countY, IntPtr heights, byte[] isSolid);
+
+        [DllImport(DLL_NAME)]
         public static extern void RemoveObstacle(Int32 number);
 
         [DllImport(DLL_NAME)]

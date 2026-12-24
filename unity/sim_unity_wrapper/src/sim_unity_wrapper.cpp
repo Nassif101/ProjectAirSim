@@ -289,6 +289,31 @@ int PlaceObstacleMesh(const char* name, int mesh,
   return obstacles->Place(name, mesh, place);
 }
 
+int AddObstacleHeights(const char* name, UnityInterop::InteropVector3 origin,
+                       UnityInterop::InteropVector3 step, int count_x,
+                       int count_y, const float* heights,
+                       const unsigned char* is_solid) {
+  auto* obstacles = GetObstacles();
+  if (obstacles == nullptr || heights == nullptr || is_solid == nullptr ||
+      count_x < 2 || count_y < 2) {
+    return -1;
+  }
+  projectairsim::HeightField field;
+  field.place = Eigen::Vector2d(origin.x, origin.y);
+  field.step = Eigen::Vector2d(step.x, step.y);
+  field.count_x = count_x;
+  field.count_y = count_y;
+  field.depths.assign(heights,
+                      heights + static_cast<size_t>(count_x) * count_y);
+  for (float& depth : field.depths) depth = origin.z + step.z * depth;
+  const auto* end = is_solid + static_cast<size_t>(count_x - 1) * (count_y - 1);
+  if (std::find(is_solid, end, 0) != end) {
+    field.holes.assign(is_solid, end);
+    field.holes.flip();
+  }
+  return obstacles->AddHeightField(name, std::move(field));
+}
+
 void RemoveObstacle(int number) {
   if (auto* obstacles = GetObstacles()) obstacles->Remove(number);
 }
