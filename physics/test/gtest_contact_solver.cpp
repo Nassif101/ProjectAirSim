@@ -342,6 +342,16 @@ TEST_F(ContactSolver, MovesAlongWithAMovingObstacle) {
   EXPECT_NEAR(Gap(), 0, 0.0011);
 }
 
+// The obstacle gives it the energy
+TEST_F(ContactSolver, IsThrownByAMovingObstacle) {
+  SetSize({0.2, 0.2, 0.05});
+  surface_.restitution = 0.5f;
+  ground_speed_ = Vector(0, 0, -2);
+  Place({0, 0, -0.05}, Rotation::Identity(), Vector::Zero(), Vector::Zero());
+  Fly(kStep, Vector::Zero());
+  EXPECT_NEAR(Speed(state_).z(), -3, 1e-5);
+}
+
 TEST_F(ContactSolver, NeverGivesEnergy) {
   std::mt19937 random(5);
   // From -1 to 1, the same on every computer
@@ -358,6 +368,7 @@ TEST_F(ContactSolver, NeverGivesEnergy) {
     const double a = 0.6 + 0.4 * any(), b = 0.6 + 0.4 * any();
     SetBody(std::pow(10.0, any()), {a, b, 0.3 * (a + b) + 0.3});
     surface_.friction = static_cast<float>(1 + any());
+    surface_.restitution = static_cast<float>(std::max(0.0, any()));
     const Vector place = direction(), axis = direction();
     const Vector speed = 5 * direction(), turning = 5 * direction();
     Place(place, Rotation(Eigen::AngleAxisd(3 * any(), axis)), speed, turning);

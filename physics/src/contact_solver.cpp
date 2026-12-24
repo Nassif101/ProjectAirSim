@@ -102,6 +102,9 @@ struct Hold {
 
   double MostRub() const { return friction * press + fixed_rub; }
 
+  // What the body gains because the obstacle moves
+  double Work() const { return press * obstacle_out + rub.dot(obstacle_side); }
+
   // Finds the pushes that belong to this motion
   void Find(const Motion& motion) {
     press = std::max(0.0, goal - SpeedOut(motion)) / kGive;
@@ -240,6 +243,33 @@ Motion SolvePushes(const Motion& free, double friction,
   return motion;
 }
 
+// Bounces in several places at once can leave a body faster than it came. This
+// goes from the motion without bounces towards the one with them only as far as
+// the body gains no energy. `holds` gets the pushes of the result.
+Motion LimitBounce(const Motion& free, const Motion& stopped,
+                   const std::vector<Hold>& stops, const Motion& bounced,
+                   std::vector<Hold>* holds) {
+  // The gain is a + b * part + c * part^2
+  const Motion more = bounced - stopped;
+  double a = 0.5 * (stopped.squaredNorm() - free.squaredNorm());
+  double b = stopped.dot(more);
+  const double c = 0.5 * more.squaredNorm();
+  for (size_t i = 0; i < stops.size(); ++i) {
+    a -= stops[i].Work();
+    b -= (*holds)[i].Work() - stops[i].Work();
+  }
+  if (a + b + c <= 0.0) return bounced;
+
+  const double part =
+      a < 0.0 ? (std::sqrt(b * b - 4.0 * a * c) - b) / (2.0 * c) : 0.0;
+  for (size_t i = 0; i < stops.size(); ++i) {
+    auto& hold = (*holds)[i];
+    hold.press = stops[i].press + part * (hold.press - stops[i].press);
+    hold.rub = stops[i].rub + part * (hold.rub - stops[i].rub);
+  }
+  return stopped + part * more;
+}
+
 }  // namespace
 
 bool SolveContacts(const Kinematics& cur, float mass_inv,
@@ -260,24 +290,33 @@ bool SolveContacts(const Kinematics& cur, float mass_inv,
                        rotation * next->twist.angular.cast<double>());
 
   // Step 1 - Find out how the body may move at each contact
-  std::vector<Hold> holds;
+  std::vector<Hold> holds, stops;  // with and without bounces
   holds.reserve(contacts->size());
+  stops.reserve(contacts->size());
   double reach = 0.0;
+  bool bounces = false;
   bool obstacles_move = false;
   for (const auto& contact : *contacts) {
     Hold hold(contact, scale);
     const double before = hold.SpeedOut(start);
     const double after = hold.SpeedOut(free);
     hold.goal = contact.gap > kTouching ? -contact.gap / dt : 0.0;
-    if (before < -kBounceSpeed && contact.gap + after * dt <= 0.0)
+    stops.push_back(hold);
+    if (before < -kBounceSpeed && contact.gap + after * dt <= 0.0) {
       hold.goal = std::max(hold.goal, -surface.restitution * before);
+      bounces = bounces || surface.restitution > 0.0f;
+    }
     holds.push_back(hold);
     reach = std::max(reach, contact.arm.norm());
     obstacles_move = obstacles_move || !contact.velocity.isZero(0.0);
   }
 
   // Step 2 - Change its motion
-  const Motion motion = SolvePushes(free, surface.friction, &holds);
+  Motion motion = SolvePushes(free, surface.friction, &holds);
+  if (bounces) {
+    const Motion stopped = SolvePushes(free, surface.friction, &stops);
+    motion = LimitBounce(free, stopped, stops, motion, &holds);
+  }
   bool in_the_way = false;
   for (size_t i = 0; i < holds.size(); ++i) {
     (*contacts)[i].impulse = holds[i].Impulse();
