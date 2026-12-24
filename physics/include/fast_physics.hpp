@@ -15,6 +15,7 @@
 #include "core_sim/math_utils.hpp"
 #include "core_sim/physics_common_types.hpp"
 #include "core_sim/transforms/transform_tree.hpp"
+#include "reported_surfaces.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -40,6 +41,9 @@ class FastPhysicsBody : public BasePhysicsBody {
   std::vector<std::reference_wrapper<const Link>> InitializeLiftDragLinks(
       const std::vector<Link>& links);
 
+  // The corners of the body, seen from its centre of gravity
+  std::vector<Vector3> InitializeCorners(const std::vector<Link>& links);
+
   void ReadRobotData();
   void WriteRobotData(const Kinematics& kinematics,
                       TimeNano external_time_stamp = -1);
@@ -47,6 +51,9 @@ class FastPhysicsBody : public BasePhysicsBody {
   bool IsStillGrounded();
   bool IsLandingCollision();
   bool NeedsCollisionResponse(const Kinematics& next_kin);
+
+  // Where the body touches an obstacle or will do so in the next step
+  std::vector<Contact> FindContacts(const Kinematics& next_kin, TimeSec dt_sec);
 
   // These conversion operators allow this object to be passed directly to
   // TransformTree methods
@@ -87,6 +94,11 @@ class FastPhysicsBody : public BasePhysicsBody {
   std::vector<ExternalWrenchEntry> external_wrench_entries_;
 
   CollisionInfo collision_info_;
+  ReportedSurfaces reported_surfaces_;
+
+  // Where it last put the robot, to notice when somebody else moves it
+  Pose last_pose_;
+  bool has_last_pose_ = false;
 
   static constexpr float kGroundCollisionAxisTol = 0.01f;
   static constexpr float kCollisionOffset = 0.001f;  // land with 1 mm air gap

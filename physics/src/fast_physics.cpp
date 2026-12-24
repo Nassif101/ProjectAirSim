@@ -5,6 +5,7 @@
 
 #include "fast_physics.hpp"
 
+#include <cmath>
 #include <iostream>
 #include <memory>
 #include <vector>
@@ -85,6 +86,7 @@ void FastPhysicsBody::InitializeFastPhysicsBody() {
 
   drag_faces_ = InitializeDragFaces(links);
   lift_drag_links_ = InitializeLiftDragLinks(links);
+  reported_surfaces_.SetCorners(InitializeCorners(links));
 
   friction_ = root_link.GetCollision().GetFriction();
   restitution_ = root_link.GetCollision().GetRestitution();
@@ -262,6 +264,38 @@ FastPhysicsBody::InitializeLiftDragLinks(const std::vector<Link>& links) {
   return lift_drag_links;
 }
 
+// The configuration does not describe the shape of the vehicle. So this takes
+// the box that its drag is calculated with and adds the discs of its propellers.
+std::vector<Vector3> FastPhysicsBody::InitializeCorners(
+    const std::vector<Link>& links) {
+  std::vector<Vector3> corners;
+  const Vector3 half_box = links[0].GetInertial().GetBodyBox() / 2;
+  for (float x : {-1.0f, 1.0f})
+    for (float y : {-1.0f, 1.0f})
+      for (float z : {-1.0f, 1.0f})
+        corners.push_back(half_box.cwiseProduct(Vector3(x, y, z)));
+
+  constexpr int kPlacesPerPropeller = 8;
+  for (const Actuator& actuator : sim_robot_.GetActuators()) {
+    if (actuator.GetType() != ActuatorType::kRotor) continue;
+    const auto& rotor = static_cast<const Rotor&>(actuator);
+    const auto& settings = rotor.GetRotorSettings();
+    const Quaternion tilt = Quaternion::FromTwoVectors(
+        Vector3::UnitZ(), settings.normal_vector.normalized());
+    for (int i = 0; i < kPlacesPerPropeller; ++i) {
+      const float angle = 2.0f * static_cast<float>(M_PI) * i /
+                          static_cast<float>(kPlacesPerPropeller);
+      const Vector3 blade(std::cos(angle), std::sin(angle), 0.0f);
+      Pose pose;
+      pose.position = tilt * (0.5f * settings.propeller_diameter * blade);
+      const auto& refframe = static_cast<const TransformTree::RefFrame&>(rotor);
+      refframe.GetTransformTree()->Convert(pose, refframe, *this, &pose);
+      corners.push_back(pose.position);
+    }
+  }
+  return corners;
+}
+
 void FastPhysicsBody::ReadRobotData() {
   kinematics_ = sim_robot_.GetKinematics();
   collision_info_ = sim_robot_.GetCollisionInfoSnapshot();
@@ -271,11 +305,22 @@ void FastPhysicsBody::ReadRobotData() {
   env_gravity_ = cur_env_info.gravity;
   env_air_density_ = cur_env_info.air_density;
   env_wind_velocity_ = cur_env.GetWindVelocity();
+
+  // Nothing holds a vehicle that somebody has put somewhere else
+  const Pose& pose = kinematics_.pose;
+  if (has_last_pose_ && !sim_robot_.HasWheels() &&
+      (pose.position != last_pose_.position ||
+       pose.orientation.coeffs() != last_pose_.orientation.coeffs())) {
+    is_grounded_ = false;
+    reported_surfaces_.Clear();
+  }
 }
 
 void FastPhysicsBody::WriteRobotData(const Kinematics& kinematics,
                                      TimeNano external_time_stamp) {
   sim_robot_.UpdateKinematics(kinematics, external_time_stamp);
+  last_pose_ = kinematics.pose;
+  has_last_pose_ = true;
 }
 
 bool FastPhysicsBody::IsStillGrounded() {
@@ -331,6 +376,15 @@ bool FastPhysicsBody::NeedsCollisionResponse(const Kinematics& next_kin) {
   }
 }
 
+std::vector<Contact> FastPhysicsBody::FindContacts(const Kinematics& next_kin,
+                                                   TimeSec dt_sec) {
+  constexpr float kMargin = 0.2f;  // m, for parts that turn quickly
+  const Pose& pose = kinematics_.pose;
+  const float way = (next_kin.pose.position - pose.position).norm();
+  reported_surfaces_.Update(collision_info_, pose, dt_sec);
+  return reported_surfaces_.FindContacts(pose, kMargin + way);
+}
+
 FastPhysicsBody::operator TransformTree::RefFrame&(void) {
   return (const_cast<TransformTree::RefFrame&>(
       operator const TransformTree::RefFrame&()));
@@ -384,7 +438,13 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
     next_kin.contact_accel = Vector3::Zero();
 
     // Step 3 - Calculate kinematics with collision response if needed
-    if (fp_body->NeedsCollisionResponse(next_kin)) {
+    if (!fp_body->sim_robot_.HasWheels()) {
+      auto contacts = fp_body->FindContacts(next_kin, dt_sec);
+      SolveContacts(fp_body->kinematics_, fp_body->mass_inv_,
+                    fp_body->inertia_inv_,
+                    {fp_body->restitution_, fp_body->friction_}, dt_sec,
+                    &contacts, &next_kin);
+    } else if (fp_body->NeedsCollisionResponse(next_kin)) {
       if (fp_body->IsLandingCollision()) {
         // Calculate the landed position to stick at by offsetting back
         // along the collision normal with an additional kCollisionOffset margin
@@ -394,13 +454,8 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
             fp_body->collision_info_.normal *
                 (fp_body->collision_info_.penetration_depth +
                  FastPhysicsBody::kCollisionOffset);
-
-        if (fp_body->sim_robot_.HasWheels()) {
-          next_kin =
-              CalcNextKinematicsWithWheels(dt_sec, fp_body, landed_position);
-        } else
-          next_kin = CalcNextKinematicsGrounded(
-              landed_position, fp_body->kinematics_.pose.orientation);
+        next_kin =
+            CalcNextKinematicsWithWheels(dt_sec, fp_body, landed_position);
       } else {
         next_kin = CalcNextKinematicsWithCollision(dt_sec, fp_body);
       }

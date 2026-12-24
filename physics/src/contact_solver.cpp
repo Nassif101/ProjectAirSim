@@ -240,10 +240,6 @@ Motion SolvePushes(const Motion& free, double friction,
   return motion;
 }
 
-bool IsStill(const Kinematics& state) {
-  return state.twist.linear.isZero(0.0f) && state.twist.angular.isZero(0.0f);
-}
-
 }  // namespace
 
 bool SolveContacts(const Kinematics& cur, float mass_inv,
@@ -310,12 +306,14 @@ bool SolveContacts(const Kinematics& cur, float mass_inv,
   if (!obstacles_move && linear.norm() + reach * angular.norm() < kStill) {
     linear.setZero();
     angular.setZero();
+    next->accels = Accelerations::Zero();
   }
   next->twist.linear = linear.cast<float>();
   next->twist.angular = (rotation.transpose() * angular).cast<float>();
+  // The free flight takes the average of both accelerations
   next->contact_accel =
       ((linear - cur.twist.linear.cast<double>()) / dt).cast<float>() -
-      next->accels.linear;
+      0.5f * (cur.accels.linear + next->accels.linear);
   next->pose.position = (cur.pose.position.cast<double>() +
                          (linear + scale.Linear(recovery)) * dt)
                             .cast<float>();
@@ -326,10 +324,6 @@ bool SolveContacts(const Kinematics& cur, float mass_inv,
     next->pose.orientation = (Eigen::AngleAxisd(angle, turn / angle) * attitude)
                                  .normalized()
                                  .cast<float>();
-  }
-  if (IsStill(cur) && IsStill(*next)) {
-    next->accels = Accelerations::Zero();
-    next->contact_accel.setZero();
   }
   return true;
 }

@@ -27,6 +27,7 @@ add_library(
     matlab_physics.cpp
     jsbsim_physics.cpp
     jsbsim_ground_callback.cpp
+    reported_surfaces.cpp
 )
 
 set_target_properties(${TARGET_NAME} PROPERTIES

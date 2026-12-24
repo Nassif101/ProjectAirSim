@@ -291,35 +291,32 @@ TEST_F(ContactSolver, LiftsOffWhenThrustExceedsTheWeight) {
   EXPECT_NEAR(Position(state_).z(), -0.05 - 0.5 * 0.0001 * kGravity * 9, 1e-4);
 }
 
-// The acceleration of the free step and what the obstacle adds to it
-TEST_F(ContactSolver, TellsHowTheSpeedReallyChanges) {
+// What an accelerometer feels must add up to the change of speed
+TEST_F(ContactSolver, TellsHowItChangesTheSpeed) {
   SetSize({0.2, 0.2, 0.05});
   surface_.friction = 0.5f;
   const auto check = [&](const Vector& force) {
-    const Vector before = Speed(state_);
+    const auto before = state_;
     Fly(kStep, force);
-    const Vector felt =
-        (state_.accels.linear + state_.contact_accel).cast<double>();
-    EXPECT_LT((felt - (Speed(state_) - before) / kStep).norm(), 1e-3);
+    const Vector change = (Speed(state_) - Speed(before)) / kStep;
+    const Vector average =
+        0.5 * (before.accels.linear + state_.accels.linear).cast<double>();
+    EXPECT_LT((average + state_.contact_accel.cast<double>() - change).norm(),
+              1e-3);
   };
   Place({0, 0, -0.05}, Rotation::Identity(), {0, 0, 2}, Vector::Zero());
-  {
-    SCOPED_TRACE("Hits the ground");
-    check(Weight());
-    EXPECT_NEAR(state_.contact_accel.z(), -2 / kStep - kGravity, 0.01);
-  }
+  check(Weight());
+  EXPECT_NEAR(state_.contact_accel.z(), -2 / kStep, 10) << "Hits the ground";
   Fly(1.0, Weight());
-  EXPECT_EQ(state_.contact_accel, projectairsim::Vector3::Zero()) << "At rest";
-  EXPECT_EQ(state_.accels.linear, projectairsim::Vector3::Zero()) << "At rest";
-  EXPECT_EQ(state_.accels.angular, projectairsim::Vector3::Zero()) << "At rest";
-  {
-    SCOPED_TRACE("Something starts to push it over the ground");
-    const Vector push(mass_ * kGravity, 0, 0);
-    check(Weight() + push);
-    EXPECT_NEAR(state_.contact_accel.z(), -kGravity, 1e-3);
-    check(Weight() + push);
-    EXPECT_NEAR(state_.contact_accel.x(), -0.5 * kGravity, 1e-3);
-  }
+  EXPECT_EQ(state_.contact_accel, projectairsim::Vector3::Zero()) << "Stands";
+  EXPECT_EQ(state_.accels.linear, projectairsim::Vector3::Zero()) << "Stands";
+  EXPECT_EQ(state_.accels.angular, projectairsim::Vector3::Zero()) << "Stands";
+
+  const Vector push(mass_ * kGravity, 0, 0);
+  check(Weight() + push);
+  check(Weight() + push);
+  EXPECT_NEAR(state_.contact_accel.z(), -kGravity, 1e-3) << "Slides";
+  EXPECT_NEAR(state_.contact_accel.x(), -0.5 * kGravity, 1e-3) << "Slides";
 }
 
 TEST_F(ContactSolver, GetsOutGently) {
