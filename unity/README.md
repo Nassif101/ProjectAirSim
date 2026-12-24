@@ -58,7 +58,40 @@ unity run unity/BlocksUnity -- \
 
 The app is written to `unity/BlocksUnity/Build`.
 
-## Terrain
+## Your own world
+
+The simulator looks for contacts itself, in every simulated step. Unity only
+tells it what is there. So vehicles hit colliders, not what you see, and how
+they bounce and slide is in the robot file, not in a Physics Material.
+
+- **Colliders:** Box, Sphere, Capsule, Mesh and Terrain Colliders and Character
+  Controllers count. Vehicles pass through other kinds, for example Wheel
+  Colliders, and a warning in the log names them. A convex Mesh Collider keeps
+  at most 64 corners.
+- **Read/Write:** The simulator needs the points of a mesh. Switch on
+  *Read/Write* in the tab *Model* of its import settings. Without it, the
+  simulator reads them from the graphics memory. If that does not work, for
+  example with `-nographics`, a mesh of up to 20 m becomes the box around it,
+  and vehicles pass through a larger one. An error in the log names both.
+- **Layers:** Robots are in the layer `Default`. Colliders in a layer that does
+  not collide with it do not stop them (*Project Settings > Physics > Layer
+  Collision Matrix*). The *Layer Overrides* of a collider count too.
+- **Triggers:** They do not stop vehicles, but `OnTriggerEnter` and
+  `OnTriggerExit` are called as usual, for example for a gate or a landing zone.
+  Unity only looks 50 times per second, whatever the speed of the simulation is,
+  so a fast robot can jump over a thin trigger. A robot whose model Unity does
+  not have has no collider there, so no trigger notices it.
+- **Changes:** Your scripts can make, remove, move and switch colliders at any
+  time. What you remove, move or switch is noticed in the next few frames. New
+  colliders and changes of the size, the layer or *Is Trigger* are noticed after
+  up to a second. `Obstacles.Add` tells the simulator about a new object at
+  once. If you change the points of a mesh, give the collider a new `Mesh`.
+- **Things that move:** They are at the right place soon after they stop. While
+  they move, they jump from place to place for the simulator and stand still in
+  between. A vehicle moves out of their way with at most 1 m/s and does not get
+  their speed, so anything faster passes through it.
+
+### Terrain
 
 Vehicles stand on a Unity `Terrain` and hit it like any other object. The
 simulator gets its heights when a scene is loaded and keeps 4 bytes for each,

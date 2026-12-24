@@ -13,6 +13,7 @@ using System.Threading;
 using UnityProjectAirSim.Config;
 using UnityProjectAirSim.Sensors;
 using UnityProjectAirSim.Weather;
+using UnityProjectAirSim.World;
 using UnityEditor;
 using UnityEngine;
 
@@ -51,6 +52,7 @@ namespace UnityProjectAirSim.Robot
         private List<UnityRobotJoint> _joints = new List<UnityRobotJoint>();
         private List<(string, UnitySensor)> _sensors =
             new List<(string, UnitySensor)>();
+        private bool _reportsCollisions = false;  // the simulator can do it better
 
         private void Awake() { }
 
@@ -170,8 +172,8 @@ namespace UnityProjectAirSim.Robot
 
         // The simulator looks for contacts itself if it can and needs the shape
         // of the robot for that. It makes a simple one from the size of the robot
-        // and its rotors if Unity does not have its model. Otherwise Unity has to
-        // report the contacts.
+        // and its rotors if Unity does not have its model. Then Unity only looks for
+        // triggers. Otherwise it has to report the contacts.
         private void InitializeBody(CollisionConfig collisionConfig)
         {
             if (collisionConfig == null || !collisionConfig.IsEnabled)
@@ -181,16 +183,23 @@ namespace UnityProjectAirSim.Robot
 
             var points = new InteropVector3[0];
             var hasModel = TryGetComponent<MeshCollider>(out var body);
-            if (hasModel)
+            if (hasModel && MeshReader.Read(body.sharedMesh, out var corners, out _))
             {
                 points = System.Array.ConvertAll(
-                    body.sharedMesh.vertices,
-                    point => UnityTransform.UnityEUNToNED(point));
+                    corners, corner => UnityTransform.UnityEUNToNED(corner));
             }
-            if (!PInvokeWrapper.SetRobotBody(SimRobotIndex, points, points.Length) &&
-                hasModel)
+            var findsContacts =
+                PInvokeWrapper.SetRobotBody(SimRobotIndex, points, points.Length);
+            if (!hasModel) return;
+            var link = GetComponent<UnityRobotLink>();
+            if (findsContacts)
             {
-                GetComponent<UnityRobotLink>().ReportCollisions();
+                link.TouchTriggers();
+            }
+            else
+            {
+                link.ReportCollisions();
+                _reportsCollisions = true;
             }
         }
 
@@ -213,8 +222,11 @@ namespace UnityProjectAirSim.Robot
             }
         }
 
+        // Unity also calls this for things with a Rigidbody that touch a robot whose
+        // contacts the simulator finds
         void OnCollisionEnter(Collision collision)
         {
+            if (!_reportsCollisions) return;
             CollisionInfo.has_collided = true;
             CollisionInfo.segmentation_id = -1;
             CollisionInfo.object_name = collision.collider.name;
@@ -250,6 +262,7 @@ namespace UnityProjectAirSim.Robot
 
         void OnCollisionExit()
         {
+            if (!_reportsCollisions) return;
             CollisionInfo.has_collided = false;
             PInvokeWrapper.SetRobotHasCollided(SimRobotIndex, false);
             Debug.Log("OnCollisionExit");

@@ -256,6 +256,15 @@ std::vector<Eigen::Vector3d> ToVectors(
   return vectors;
 }
 
+// The columns are three axes and the origin
+Eigen::Affine3d ToPlace(const UnityInterop::InteropVector3* columns) {
+  const auto axes = ToVectors(columns, 4);
+  Eigen::Affine3d place;
+  place.linear() << axes[0], axes[1], axes[2];
+  place.translation() = axes[3];
+  return place;
+}
+
 }  // namespace
 
 void ClearObstacles() {
@@ -263,10 +272,12 @@ void ClearObstacles() {
 }
 
 int AddObstacle(const char* name, const UnityInterop::InteropVector3* points,
-                int point_count, float radius) {
+                int point_count, float radius,
+                const UnityInterop::InteropVector3* columns) {
   auto* obstacles = GetObstacles();
-  if (obstacles == nullptr) return -1;
-  return obstacles->Add(name, ToVectors(points, point_count), radius);
+  if (obstacles == nullptr || columns == nullptr) return -1;
+  return obstacles->Add(name, ToVectors(points, point_count), radius,
+                        ToPlace(columns));
 }
 
 int AddObstacleMesh(const UnityInterop::InteropVector3* points, int point_count,
@@ -282,11 +293,13 @@ int PlaceObstacleMesh(const char* name, int mesh,
                       const UnityInterop::InteropVector3* columns) {
   auto* obstacles = GetObstacles();
   if (obstacles == nullptr || columns == nullptr) return -1;
-  const auto axes = ToVectors(columns, 4);
-  Eigen::Affine3d place;
-  place.linear() << axes[0], axes[1], axes[2];
-  place.translation() = axes[3];
-  return obstacles->Place(name, mesh, place);
+  return obstacles->Place(name, mesh, ToPlace(columns));
+}
+
+bool MoveObstacle(int number, const UnityInterop::InteropVector3* columns) {
+  auto* obstacles = GetObstacles();
+  return obstacles != nullptr && columns != nullptr &&
+         obstacles->Move(number, ToPlace(columns));
 }
 
 int AddObstacleHeights(const char* name, UnityInterop::InteropVector3 origin,
