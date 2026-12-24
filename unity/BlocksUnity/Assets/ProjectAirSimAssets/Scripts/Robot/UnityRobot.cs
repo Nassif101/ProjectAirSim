@@ -109,7 +109,7 @@ namespace UnityProjectAirSim.Robot
             UnityUtils.InitializePose(gameObject, poseConfig);
             InitializeLinks(robotConfig.Links);
             InitializeJoints(robotConfig.Joints);
-            InitializeBody();
+            InitializeBody(robotConfig.Links[0].Collision);
             InitializeSensors(robotConfig.Sensors);
 
             // Connect callback delegates to the instance method of this UnityRobot
@@ -169,17 +169,26 @@ namespace UnityProjectAirSim.Robot
         }
 
         // The simulator looks for contacts itself if it can and needs the shape
-        // of the robot for that. Otherwise Unity has to report them.
-        private void InitializeBody()
+        // of the robot for that. It makes a simple one from the size of the robot
+        // and its rotors if Unity does not have its model. Otherwise Unity has to
+        // report the contacts.
+        private void InitializeBody(CollisionConfig collisionConfig)
         {
-            if (!TryGetComponent<MeshCollider>(out var body) || !body.enabled)
+            if (collisionConfig == null || !collisionConfig.IsEnabled)
             {
                 return;
             }
 
-            var points = System.Array.ConvertAll(
-                body.sharedMesh.vertices, point => UnityTransform.UnityEUNToNED(point));
-            if (!PInvokeWrapper.SetRobotBody(SimRobotIndex, points, points.Length))
+            var points = new InteropVector3[0];
+            var hasModel = TryGetComponent<MeshCollider>(out var body);
+            if (hasModel)
+            {
+                points = System.Array.ConvertAll(
+                    body.sharedMesh.vertices,
+                    point => UnityTransform.UnityEUNToNED(point));
+            }
+            if (!PInvokeWrapper.SetRobotBody(SimRobotIndex, points, points.Length) &&
+                hasModel)
             {
                 GetComponent<UnityRobotLink>().ReportCollisions();
             }
