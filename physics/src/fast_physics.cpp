@@ -263,43 +263,6 @@ FastPhysicsBody::InitializeLiftDragLinks(const std::vector<Link>& links) {
   return lift_drag_links;
 }
 
-// Its body are the given points. If there are none, it is the box that the drag
-// is calculated with, because the configuration does not describe the shape.
-// The discs of the propellers always belong to the vehicle.
-std::vector<Eigen::Vector3d> FastPhysicsBody::GetCorners(
-    const std::vector<Eigen::Vector3d>& points) const {
-  std::vector<Eigen::Vector3d> corners = points;
-  if (corners.empty()) {
-    const Vector3 half_box =
-        sim_robot_.GetLinks()[0].GetInertial().GetBodyBox() / 2;
-    for (float x : {-1.0f, 1.0f})
-      for (float y : {-1.0f, 1.0f})
-        for (float z : {-1.0f, 1.0f})
-          corners.push_back(
-              half_box.cwiseProduct(Vector3(x, y, z)).cast<double>());
-  }
-
-  constexpr int kPlacesPerPropeller = 8;
-  for (const Actuator& actuator : sim_robot_.GetActuators()) {
-    if (actuator.GetType() != ActuatorType::kRotor) continue;
-    const auto& rotor = static_cast<const Rotor&>(actuator);
-    const auto& settings = rotor.GetRotorSettings();
-    const Quaternion tilt = Quaternion::FromTwoVectors(
-        Vector3::UnitZ(), settings.normal_vector.normalized());
-    for (int i = 0; i < kPlacesPerPropeller; ++i) {
-      const float angle = 2.0f * static_cast<float>(M_PI) * i /
-                          static_cast<float>(kPlacesPerPropeller);
-      const Vector3 blade(std::cos(angle), std::sin(angle), 0.0f);
-      Pose pose;
-      pose.position = tilt * (0.5f * settings.propeller_diameter * blade);
-      const auto& refframe = static_cast<const TransformTree::RefFrame&>(rotor);
-      refframe.GetTransformTree()->Convert(pose, refframe, *this, &pose);
-      corners.push_back(pose.position.cast<double>());
-    }
-  }
-  return corners;
-}
-
 void FastPhysicsBody::ReadRobotData() {
   kinematics_ = sim_robot_.GetKinematics();
   collision_info_ = sim_robot_.GetCollisionInfoSnapshot();
@@ -311,20 +274,14 @@ void FastPhysicsBody::ReadRobotData() {
   env_wind_velocity_ = cur_env.GetWindVelocity();
 
   // Nothing holds a vehicle that somebody has put somewhere else
-  const Pose& pose = kinematics_.pose;
-  if (has_last_pose_ && FindsObstacles() &&
-      (pose.position != last_pose_.position ||
-       pose.orientation.coeffs() != last_pose_.orientation.coeffs())) {
+  if (FindsObstacles() && contacts_.IsMovedByOthers(kinematics_.pose))
     is_grounded_ = false;
-    contacts_.Forget();
-  }
 }
 
 void FastPhysicsBody::WriteRobotData(const Kinematics& kinematics,
                                      TimeNano external_time_stamp) {
   sim_robot_.UpdateKinematics(kinematics, external_time_stamp);
-  last_pose_ = kinematics.pose;
-  has_last_pose_ = true;
+  contacts_.SetLastPose(kinematics.pose);
 }
 
 bool FastPhysicsBody::IsStillGrounded() {
@@ -383,7 +340,12 @@ bool FastPhysicsBody::NeedsCollisionResponse(const Kinematics& next_kin) {
 bool FastPhysicsBody::SetObstacles(const Obstacles* obstacles,
                                    const std::vector<Eigen::Vector3d>& points) {
   if (sim_robot_.HasWheels()) return false;
-  contacts_.SetObstacles(obstacles, GetCorners(points));
+  auto corners = points.empty() ? GetBodyCorners(sim_robot_) : points;
+  const auto propellers = GetPropellerCorners(sim_robot_);
+  corners.insert(corners.end(), propellers.begin(), propellers.end());
+  if (!contacts_.SetObstacles(obstacles, corners)) return false;
+  contacts_.SetLastPose(sim_robot_.GetKinematics().pose);
+  friction_ = GetContactFriction(sim_robot_);
   return true;
 }
 

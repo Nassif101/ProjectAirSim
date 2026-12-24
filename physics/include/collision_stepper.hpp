@@ -30,7 +30,7 @@ class CollisionStepper {
   // What pushed the vehicle in a step
   struct Touch {
     int obstacle;            // its number
-    Eigen::Vector3d place;   // where it pushed the hardest
+    Eigen::Vector3d place;   // on its surface, where it pushed the hardest
     Eigen::Vector3d normal;  // out of the obstacle
     double impulse;          // N s
   };
@@ -91,7 +91,8 @@ class CollisionStepper {
   // its neighbors now. This is more than needed but simple.
   std::vector<Contact> FindSimpleContacts(const Kinematics& cur, double range);
 
-  void AddTouches(const Kinematics& cur, const std::vector<Contact>& contacts);
+  void AddTouches(const Kinematics& cur, const Kinematics& next,
+                  const std::vector<Contact>& contacts);
 
   ConvexShape shape_;
   double reach_ = 0.0;  // the farthest of its corners

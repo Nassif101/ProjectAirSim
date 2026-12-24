@@ -306,9 +306,9 @@ void ContactFinder::AddContacts(const ConvexShape& obstacle, const Hit& hit,
     AddContactsAtOwnSide(obstacle, *side, hit.skin, moment, contacts);
   }
   if (contacts->size() == count_before) {
-    const double level =
-        obstacle.FindHighest(hit.normal) + obstacle.radius + hit.skin;
-    AddContact(hit.normal, level, moment.back * hit.nearest, contacts);
+    const double level = obstacle.FindHighest(hit.normal) + obstacle.radius;
+    AddContact(hit.normal, level, hit.skin, moment.back * hit.nearest,
+               contacts);
   }
 }
 
@@ -363,13 +363,12 @@ void ContactFinder::AddContactsAtSide(const ConvexShape& obstacle,
                                       double skin, const Moment& moment,
                                       std::vector<Contact>* contacts) const {
   const double radii = start_.radius + obstacle.radius;
-  const double level =
-      obstacle.FindHighest(side.normal) + obstacle.radius + skin;
+  const double level = obstacle.FindHighest(side.normal) + obstacle.radius;
   const auto places = FindPlacesOverSide(
       obstacle, side, moment.vehicle, radii + kSkin + range_,
       [&](const Vector3d& place) { return GetWay(moment, place); });
   for (const Vector3d& place : places)
-    AddContact(side.normal, level, moment.back * place, contacts);
+    AddContact(side.normal, level, skin, moment.back * place, contacts);
 }
 
 void ContactFinder::AddContactsAtOwnSide(const ConvexShape& obstacle,
@@ -387,20 +386,21 @@ void ContactFinder::AddContactsAtOwnSide(const ConvexShape& obstacle,
                          });
   for (const Vector3d& place : places) {
     const double height = normal.dot(place);
-    AddContact(normal, height + obstacle.radius + skin,
+    AddContact(normal, height + obstacle.radius, skin,
                moment.back * (place + (lowest - height) * normal), contacts);
   }
 }
 
 void ContactFinder::AddContact(const Vector3d& normal, double level,
-                               const Vector3d& corner,
+                               double skin, const Vector3d& corner,
                                std::vector<Contact>* contacts) const {
   // Something round is always touched right below its corner, however it turns
   const Vector3d place = corner - start_.radius * normal;
   Contact contact;
   contact.arm = place - center_;
   contact.normal = normal;
-  contact.gap = normal.dot(place) - level;
+  contact.level = level;
+  contact.gap = normal.dot(place) - level - skin;
   if (contact.gap > 0.0)
     contact.gap = std::max(0.0, contact.gap - GetGrain(normal));
   contacts->push_back(contact);

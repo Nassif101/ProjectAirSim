@@ -53,13 +53,16 @@ class Collision::Impl : public Component {
 
   float GetFriction() const;
 
+  bool HasFriction() const;
+
  private:
   friend class Collision::Loader;
 
   Collision::Loader loader_;
-  float restitution_;
-  float friction_;
-  bool collision_enabled_;
+  float restitution_ = 0.0f;
+  float friction_ = 0.0f;
+  bool has_friction_ = false;
+  bool collision_enabled_ = true;
 };
 
 // -----------------------------------------------------------------------------
@@ -75,6 +78,8 @@ void Collision::Load(ConfigJson config_json) {
 float Collision::GetRestitution() const { return pimpl_->GetRestitution(); }
 
 float Collision::GetFriction() const { return pimpl_->GetFriction(); }
+
+bool Collision::HasFriction() const { return pimpl_->HasFriction(); }
 
 bool Collision::IsCollisionEnabled() const {
   return pimpl_->IsCollisionEnabled();
@@ -98,6 +103,8 @@ bool Collision::Impl::IsCollisionEnabled() const { return collision_enabled_; }
 float Collision::Impl::GetRestitution() const { return restitution_; }
 
 float Collision::Impl::GetFriction() const { return friction_; }
+
+bool Collision::Impl::HasFriction() const { return has_friction_; }
 
 // -----------------------------------------------------------------------------
 // class Collision::Loader
@@ -136,6 +143,7 @@ void Collision::Loader::LoadFriction(const json& json) {
 
   impl_.friction_ = LoadLimited(json, Constant::Config::friction, 0.0f,
                                 std::numeric_limits<float>::max());
+  impl_.has_friction_ = json.contains(Constant::Config::friction);
 
   impl_.logger_.LogVerbose(impl_.name_, "'friction' loaded.");
 }

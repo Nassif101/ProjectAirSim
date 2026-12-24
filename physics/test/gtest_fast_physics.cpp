@@ -502,18 +502,20 @@ TEST(FastPhysicsBody, KnowsItsSize) {
   simulator.LoadSceneWithJSON(physics_test_config);
   auto& robot = dynamic_cast<projectairsim::Robot&>(
       simulator.GetScene().GetActors()[0].get());
-  projectairsim::FastPhysicsBody body(robot);
-  Eigen::AlignedBox3d size;
-  double lowest_propeller = -1.0;
-  for (const auto& corner : body.GetCorners({})) {
-    size.extend(corner);
-    if (corner.head<2>().norm() > 0.2)
-      lowest_propeller = std::max(lowest_propeller, corner.z());
-  }
+  Eigen::AlignedBox3d body, propellers;
+  for (const auto& corner : projectairsim::GetBodyCorners(robot))
+    body.extend(corner);
+  for (const auto& corner : projectairsim::GetPropellerCorners(robot))
+    propellers.extend(corner);
+  const Eigen::Vector3d half_box(0.09, 0.055, 0.02);
+  EXPECT_LT((body.max() - half_box).norm(), 1e-5);
+  EXPECT_LT((body.min() + half_box).norm(), 1e-5);
+
   const double reach = 0.253 + 0.5 * 0.2286;  // to the tip of a propeller
-  EXPECT_LT((size.max() - Eigen::Vector3d(reach, reach, 0.02)).norm(), 1e-5);
-  EXPECT_LT((size.min() + Eigen::Vector3d(reach, reach, 0.02)).norm(), 1e-5);
-  EXPECT_NEAR(lowest_propeller, -0.01, 1e-5);
+  const Eigen::Vector3d farthest(reach, reach, -0.01);
+  EXPECT_LT((propellers.max() - farthest).norm(), 1e-5);
+  EXPECT_LT((propellers.min() - Eigen::Vector3d(-reach, -reach, -0.01)).norm(),
+            1e-5);
 }
 
 TEST(FastPhysicsBody, IsStillGrounded) {
@@ -1433,9 +1435,9 @@ TEST_F(Obstacle, StopsATiltedFall) {
 TEST_F(Obstacle, LetsAMovedVehicleFall) {
   for (bool starts_landed : {false, true}) {
     SCOPED_TRACE(starts_landed);
+    Start({0, 0, -1}, Vector3::Zero(), 0.0f, 0.0f, 0.0f);
     MakeVehicle();
     body_->SetIsGrounded(starts_landed);
-    Start({0, 0, -1}, Vector3::Zero(), 0.0f, 0.0f, 0.0f);
     Fly(5.0f, Vector3::Zero());
     if (starts_landed) {
       EXPECT_EQ(Place(), Vector3(0, 0, -1)) << "Should wait where it starts";

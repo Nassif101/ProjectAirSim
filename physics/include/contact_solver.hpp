@@ -19,6 +19,7 @@ struct Contact {
   Eigen::Vector3d arm = Eigen::Vector3d::Zero();
   Eigen::Vector3d normal = Eigen::Vector3d::Zero();  // out of the obstacle
   double gap = 0.0;  // to the obstacle, negative when the body is inside
+  double level = 0.0;  // how far out the surface of the obstacle lies here
   Eigen::Vector3d velocity = Eigen::Vector3d::Zero();  // of the obstacle here
   // Result: how hard the obstacle pushes the body during this step, in N s
   Eigen::Vector3d impulse = Eigen::Vector3d::Zero();

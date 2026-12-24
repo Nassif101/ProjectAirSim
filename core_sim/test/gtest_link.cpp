@@ -131,3 +131,20 @@ TEST(Link, LimitsRestitutionAndFriction) {
     EXPECT_EQ(collision.GetFriction(), settings.expected_friction);
   }
 }
+
+// A friction of 0 can mean that something glides as on ice, or that nobody has
+// thought of it
+TEST(Link, KnowsIfItsFrictionIsSet) {
+  const json with = {{"name", "a"}, {"collision", {{"friction", 0.0}}}};
+  const json without = {{"name", "a"}, {"collision", {{"restitution", 0.1}}}};
+  const json nothing = {{"name", "a"}};
+  for (const auto& [config, is_set] : std::vector<std::pair<json, bool>>{
+           {with, true}, {without, false}, {nothing, false}}) {
+    SCOPED_TRACE(config.dump());
+    auto link = projectairsim::Robot::MakeLink();
+    projectairsim::Robot::LoadLink(link, config);
+    EXPECT_EQ(link.GetCollision().HasFriction(), is_set);
+    EXPECT_EQ(link.GetCollision().GetFriction(), 0.0f);
+    EXPECT_TRUE(link.GetCollision().IsCollisionEnabled());
+  }
+}

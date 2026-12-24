@@ -19,13 +19,25 @@
 namespace microsoft {
 namespace projectairsim {
 
+// The corners of the box that stands for the body of a robot in its
+// configuration, seen from its centre of gravity
+std::vector<Eigen::Vector3d> GetBodyCorners(const Robot& robot);
+
+// Places around the discs of its propellers, seen from there too
+std::vector<Eigen::Vector3d> GetPropellerCorners(const Robot& robot);
+
+// How much a robot rubs on obstacles. Nobody wants it to glide as on ice only
+// because its configuration does not tell.
+float GetContactFriction(const Robot& robot);
+
 // For robots that look themselves for what is in their way: keeps them out of
 // it and tells what they touch
 class RobotContacts {
  public:
   // The robot has the shape of the solid around the corners, which are seen
-  // from its centre of gravity
-  void SetObstacles(const Obstacles* obstacles,
+  // from its centre of gravity. Returns false and changes nothing if one of
+  // them is not a place.
+  bool SetObstacles(const Obstacles* obstacles,
                     const std::vector<Eigen::Vector3d>& corners);
   bool KnowsObstacles() const { return obstacles_ != nullptr; }
   const Obstacles& GetObstacles() const { return *obstacles_; }
@@ -35,8 +47,10 @@ class RobotContacts {
   bool Step(const BasePhysicsBody& body, const Kinematics& cur, TimeSec dt_sec,
             Kinematics* next);
 
-  // To be called when somebody has put the robot somewhere else
-  void Forget() { stepper_.Forget(); }
+  // Where the robot is after a step. Before the next one this tells if somebody
+  // has put it somewhere else since then.
+  void SetLastPose(const Pose& pose);
+  bool IsMovedByOthers(const Pose& pose);
 
   // Tells the robot when it begins to touch an obstacle and when nothing
   // touches it any more
@@ -46,6 +60,8 @@ class RobotContacts {
   const Obstacles* obstacles_ = nullptr;
   CollisionStepper stepper_;
   std::map<int, TimeNano> touched_;  // which obstacles, and when the last time
+  Pose last_pose_;
+  bool has_last_pose_ = false;
 };
 
 }  // namespace projectairsim

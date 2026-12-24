@@ -329,6 +329,34 @@ TEST_F(CollisionStepperTest, TellsHowTheNewSpinTurns) {
   EXPECT_LT((next.accels.angular - accel(next.twist.angular)).norm(), 0.01f);
 }
 
+// The place is on the obstacle, and the vehicle is there after the step and not
+// before it. At this speed that makes a large difference.
+TEST_F(CollisionStepperTest, TellsWhereItTouches) {
+  const int wall = AddBox({3, -50, -50}, {4, 50, 0});
+  std::mt19937 random(4);
+  const auto any = [&] { return 2.0 * random() / random.max() - 1.0; };
+  for (int i = 0; i < 100; ++i) {
+    SCOPED_TRACE(i);
+    const double roll = 3 * any(), pitch = any(), yaw = 3 * any();
+    const double side = 15 * any(), up = 15 * any();
+    const Vector3d spin(9 * any(), 9 * any(), 9 * any());
+    Start({2, 0, -25}, {15, side, up}, roll, pitch, yaw, spin);
+    is_hit_ = false;
+    for (int step = 0; step < 100 && !is_hit_; ++step) Step({0, 0, 0});
+    ASSERT_EQ(stepper_.GetTouches().size(), 1u);
+    const auto& touch = stepper_.GetTouches()[0];
+    EXPECT_EQ(touch.obstacle, wall);
+    EXPECT_NEAR(touch.place.x(), 3.0, 1e-9);
+    ConvexShape placed;
+    MoveShape(shape_, now_.pose.orientation.cast<double>().toRotationMatrix(),
+              Place(), &placed);
+    Separation separation;
+    ASSERT_TRUE(FindSeparation(placed, MakeConvexShape({touch.place}, 0.0),
+                               Vector3d::UnitX(), &separation));
+    EXPECT_LT(separation.gap, 0.005) << "It turns a little out of the way";
+  }
+}
+
 TEST_F(CollisionStepperTest, StopsAtAWallAndFliesAway) {
   AddBox({2, -50, -50}, {3, 50, 50});
   for (double speed : {0.5, 1.0, 3.0, 10.0, 30.0}) {

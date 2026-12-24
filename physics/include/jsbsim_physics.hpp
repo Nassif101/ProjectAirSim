@@ -52,7 +52,7 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   // its JSBSim model and the places with which that touches the ground. Only
   // the wheels stay with JSBSim as long as the airplane stands on them. To be
   // called before the first step.
-  void SetObstacles(const Obstacles* obstacles,
+  bool SetObstacles(const Obstacles* obstacles,
                     const std::vector<Eigen::Vector3d>& points);
   bool FindsObstacles() const { return contacts_.KnowsObstacles(); }
 
@@ -76,13 +76,10 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   CollisionInfo collision_info_;
 
   const Obstacles* ground_ = nullptr;
-  RobotContacts contacts_;                // if it finds obstacles itself
+  RobotContacts contacts_;                // which it finds itself if told to
   std::vector<Eigen::Vector3d> corners_;  // that others have told
   const JSBSimUprightGroundCallback* wheel_ground_ = nullptr;  // JSBSim owns it
   bool is_upright_ = true;
-  // Where it last put the robot, to notice when somebody else moves it
-  Pose last_pose_;
-  bool has_last_pose_ = false;
 
   static constexpr float kGroundCollisionAxisTol = 0.01f;
   static constexpr float kCollisionOffset = 0.001f;  // land with 1 mm air gap

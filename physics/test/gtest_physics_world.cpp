@@ -13,6 +13,7 @@
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/clock.hpp"
 #include "core_sim/simulator.hpp"
+#include "ground_collision_host.hpp"
 #include "gtest/gtest.h"
 #include "physics_world.hpp"
 #include "test_data/physics_test_config.hpp"  // defines physics_test_config
@@ -163,6 +164,13 @@ class RobotAmongObstacles : public ::testing::Test {
     projectairsim::SimClock::Get(clock_);
   }
 
+  // Loads the scene with another text at this place of its configuration
+  void LoadChanged(const std::string& before, const std::string& after) {
+    std::string config = physics_test_config;
+    ASSERT_NE(config.find(before), std::string::npos);
+    Load(config.replace(config.find(before), before.size(), after));
+  }
+
   static std::vector<Vector3d> Box(const Vector3d& low, const Vector3d& high) {
     std::vector<Vector3d> corners;
     for (double x : {low.x(), high.x()})
@@ -179,13 +187,16 @@ class RobotAmongObstacles : public ::testing::Test {
     }
   }
 
-  void Put(const projectairsim::Vector3& position,
-           const projectairsim::Quaternion& orientation =
-               projectairsim::Quaternion::Identity()) {
+  void Put(
+      const projectairsim::Vector3& position,
+      const projectairsim::Quaternion& orientation =
+          projectairsim::Quaternion::Identity(),
+      const projectairsim::Vector3& speed = projectairsim::Vector3::Zero()) {
     projectairsim::Kinematics kinematics;
     kinematics.pose.position = position;
     kinematics.pose.orientation = orientation;
     kinematics.twist = projectairsim::Kinematics().twist;
+    kinematics.twist.linear = speed;
     robot_->UpdateKinematics(kinematics);
   }
 
@@ -213,12 +224,35 @@ TEST_F(RobotAmongObstacles, FallsOnThemAndTellsItOnce) {
   EXPECT_TRUE(info.has_collided);
   EXPECT_EQ(info.object_name, "Floor");
   EXPECT_NEAR(info.normal.z(), -1.0f, 1e-6f);
-  EXPECT_NEAR(info.impact_point.z(), 0.0f, 0.02f);
+  EXPECT_NEAR(info.impact_point.z(), 0.0f, 1e-5f);
   EXPECT_NEAR(info.position.z(), -0.051f, 0.02f);
   EXPECT_NEAR(info.time_stamp * 1e-9, std::sqrt(2 * 0.95 / 9.81), 0.01);
   const auto events = robot_->DrainStepEvents();
   ASSERT_EQ(events.size(), 1) << "Bounces belong to the same touch";
   EXPECT_EQ(events[0]["object_name"], "Floor");
+}
+
+// The place is on the surface, whenever it gets there during a step
+TEST_F(RobotAmongObstacles, TellsWhereItHasTouched) {
+  world_.GetObstacles().Add("Wall", Box({3, -99, -99}, {4, 99, 99}));
+  ASSERT_TRUE(world_.SetRobotBody("Drone1", {}));
+  for (float speed : {2.0f, 7.0f, 20.0f}) {
+    for (float turn : {0.0f, 0.3f, 1.1f}) {
+      SCOPED_TRACE(testing::Message() << speed << " m/s, " << turn << " rad");
+      const projectairsim::Quaternion orientation(Eigen::AngleAxisf(
+          turn, projectairsim::Vector3(1, 2, 3).normalized()));
+      Put({2.4f - 0.05f * speed, 5, -6}, orientation, {speed, 0, 0});
+      Fly(0.3);
+      const auto events = robot_->DrainStepEvents();
+      ASSERT_EQ(events.size(), 1);
+      const auto info = robot_->GetCollisionInfo();
+      EXPECT_NEAR(info.impact_point.x(), 3.0f, 1e-5f);
+      EXPECT_NEAR(info.impact_point.y(), 5.0f, 0.4f);
+      EXPECT_NEAR(info.impact_point.z(), -6.0f, 0.5f);
+      Put({-9, 0, -50});
+      Fly(0.3);
+    }
+  }
 }
 
 TEST_F(RobotAmongObstacles, TellsWhenNothingTouchesItAnyMore) {
@@ -249,6 +283,39 @@ TEST_F(RobotAmongObstacles, HasTheSizeOfItsBodyIfNobodyTellsItsShape) {
   Put({0, 0, -0.3f});
   Fly(2.0);
   EXPECT_NEAR(Height(), 0.5 * 0.04 + 0.001, 5e-4);
+}
+
+// Its box does not have to be around its origin
+TEST_F(RobotAmongObstacles, KnowsWhereItsBodyIs) {
+  const std::string before = "\"inertial\": {";
+  LoadChanged(before, before + "\"origin\": {\"xyz\": \"0 0 0.5\", " +
+                          "\"rpy-deg\": \"0 90 0\"},");
+  world_.GetObstacles().Add("Floor", Box({-9, -9, 0}, {9, 9, 1}));
+  ASSERT_TRUE(world_.SetRobotBody("Drone1", {}));
+  Put({0, 0, -0.7f});
+  Fly(2.0);
+  EXPECT_NEAR(Height(), 0.5 + 0.5 * 0.18 + 0.001, 5e-4) << "Its nose is down";
+}
+
+// Whoever writes a robot file without a friction does not want one on ice
+TEST_F(RobotAmongObstacles, StopsIfNobodyHasSetAFriction) {
+  const std::string friction = ",\n              \"friction\": 0.5";
+  for (const std::string& other :
+       {std::string(), friction.substr(0, friction.size() - 3) + "0.0"}) {
+    SCOPED_TRACE(other);
+    LoadChanged(friction, other);
+    world_.GetObstacles().Add("Floor", Box({-99, -99, 0}, {99, 99, 1}));
+    ASSERT_TRUE(world_.SetRobotBody("Drone1", {}));
+    Put({0, 0, -0.0215f}, projectairsim::Quaternion::Identity(), {1, 0, 0});
+    Fly(1.0);
+    const auto& kinematics = robot_->GetKinematics();
+    if (other.empty()) {
+      EXPECT_NEAR(kinematics.pose.position.x(), 1 / (2 * 0.5 * 9.81), 0.01);
+      EXPECT_TRUE(kinematics.twist.linear.isZero(0.0f));
+    } else {
+      EXPECT_NEAR(kinematics.twist.linear.x(), 1.0, 0.02);
+    }
+  }
 }
 
 // On its side it is the propellers that touch the ground first
@@ -295,20 +362,49 @@ TEST_F(RobotAmongObstacles, StaysOnTheGroundWhereverItIsPut) {
 }
 
 TEST_F(RobotAmongObstacles, IsHeldAfterAStartOnTheGround) {
-  std::string config = physics_test_config;
   const std::string before = "\"name\": \"Drone1\",";
-  config.replace(config.find(before), before.size(),
-                 before + " \"start-landed\": true,");
-  Load(config);
-  world_.GetObstacles().Add("Floor", Box({-9, -9, 0}, {9, 9, 1}));
-  ASSERT_TRUE(world_.SetRobotBody("Drone1",
-                                  Box({-0.2, -0.2, -0.05}, {0.2, 0.2, 0.05})));
-  const double height = Height();
+  const projectairsim::Quaternion upright(1, 0, 0, 0), turned(0.9f, 0, 0.1f, 0);
+  for (double wait : {1.0, 0.0}) {  // it can also be moved before it starts
+    for (bool is_moved : {true, false}) {
+      SCOPED_TRACE(testing::Message() << wait << ", " << is_moved);
+      LoadChanged(before, before + " \"start-landed\": true,");
+      world_.GetObstacles().Add("Floor", Box({-9, -9, 0}, {9, 9, 1}));
+      ASSERT_TRUE(world_.SetRobotBody(
+          "Drone1", Box({-0.2, -0.2, -0.05}, {0.2, 0.2, 0.05})));
+      const projectairsim::Vector3 start =
+          robot_->GetKinematics().pose.position;
+      Fly(wait);
+      EXPECT_EQ(robot_->GetKinematics().pose.position, start)
+          << "Should not fall";
+      if (is_moved)
+        Put({0, 0, -1}, upright);
+      else
+        Put(start, turned.normalized());
+      Fly(3.0);
+      EXPECT_NEAR(Height(), 0.051, 5e-4) << "Somebody moved it, so it should";
+    }
+  }
+}
+
+// The runtime gets the height of the landing gear, but not how wide it is
+TEST_F(RobotAmongObstacles, StandsOnItsLandingGear) {
+  projectairsim::GroundCollisionHost host({0.0f, 0.25f});
+  host.LoadScene(simulator_.GetScene(), &world_);
+  for (int i = 0; i < 24; ++i) {
+    SCOPED_TRACE(i);
+    const float heading = static_cast<float>(i);
+    const projectairsim::Vector3 axis(std::cos(heading), std::sin(heading), 0);
+    const projectairsim::Vector3 speed(0.5f * std::sin(2 * heading),
+                                       0.5f * std::cos(2 * heading), 0.5f);
+    Put({0, 0, -0.35f},
+        projectairsim::Quaternion(Eigen::AngleAxisf(0.1f, axis)), speed);
+    Fly(4.0);
+    EXPECT_NEAR(Height(), 0.251, 5e-4) << "Should not fall over";
+    EXPECT_TRUE(robot_->GetKinematics().twist.linear.isZero(0.0f));
+  }
+  Put({0, 0, -0.1f}, projectairsim::Quaternion(0, 1, 0, 0));
   Fly(1.0);
-  EXPECT_EQ(Height(), height) << "Should not fall";
-  Put({0, 0, -1});
-  Fly(1.0);
-  EXPECT_NEAR(Height(), 0.051, 5e-4) << "Somebody moved it, so it should fall";
+  EXPECT_NEAR(Height(), 0.5 * 0.04 + 0.001, 5e-4) << "Should lie on its back";
 }
 
 // Who puts it below the ground can read that back before it comes out again
@@ -334,6 +430,8 @@ TEST_F(RobotAmongObstacles, IsLiftedAfterItWasPutBelowTheGround) {
 TEST_F(RobotAmongObstacles, NeedsReportsIfItDoesNotKnowThem) {
   world_.GetObstacles().Add("Floor", Box({-9, -9, 0}, {9, 9, 1}));
   EXPECT_FALSE(world_.SetRobotBody("Somebody else", {}));
+  EXPECT_FALSE(world_.SetRobotBody("Drone1", {{0, 0, NAN}}));
+  EXPECT_FALSE(world_.SetRobotBody("Drone1", {{0, 0, 0}, {INFINITY, 0, 0}}));
   Put({0, 0, -0.3f});
   Fly(1.0);
   EXPECT_LT(Height(), -1.0) << "Nobody told it about the floor";

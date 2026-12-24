@@ -99,8 +99,8 @@ bool PhysicsWorld::SetRobotBody(const std::string& robot_id,
                                                                points);
     }
     if (body->GetPhysicsType() == PhysicsType::kJSBSimPhysics) {
-      static_cast<JSBSimPhysicsBody&>(*body).SetObstacles(&obstacles_, points);
-      return true;
+      return static_cast<JSBSimPhysicsBody&>(*body).SetObstacles(&obstacles_,
+                                                                 points);
     }
   }
   return false;

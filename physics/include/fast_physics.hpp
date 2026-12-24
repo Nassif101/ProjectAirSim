@@ -42,11 +42,6 @@ class FastPhysicsBody : public BasePhysicsBody {
   std::vector<std::reference_wrapper<const Link>> InitializeLiftDragLinks(
       const std::vector<Link>& links);
 
-  // What sticks out: the body, which these points describe, or a simple box if
-  // there are none, and the propellers
-  std::vector<Eigen::Vector3d> GetCorners(
-      const std::vector<Eigen::Vector3d>& points) const;
-
   void ReadRobotData();
   void WriteRobotData(const Kinematics& kinematics,
                       TimeNano external_time_stamp = -1);
@@ -56,10 +51,10 @@ class FastPhysicsBody : public BasePhysicsBody {
   bool NeedsCollisionResponse(const Kinematics& next_kin);
 
   // Makes the body look itself for what is in its way. It gets the shape of the
-  // solid around these points and its propellers, or around a simple box and
-  // its propellers if there are no points. Otherwise somebody else has to
-  // report its contacts. That is always so for robots with wheels: then this
-  // returns false.
+  // solid around these points and its propellers, or around the box of its
+  // configuration and its propellers if there are no points. Otherwise somebody
+  // else has to report its contacts. That is always so for robots with wheels:
+  // then this returns false.
   bool SetObstacles(const Obstacles* obstacles,
                     const std::vector<Eigen::Vector3d>& points);
   bool FindsObstacles() const { return contacts_.KnowsObstacles(); }
@@ -108,9 +103,6 @@ class FastPhysicsBody : public BasePhysicsBody {
   RobotContacts contacts_;  // if it finds obstacles itself
 
   CollisionInfo collision_info_;
-  // Where it last put the robot, to notice when somebody else moves it
-  Pose last_pose_;
-  bool has_last_pose_ = false;
 
   static constexpr float kGroundCollisionAxisTol = 0.01f;
   static constexpr float kCollisionOffset = 0.001f;  // land with 1 mm air gap

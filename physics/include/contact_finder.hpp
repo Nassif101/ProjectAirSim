@@ -83,9 +83,9 @@ class ContactFinder {
                             const Moment& moment,
                             std::vector<Contact>* contacts) const;
 
-  // Adds one below a corner of the vehicle that must stay over this level. All
-  // this is seen from the start of the step.
-  void AddContact(const Eigen::Vector3d& normal, double level,
+  // Adds one below a corner of the vehicle that must stay over the skin of a
+  // surface at this level. All this is seen from the start of the step.
+  void AddContact(const Eigen::Vector3d& normal, double level, double skin,
                   const Eigen::Vector3d& corner,
                   std::vector<Contact>* contacts) const;
 

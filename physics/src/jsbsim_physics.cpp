@@ -207,11 +207,13 @@ void JSBSimPhysicsBody::InitializeJSBSim(){
   jsbsim_initialized_ = true;
 }
 
-void JSBSimPhysicsBody::SetObstacles(
+bool JSBSimPhysicsBody::SetObstacles(
     const Obstacles* obstacles, const std::vector<Eigen::Vector3d>& points) {
+  if (!contacts_.SetObstacles(obstacles, points)) return false;
   corners_ = points;
   ground_ = obstacles;
-  contacts_.SetObstacles(obstacles, points);
+  friction_ = GetContactFriction(sim_robot_);
+  return true;
 }
 
 // How far its wheels reach down from its centre of gravity
@@ -229,13 +231,8 @@ double JSBSimPhysicsBody::GetDeepestWheel() const {
 
 // What sticks out, seen from its centre of gravity
 std::vector<Eigen::Vector3d> JSBSimPhysicsBody::GetCorners() const {
-  std::vector<Eigen::Vector3d> corners = corners_;
-  const Eigen::Vector3d half_box =
-      sim_robot_.GetLinks()[0].GetInertial().GetBodyBox().cast<double>() / 2;
-  for (double x : {-1.0, 1.0})
-    for (double y : {-1.0, 1.0})
-      for (double z : {-1.0, 1.0})
-        corners.push_back(half_box.cwiseProduct(Eigen::Vector3d(x, y, z)));
+  std::vector<Eigen::Vector3d> corners = GetBodyCorners(sim_robot_);
+  corners.insert(corners.end(), corners_.begin(), corners_.end());
 
   // Its wing
   const auto aircraft = model_->GetAircraft();
@@ -431,20 +428,14 @@ void JSBSimPhysicsBody::ReadRobotData() {
   env_wind_velocity_ = cur_env.wind_velocity;
 
   // Goes on from where somebody has put it
-  const Pose& pose = kinematics_.pose;
-  if (has_last_pose_ &&
-      (pose.position != last_pose_.position ||
-       pose.orientation.coeffs() != last_pose_.orientation.coeffs())) {
+  if (contacts_.IsMovedByOthers(kinematics_.pose))
     SyncJSBSimStateToKinematics(kinematics_);
-    contacts_.Forget();
-  }
 }
 
 void JSBSimPhysicsBody::WriteRobotData(const Kinematics& kinematics,
                                      TimeNano external_time_stamp) {
   sim_robot_.UpdateKinematics(kinematics, external_time_stamp);
-  last_pose_ = kinematics.pose;
-  has_last_pose_ = true;
+  contacts_.SetLastPose(kinematics.pose);
 }
 
 bool JSBSimPhysicsBody::IsStillGrounded() {

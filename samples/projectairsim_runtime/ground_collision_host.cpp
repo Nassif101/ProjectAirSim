@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "core_sim/actuators/wheel.hpp"
+#include "robot_contacts.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -100,22 +101,17 @@ void GroundCollisionHost::UnloadScene() {
 // Nothing stands for the size of the body in its configuration.
 std::vector<Eigen::Vector3d> GroundCollisionHost::BuildRobotBody(
     const Robot& robot) const {
-  std::vector<Eigen::Vector3d> points;
-  if (settings_.ground_clearance_m <= 0.0f) return points;
+  if (settings_.ground_clearance_m <= 0.0f) return {};
 
-  const auto& inertial = robot.GetLinks().front().GetInertial();
-  const auto& origin = inertial.GetOrigin();
-  const Vector3 half_box = inertial.GetBodyBox() * 0.5f;
-  for (float x : {-1.0f, 1.0f})
-    for (float y : {-1.0f, 1.0f})
-      for (float z : {-1.0f, 1.0f}) {
-        Vector3 corner =
-            origin.translation_ +
-            origin.rotation_ * half_box.cwiseProduct(Vector3(x, y, z));
-        points.push_back(corner.cast<double>());
-        corner.z() = settings_.ground_clearance_m;
-        points.push_back(corner.cast<double>());
-      }
+  auto points = GetBodyCorners(robot);
+  Eigen::AlignedBox3d outline;
+  for (const auto& corner : points) outline.extend(corner);
+  for (const auto& corner : GetPropellerCorners(robot)) outline.extend(corner);
+  // Nobody has told where its feet are. They are as far apart as they can be,
+  // so that it does not fall over when it lands.
+  for (double x : {outline.min().x(), outline.max().x()})
+    for (double y : {outline.min().y(), outline.max().y()})
+      points.emplace_back(x, y, settings_.ground_clearance_m);
   return points;
 }
 

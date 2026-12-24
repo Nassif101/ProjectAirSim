@@ -463,6 +463,7 @@ class AirplaneAmongObstacles : public ::testing::Test {
       config["jsbsim-engine-path"] = model + "/Engines";
       config["jsbsim-systems-path"] = model + "/Systems";
     }
+    if (!has_friction_) config["links"][0]["collision"].erase("friction");
     projectairsim::Scene::LoadRobot(*robot_, config);
     robot_->SetStartLanded(false);
     robot_->UpdateKinematics(MakeKinematics(
@@ -507,6 +508,7 @@ class AirplaneAmongObstacles : public ::testing::Test {
     return points;
   }
 
+  bool has_friction_ = true;  // does the configuration tell it?
   projectairsim::Obstacles obstacles_;
   std::unique_ptr<projectairsim::Robot> robot_;
   std::shared_ptr<projectairsim::JSBSimPhysicsBody> body_;
@@ -580,6 +582,15 @@ TEST_F(AirplaneAmongObstacles, LandsWithoutWheels) {
       0.0f, 0.01f)
       << "Should lie on its wing";
   EXPECT_GT(Position().x(), 5.0f);
+}
+
+TEST_F(AirplaneAmongObstacles, StopsIfNobodyHasSetAFriction) {
+  has_friction_ = false;
+  AddGround(-1);
+  Load("x8", "constant", {0, 0, -1.1f}, {15, 0, 0});
+  Fly(8);
+  EXPECT_TRUE(Velocity().isZero(0.0f));
+  EXPECT_FALSE(body_->SetObstacles(&obstacles_, {{0, 0, NAN}}));
 }
 
 // Neither its wheels nor anything else may throw it back up, whatever it falls
