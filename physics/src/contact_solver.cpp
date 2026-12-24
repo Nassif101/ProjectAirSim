@@ -23,7 +23,7 @@ constexpr double kRecovery = 0.2;       // of the depth beyond that, per step
 constexpr double kMaxRecoverySpeed = 1.0;  // m/s
 constexpr double kStill = 1e-5;            // m/s
 constexpr double kCreeping = 1e-4;         // m/s
-constexpr double kGive = 1e-9;             // of the speed that a push changes
+constexpr double kGive = 1e-8;             // of the speed that a push changes
 constexpr double kTooDeep = 1e-6;          // m, beyond the allowed depth
 
 // How the body moves and turns: six numbers, scaled so that its mass and its
@@ -62,6 +62,11 @@ class Scale {
 
 // One contact and what it does to the body. The place cannot go into the
 // obstacle, and it rubs along it, but it is never pulled back.
+//
+// It rubs at most `friction` times as strong as it presses. So all pushes that
+// are possible form a cone, and Find() takes the one that fits best. Such a
+// push would lift a body that slides, by `friction` times the speed of sliding.
+// `lift` makes up for that.
 struct Hold {
   Vector normal, across[2];  // the directions
   Motion out, side[2];       // the same for the scaled motion
@@ -69,16 +74,20 @@ struct Hold {
   Vector2 obstacle_side;
   double goal = 0.0;  // the lowest speed out of the obstacle that is allowed
   double given = 0.0;  // an impulse that it has pushed back already
-  // The most that it rubs: a part of the pressure, or a fixed impulse
-  double friction = 0.0;
-  double fixed_rub = 0.0;
   // Result: the impulses in these directions
   double press = 0.0;
   Vector2 rub = Vector2::Zero();
 
-  // Obstacles give way by a tiny amount, so that the pushes follow from the
-  // motion: speed per impulse, much less than the body has itself
-  double give;
+  // For the search. Obstacles give way a little: speed per impulse, beyond the
+  // push that is known already
+  double friction = 0.0;
+  double give = 0.0;
+  double known_press = 0.0;
+  Vector2 known_rub = Vector2::Zero();
+  double lift = 0.0;
+  bool slides = false;
+  Vector2 rub_direction = Vector2::Zero();
+  double rub_part = 0.0;  // of what would be needed to stop it
 
   Hold(const Contact& contact, const Scale& scale) : normal(contact.normal) {
     across[0] = normal
@@ -87,7 +96,6 @@ struct Hold {
                     .normalized();
     across[1] = normal.cross(across[0]);
     out = scale.At(contact.arm, normal);
-    give = kGive * out.squaredNorm();
     obstacle_out = contact.velocity.dot(normal);
     for (int i : {0, 1}) {
       side[i] = scale.At(contact.arm, across[i]);
@@ -105,39 +113,60 @@ struct Hold {
     return press * normal + rub[0] * across[0] + rub[1] * across[1];
   }
 
-  double MostRub() const { return friction * (press + given) + fixed_rub; }
-
   // What the body gains because the obstacle moves
   double Work() const { return press * obstacle_out + rub.dot(obstacle_side); }
 
-  // Finds the pushes that belong to this motion
+  void Begin(double new_friction, double softness) {
+    friction = new_friction;
+    give = softness * out.squaredNorm();
+    known_press = press;
+    known_rub = rub;
+  }
+
+  // Finds the push that belongs to this motion
   void Find(const Motion& motion) {
-    press = std::max(0.0, goal - SpeedOut(motion)) / give;
-    rub = -Slide(motion) / give;
-    if (rub.norm() > MostRub()) rub *= MostRub() / rub.norm();
+    const double wanted = known_press + (goal - lift - SpeedOut(motion)) / give;
+    const Vector2 wanted_rub = known_rub - Slide(motion) / give;
+    const double size = wanted_rub.norm();
+    press = std::max(0.0, wanted);
+    rub = wanted_rub;
+    slides = size >= friction * (press + given);
+    if (!slides) return;
+    // The nearest one that friction allows
+    press = std::max(0.0, (wanted + friction * (size - friction * given)) /
+                              (1.0 + friction * friction));
+    rub_part = size > 0.0 ? friction * (press + given) / size : 0.0;
+    rub = rub_part * wanted_rub;
+    rub_direction = size > 0.0 ? Vector2(wanted_rub / size) : wanted_rub;
   }
 
-  Motion Effect() const {
-    return press * out + rub[0] * side[0] + rub[1] * side[1];
-  }
+  Motion Effect() const { return press * out + Along(rub); }
 
-  // How much these pushes shrink when the motion changes
-  Matrix6 Slope(const Motion& motion) const {
-    Matrix6 slope = Matrix6::Zero();
-    Motion pressed = out;  // what more pressure does
+  // How much the push shrinks when the motion changes, if its lift does too
+  Matrix6 Slope(const Motion& motion, bool lift_changes) const {
+    Motion lifted = Motion::Zero();
     const Vector2 slide = Slide(motion);
-    const double sliding = slide.norm();
-    if (sliding > MostRub() * give) {
-      const Vector2 along = slide / sliding;
-      const Motion turned = along[0] * side[1] - along[1] * side[0];
-      slope += MostRub() / sliding * turned * turned.transpose();
-      pressed -= friction * (along[0] * side[0] + along[1] * side[1]);
-    } else if (MostRub() > 0.0) {
-      slope += side[0] * side[0].transpose() / give;
-      slope += side[1] * side[1].transpose() / give;
+    if (lift_changes && slide.norm() > 0.0)
+      lifted = friction / slide.norm() * Along(slide);
+    Matrix6 slope = Matrix6::Zero();
+    if (slides) {
+      const Motion pressed = out + friction * Along(rub_direction);
+      const Motion turned =
+          rub_direction[0] * side[1] - rub_direction[1] * side[0];
+      slope = rub_part * turned * turned.transpose();
+      if (press > 0.0)
+        slope += pressed / (1.0 + friction * friction) *
+                 (pressed + lifted).transpose();
+    } else {
+      slope = side[0] * side[0].transpose() + side[1] * side[1].transpose();
+      if (press > 0.0) slope += out * (out + lifted).transpose();
     }
-    if (press > 0.0) slope += pressed * out.transpose() / give;
-    return slope;
+    return slope / give;
+  }
+
+ private:
+  Motion Along(const Vector2& direction) const {
+    return direction[0] * side[0] + direction[1] * side[1];
   }
 };
 
@@ -152,9 +181,15 @@ Motion FindPushes(const Motion& free, const Motion& motion,
   return error;
 }
 
-Matrix6 FindSlope(const Motion& motion, const std::vector<Hold>& holds) {
+void FindLifts(const Motion& motion, std::vector<Hold>* holds) {
+  for (auto& hold : *holds)
+    hold.lift = hold.friction * hold.Slide(motion).norm();
+}
+
+Matrix6 FindSlope(const Motion& motion, bool lifts_change,
+                  const std::vector<Hold>& holds) {
   Matrix6 slope = Matrix6::Identity();
-  for (const auto& hold : holds) slope += hold.Slope(motion);
+  for (const auto& hold : holds) slope += hold.Slope(motion, lifts_change);
   return slope;
 }
 
@@ -166,52 +201,56 @@ bool IsExact(const Motion& change, const Motion& free) {
 // six equations, but which ones depends on where the body presses, sticks and
 // slides. So this assumes what it sees in the guess, solves them, and looks
 // again. It mostly takes 2 or 3 steps. Returns false if it goes back and forth
-// without an end.
-bool SolveDirectly(const Motion& free, double friction,
+// without an end, or if it is careful and cannot get any closer.
+bool SolveDirectly(const Motion& free, bool is_careful,
                    std::vector<Hold>* holds, Motion* motion) {
-  constexpr int kMaxSteps = 10;
+  constexpr double kSmallError = 1e-10;
+  constexpr int kMaxTries = 12;
+  const int max_steps = is_careful ? 15 : 10;
 
-  for (auto& hold : *holds) {
-    hold.friction = friction;
-    hold.fixed_rub = 0.0;
-  }
-  for (int step = 0; step < kMaxSteps; ++step) {
-    const Motion error = FindPushes(free, *motion, holds);
-    const Motion change =
-        FindSlope(*motion, *holds).partialPivLu().solve(error);
-    *motion -= change;
+  FindLifts(*motion, holds);
+  Motion error = FindPushes(free, *motion, holds);
+  for (int step = 0; step < max_steps; ++step) {
+    Motion change =
+        FindSlope(*motion, true, *holds).partialPivLu().solve(error);
+    const Motion start = *motion;
+    const double allowed = std::max(error.norm(), kSmallError);
+    int tries = 0;
+    do {
+      if (tries > 0) change *= 0.5;
+      *motion = start - change;
+      FindLifts(*motion, holds);
+      error = FindPushes(free, *motion, holds);
+    } while (is_careful && error.norm() > allowed && ++tries < kMaxTries);
+    if (tries == kMaxTries) return false;
     if (IsExact(change, free)) return true;
   }
   return false;
 }
 
-// Does the same with fixed limits of friction. Then exactly one motion fits:
-// the one that takes the least work, and `error` points away from it. It never
-// goes into an obstacle and never gains energy.
-void SolveWithFixedLimits(const Motion& free, const Eigen::VectorXd& limits,
-                          std::vector<Hold>* holds, Motion* motion) {
-  constexpr int kMaxSteps = 50;
-  constexpr int kMaxTries = 40;
+// Does the same without changing the lifts. Then exactly one motion fits: the
+// one that takes the least work, and `error` points away from it. No push of it
+// gives the body energy.
+void SolveWithFixedLifts(const Motion& free, std::vector<Hold>* holds,
+                         Motion* motion) {
+  constexpr int kMaxSteps = 20;
+  constexpr int kMaxTries = 30;
 
-  for (size_t i = 0; i < holds->size(); ++i) {
-    (*holds)[i].friction = 0.0;
-    (*holds)[i].fixed_rub = limits[i];
-  }
   for (int step = 0; step < kMaxSteps; ++step) {
     const Motion error = FindPushes(free, *motion, holds);
-    const Motion change = FindSlope(*motion, *holds).llt().solve(error);
+    const Motion change = FindSlope(*motion, false, *holds).llt().solve(error);
     // Go so far in this direction that the work stops to shrink
     const double most = error.dot(change);
     double part = 1.0, too_short = 0.0, too_far = 0.0;
     for (int i = 0; i < kMaxTries; ++i) {
       const double shrinks =
           FindPushes(free, *motion - part * change, holds).dot(change);
-      if (std::abs(shrinks) < 0.01 * most) break;
+      if (std::abs(shrinks) < 0.1 * most) break;
       (shrinks > 0.0 ? too_short : too_far) = part;
       part = too_far > 0.0 ? 0.5 * (too_short + too_far) : 2.0 * part;
     }
     *motion -= part * change;
-    if (IsExact(change, free)) break;
+    if (IsExact(part * change, free)) break;
   }
   FindPushes(free, *motion, holds);
 }
@@ -219,50 +258,62 @@ void SolveWithFixedLimits(const Motion& free, const Eigen::VectorXd& limits,
 // Finds all pushes and returns the motion that they lead to
 Motion SolvePushes(const Motion& free, double friction,
                    std::vector<Hold>* holds) {
-  constexpr int kMaxRounds = 50;
-  constexpr double kSmallError = 1e-6;  // of the largest friction
+  constexpr int kMaxRounds = 20;
+  constexpr double kHarder = 0.3;  // from round to round
+  constexpr double kHardest = 1e-6;
+  constexpr double kSmallChange = 1e-10;
 
+  const auto forget = [](std::vector<Hold>* holds) {
+    for (auto& hold : *holds) {
+      hold.press = hold.lift = 0.0;
+      hold.rub.setZero();
+    }
+  };
+  forget(holds);
+  for (auto& hold : *holds) hold.Begin(friction, kGive);
   Motion motion = free;
-  if (SolveDirectly(free, friction, holds, &motion)) return motion;
+  if (SolveDirectly(free, false, holds, &motion)) return motion;
 
-  // Sometimes that does not work, because friction depends on the pressure and
-  // the pressure on friction. So fix the limits of friction, correct them until
-  // they fit, and try the direct way again from there. Hardly ever they never
-  // fit. Then the best ones have to do.
-  std::vector<Hold> best;
-  Motion best_motion;
-  double least_error = std::numeric_limits<double>::infinity();
-  Eigen::VectorXd limits = Eigen::VectorXd::Zero(holds->size());
-  Eigen::VectorXd change = limits;
-  double part = 1.0;
+  // Friction depends on the pressure and the pressure on friction, and with
+  // hard obstacles a tiny motion changes both a lot. So begin with soft ones
+  // and make them harder, while every contact keeps the push that it has.
+  forget(holds);
   motion = free;
+  double softness = 1.0;
   for (int round = 0; round < kMaxRounds; ++round) {
-    SolveWithFixedLimits(free, limits, holds, &motion);
-    std::vector<Hold> found = *holds;
-    Motion exact = motion;
-    if (SolveDirectly(free, friction, &found, &exact)) {
-      holds->swap(found);
-      return exact;
+    for (auto& hold : *holds) hold.Begin(friction, softness);
+    const Motion before = motion;
+    if (round == 0) {  // A body that can rest somewhere does so
+      SolveWithFixedLifts(free, holds, &motion);
+    } else if (!SolveDirectly(free, true, holds, &motion)) {
+      motion = before;
+      FindLifts(motion, holds);
+      SolveWithFixedLifts(free, holds, &motion);
     }
-    const Eigen::VectorXd last = change;
-    double most_press = 0.0;
-    for (size_t i = 0; i < holds->size(); ++i) {
-      const double press = (*holds)[i].press + (*holds)[i].given;
-      most_press = std::max(most_press, press);
-      change[i] = friction * press - limits[i];
+    double change = (motion - before).norm();
+    for (const auto& hold : *holds) {
+      const double lift = friction * hold.Slide(motion).norm();
+      const double goes_in = (hold.press - hold.known_press) * hold.give;
+      if (hold.press > 0.0 || hold.known_press > 0.0) {
+        change = std::max({change, std::abs(goes_in) / hold.out.norm(),
+                           std::abs(lift - hold.lift) / hold.out.norm()});
+      }
     }
-    const double error = change.lpNorm<Eigen::Infinity>();
-    if (error < least_error) {
-      least_error = error;
-      best = *holds;
-      best_motion = motion;
-    }
-    if (error <= kSmallError * friction * most_press) break;
-    if (change.dot(last) < 0.0) part *= 0.5;  // they jump back and forth
-    limits = (limits + part * change).cwiseMax(0.0);
+    if (round > 0 && change < kSmallChange * (1.0 + free.norm())) return motion;
+    softness = std::max(kHarder * softness, kHardest);
   }
-  holds->swap(best);
-  return best_motion;
+
+  // It is close, but it may still go into an obstacle a little. So press there
+  std::vector<Hold> last = *holds;
+  forget(&last);
+  for (auto& hold : last) {
+    hold.given = 0.0;
+    hold.Begin(0.0, kGive);
+  }
+  const Motion found = motion;
+  SolveWithFixedLifts(found, &last, &motion);
+  for (size_t i = 0; i < holds->size(); ++i) (*holds)[i].press += last[i].press;
+  return motion;
 }
 
 // Where the body hits something fast, it does not just stop. The obstacle also
@@ -280,7 +331,8 @@ Motion Bounce(const Motion& start, const Motion& free, const Motion& way,
   for (size_t i = 0; i < holds->size(); ++i) {
     Hold hold = (*holds)[i];
     const double gap = std::max(contacts[i].gap, 0.0);
-    if (gap + hold.SpeedOut(way) * dt > kTouching) continue;
+    const double gap_at_end = gap + hold.SpeedOut(way) * dt;
+    if (std::min(gap, gap_at_end) > kTouching) continue;
     if (hold.SpeedOut(start) < -kBounceSpeed) {
       hits.push_back(stops.size());
       const double speed = -hold.SpeedOut(free);
@@ -292,22 +344,34 @@ Motion Bounce(const Motion& start, const Motion& free, const Motion& way,
   }
   if (hits.empty()) return way;
 
-  const Motion before = start + time / dt * (free - start);
-  const Motion stopped = SolvePushes(before, surface.friction, &stops);
+  // It must not end up with more energy than it had at the hit, or than it had
+  // at first and got from other forces on the way of this step
+  const double most_at_end =
+      0.5 * start.squaredNorm() + (free - start).dot(way);
+  const std::vector<Hold> unsolved = stops;
+  Motion stopped;
+  double left;  // of the energy, when it stands still where it presses
+  for (const double part_of_step : {time / dt, 1.0}) {
+    // What other forces do after the hit only counts if it is needed for that
+    const Motion before = start + part_of_step * (free - start);
+    stops = unsolved;
+    stopped = SolvePushes(before, surface.friction, &stops);
+    left = std::min(0.5 * before.squaredNorm(), most_at_end) -
+           0.5 * stopped.squaredNorm();
+    for (const Hold& hold : stops) left += hold.Work();
+    if (left >= 0.0) break;
+  }
 
   // Several places together could throw the body faster than it came. So they
-  // give back only as much as adds no energy. All places that press stand still
-  // at this moment, so that means: a + c * part^2 <= 0
+  // give back only as much as there is energy for
   Motion back = Motion::Zero();
-  double a = 0.5 * (stopped.squaredNorm() - before.squaredNorm());
-  for (const Hold& hold : stops) a -= hold.Work();
   for (size_t i : hits) {
     stops[i].given = surface.restitution * stops[i].press;
     back += stops[i].given * stops[i].out;
   }
-  const double c = 0.5 * back.squaredNorm();
+  const double needed = 0.5 * back.squaredNorm();
   double part = 1.0;
-  if (a + c > 0.0) part = a < 0.0 ? std::sqrt(-a / c) : 0.0;
+  if (needed > left) part = left > 0.0 ? std::sqrt(left / needed) : 0.0;
 
   std::vector<Hold> rest = stops;
   for (Hold& hold : rest) hold.given *= part;
@@ -355,14 +419,13 @@ bool SolveContacts(const Kinematics& cur, float mass_inv,
 
   // Step 2 - Find its way, and how it moves at the end of it
   Motion way = SolvePushes(free, surface.friction, &holds);
+  bool in_the_way = false;
+  for (const Hold& hold : holds) in_the_way = in_the_way || hold.press > 0.0;
   Motion motion = surface.restitution > 0.0f
                       ? Bounce(start, free, way, *contacts, surface, dt, &holds)
                       : way;
-  bool in_the_way = false;
-  for (size_t i = 0; i < holds.size(); ++i) {
+  for (size_t i = 0; i < holds.size(); ++i)
     (*contacts)[i].impulse = holds[i].Impulse();
-    in_the_way = in_the_way || !(*contacts)[i].impulse.isZero(0.0);
-  }
 
   // Step 3 - Where the body is still too deep inside, move it out without
   // giving it any speed

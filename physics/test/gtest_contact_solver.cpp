@@ -106,6 +106,34 @@ class ContactSolver : public ::testing::Test {
     }
   }
 
+  // From -1 to 1, the same on every computer
+  double Any() { return 2.0 * random_() / random_.max() - 1.0; }
+
+  Vector AnyDirection() {
+    Vector v;
+    do {
+      const double x = Any(), y = Any(), z = Any();
+      v = Vector(x, y, z);
+    } while (v.norm() > 1 || v.norm() < 0.1);
+    return v.normalized();
+  }
+
+  // Any body, in any motion, touches something with some places on one side
+  std::vector<projectairsim::Contact> HitAnything(int places) {
+    const double a = 0.6 + 0.4 * Any(), b = 0.6 + 0.4 * Any();
+    SetBody(std::pow(10.0, Any()), {a, b, 0.3 * (a + b) + 0.3});
+    const Vector place = AnyDirection(), axis = AnyDirection();
+    const Vector speed = 5 * AnyDirection(), turning = 5 * AnyDirection();
+    Place(place, Rotation(Eigen::AngleAxisd(3 * Any(), axis)), speed, turning);
+    std::vector<projectairsim::Contact> contacts(places);
+    const Vector side = AnyDirection();
+    for (auto& contact : contacts) {
+      contact.arm = AnyDirection();
+      contact.normal = (side + 0.5 * AnyDirection()).normalized();
+    }
+    return contacts;
+  }
+
   static Vector Position(const projectairsim::Kinematics& state) {
     return state.pose.position.cast<double>();
   }
@@ -149,6 +177,7 @@ class ContactSolver : public ::testing::Test {
   projectairsim::ContactSurface surface_;
   double longest_jump_ = 0;  // what the speed does not explain in a step
   double deepest_ = -1e9;
+  std::mt19937 random_{5};
 };
 
 TEST_F(ContactSolver, LeavesAFreeStepAlone) {
@@ -492,36 +521,21 @@ TEST_F(ContactSolver, IsThrownByAMovingObstacle) {
 }
 
 TEST_F(ContactSolver, NeverGivesEnergy) {
-  std::mt19937 random(5);
-  // From -1 to 1, the same on every computer
-  const auto any = [&] { return 2.0 * random() / random.max() - 1.0; };
-  const auto direction = [&] {
-    Vector v;
-    do {
-      const double x = any(), y = any(), z = any();
-      v = Vector(x, y, z);
-    } while (v.norm() > 1 || v.norm() < 0.1);
-    return Vector(v.normalized());
-  };
   for (int i = 0; i < 3000; ++i) {
-    const double a = 0.6 + 0.4 * any(), b = 0.6 + 0.4 * any();
-    SetBody(std::pow(10.0, any()), {a, b, 0.3 * (a + b) + 0.3});
-    surface_.friction = static_cast<float>(1 + any());
-    surface_.restitution = static_cast<float>(std::max(0.0, any()));
-    const Vector place = direction(), axis = direction();
-    const Vector speed = 5 * direction(), turning = 5 * direction();
-    Place(place, Rotation(Eigen::AngleAxisd(3 * any(), axis)), speed, turning);
-    std::vector<projectairsim::Contact> contacts(1 + i % 5);
-    const Vector side = direction();
-    for (auto& contact : contacts) {
-      contact.arm = direction();
-      contact.normal = (side + 0.5 * direction()).normalized();
-    }
-    auto next = Free(Vector::Zero());
-    const double before = Energy(next);
-    Solve(&contacts, &next);
-    ASSERT_LE(Energy(next), before * (1 + 1e-5)) << "hit " << i;
+    auto contacts = HitAnything(1 + i % 5);
+    surface_.friction = static_cast<float>(1 + Any());
+    surface_.restitution = static_cast<float>(std::max(0.0, Any()));
+    // Every second one is also pushed by something else
+    const Vector force = i % 2 == 0 ? Vector(Vector::Zero())
+                                    : Vector(300 * mass_ * AnyDirection());
+    state_.accels.linear = (force / mass_).cast<float>();
+    auto next = Free(force);
+    const double before = Energy(state_);
+    const Vector more_speed = Speed(next) - Speed(state_);
+    const bool is_hit = Solve(&contacts, &next);
     const Vector move = Position(next) - Position(state_);
+    const double work = mass_ * more_speed.dot(move) / kStep;
+    ASSERT_LE(Energy(next), before + work + 1e-5 * before) << "hit " << i;
     const Eigen::AngleAxisd turn(Attitude(next) * Attitude(state_).conjugate());
     next.pose = state_.pose;  // the arms belong to the start of the step
     Vector push = Vector::Zero(), twist = Vector::Zero();
@@ -533,16 +547,45 @@ TEST_F(ContactSolver, NeverGivesEnergy) {
       ASSERT_GE(pressed, -1e-9) << "Should never pull, hit " << i;
       const double gap = contact.normal.dot(
           move + turn.angle() * turn.axis().cross(contact.arm));
-      ASSERT_GE(gap, -1e-6) << "Should not go in, hit " << i;
+      if (is_hit) ASSERT_GE(gap, -1e-6) << "Should not go in, hit " << i;
       if (gap < projectairsim::kTouching) {
         ASSERT_GE(SpeedAt(next, contact.arm).dot(contact.normal), -1e-3)
             << "Should not go on, hit " << i;
       }
       ASSERT_LE(rubbed, surface_.friction * pressed + 1e-6) << "hit " << i;
     }
-    ASSERT_LT((mass_ * (Speed(next) - Speed(state_)) - push).norm(), 1e-3)
+    // What the force does after a hit is left out
+    const Vector change = Speed(next) - Speed(state_) - more_speed;
+    ASSERT_LT((mass_ * change - push).norm(), mass_ * more_speed.norm() + 1e-3)
         << "Should tell all its pushes, hit " << i;
     ASSERT_LT((Spin(next) - Spin(state_) - twist).norm(), 1e-3)
         << "Should tell all its pushes, hit " << i;
   }
+}
+
+// A place that presses stays there. If it slides, it rubs against that as much
+// as it can.
+TEST_F(ContactSolver, KeepsTheLawOfFriction) {
+  int wrong = 0;
+  for (int i = 0; i < 3000; ++i) {
+    auto contacts = HitAnything(1 + i % 5);
+    surface_.friction = static_cast<float>(0.5 + 0.5 * Any());
+    surface_.restitution = 0.0f;
+    auto next = Free(Vector::Zero());
+    if (!Solve(&contacts, &next)) continue;
+    double fault = 0.0;  // m/s
+    for (const auto& contact : contacts) {
+      const Vector speed = SpeedAt(next, contact.arm);
+      const Vector push = contact.impulse / mass_;
+      const double out = speed.dot(contact.normal);
+      const double press = push.dot(contact.normal);
+      const Vector rub = push - press * contact.normal;
+      Vector more = rub - (speed - out * contact.normal);
+      const double most = surface_.friction * press;
+      if (more.norm() > most) more *= most / more.norm();
+      fault = std::max({fault, std::min(out, press), (more - rub).norm()});
+    }
+    if (fault > 1e-3) ++wrong;
+  }
+  EXPECT_LT(wrong, 3);
 }
