@@ -7,6 +7,7 @@ Este directorio tiene tests para el cliente C++.
 | Test | Target | Usa Unreal/simserver real | Para que sirve |
 | --- | --- | --- | --- |
 | Mocked unit test | `cpp_client_mocked_unit_tests` | No | Valida el cliente C++ con NNG mockeado (`FakeNNGI`). |
+| Request test | `cpp_client_request_tests` | No | Valida con conexiones NNG reales que cada request reciba su propia respuesta. |
 | Integration test | `cpp_client_unit_tests` | Si | Valida que el cliente C++ pueda conectarse a Unreal/ProjectAirSim real. |
 
 ## Compilar
@@ -62,6 +63,7 @@ El integration test acepta el host como primer argumento:
 | Archivo | Descripcion |
 | --- | --- |
 | `CppClientUnitTests.cpp` | Tests unitarios con NNG mockeado. |
+| `CppClientRequestTests.cpp` | Tests de requests simultaneos contra un server de prueba en el mismo proceso. |
 | `CppClientIntegrationTests.cpp` | Test de conexion real contra Unreal/ProjectAirSim. |
 | `FakeNNGI.h` / `FakeNNGI.cpp` | Implementacion fake de NNG para los unit tests. |
 

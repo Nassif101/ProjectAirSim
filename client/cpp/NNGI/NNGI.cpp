@@ -14,9 +14,72 @@
 namespace nngi
 {
 
+NNGI_DECL int nng_aio_alloc(nng_aio **aiop, void (*cb)(void *), void *arg)
+{
+    return (::nng_aio_alloc(reinterpret_cast<::nng_aio**>(aiop), cb, arg));
+}
+
+
+
+NNGI_DECL void nng_aio_cancel(nng_aio *aio)
+{
+    ::nng_aio_cancel(reinterpret_cast<::nng_aio*>(aio));
+}
+
+
+
+NNGI_DECL nng_msg *nng_aio_get_msg(nng_aio *aio)
+{
+    return (reinterpret_cast<nng_msg*>(::nng_aio_get_msg(reinterpret_cast<::nng_aio*>(aio))));
+}
+
+
+
+NNGI_DECL void nng_aio_reap(nng_aio *aio)
+{
+    ::nng_aio_reap(reinterpret_cast<::nng_aio*>(aio));
+}
+
+
+
+NNGI_DECL int nng_aio_result(nng_aio *aio)
+{
+    return (::nng_aio_result(reinterpret_cast<::nng_aio*>(aio)));
+}
+
+
+
 NNGI_DECL int nng_close(nng_socket s)
 {
     return (::nng_close(*reinterpret_cast<::nng_socket*>(&s)));
+}
+
+
+
+NNGI_DECL int nng_ctx_close(nng_ctx ctx)
+{
+    return (::nng_ctx_close(*reinterpret_cast<::nng_ctx*>(&ctx)));
+}
+
+
+
+NNGI_DECL int nng_ctx_open(nng_ctx *ctxp, nng_socket s)
+{
+    return (::nng_ctx_open(reinterpret_cast<::nng_ctx*>(ctxp), *reinterpret_cast<::nng_socket*>(&s)));
+}
+
+
+
+NNGI_DECL void nng_ctx_recv(nng_ctx ctx, nng_aio *aio)
+{
+    ::nng_ctx_recv(*reinterpret_cast<::nng_ctx*>(&ctx), reinterpret_cast<::nng_aio*>(aio));
+}
+
+
+
+NNGI_DECL int nng_ctx_sendmsg(nng_ctx ctx, nng_msg *msg, int flags)
+{
+    return (::nng_ctx_sendmsg(*reinterpret_cast<::nng_ctx*>(&ctx), reinterpret_cast<::nng_msg*>(msg), flags));
 }
 
 
@@ -31,6 +94,41 @@ NNGI_DECL int nng_dial(nng_socket sid, const char *addr, nng_dialer *dp, int fla
 NNGI_DECL void nng_free(void *buf, size_t sz)
 {
     return (::nng_free(buf, sz));
+}
+
+
+
+NNGI_DECL int nng_msg_alloc(nng_msg **msgp, size_t sz)
+{
+    return (::nng_msg_alloc(reinterpret_cast<::nng_msg**>(msgp), sz));
+}
+
+
+
+NNGI_DECL int nng_msg_append(nng_msg *msg, const void *val, size_t sz)
+{
+    return (::nng_msg_append(reinterpret_cast<::nng_msg*>(msg), val, sz));
+}
+
+
+
+NNGI_DECL void *nng_msg_body(nng_msg *msg)
+{
+    return (::nng_msg_body(reinterpret_cast<::nng_msg*>(msg)));
+}
+
+
+
+NNGI_DECL void nng_msg_free(nng_msg *msg)
+{
+    ::nng_msg_free(reinterpret_cast<::nng_msg*>(msg));
+}
+
+
+
+NNGI_DECL size_t nng_msg_len(const nng_msg *msg)
+{
+    return (::nng_msg_len(reinterpret_cast<const ::nng_msg*>(msg)));
 }
 
 

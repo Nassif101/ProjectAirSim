@@ -11,6 +11,7 @@
 #include <chrono>
 #include <sstream>
 #include <string>
+#include <unordered_set>
 
 #include "ProjectAirsimClient.h"
 #include "AsyncResultInternal.h"
@@ -82,6 +83,27 @@ class NNGMessageBuffer : public internal::TRefCounted<IMessageBuffer> {
   size_t cb_;     // Number of bytes in rgb_
 };                // struct NNGMessageBuffer
 
+// Reply to a request, allocated and freed by NNG
+class NNGReplyBuffer : public internal::TRefCounted<IMessageBuffer> {
+ public:
+  explicit NNGReplyBuffer(nngi::nng_msg* pnng_msg_in)
+      : TRefCounted(), pnng_msg_(pnng_msg_in) {}
+
+ public:
+  virtual size_t Cb(void) const override {
+    return (nngi::nng_msg_len(pnng_msg_));
+  }
+  virtual const std::uint8_t* Data(void) const override {
+    return (static_cast<const std::uint8_t*>(nngi::nng_msg_body(pnng_msg_)));
+  }
+
+ protected:
+  virtual ~NNGReplyBuffer() override { nngi::nng_msg_free(pnng_msg_); }
+
+ protected:
+  nngi::nng_msg* pnng_msg_;  // The NNG message
+};                           // class NNGReplyBuffer
+
 class NNGChannel : public internal::ICommChannel {
  public:
   NNGChannel(nngi::nng_socket* pnng_socket) : pnng_socket_(pnng_socket) {}
@@ -149,7 +171,7 @@ class Client::Impl {
   Impl(void);
   ~Impl(void);
 
-  void CancelAllRequests(bool fNoLock = false) noexcept;
+  void CancelAllRequests(void) noexcept;
   Status Connect(const std::string& address, unsigned int port_topics,
                  unsigned int port_services);
   void Disconnect(void) noexcept;
@@ -184,27 +206,39 @@ class Client::Impl {
       UMStrVecPSubscriptionToken;  // Mapping from topic name to subscription
                                    // token
 
-  // Entry for an expected response waiting to be received from the server
-  struct PendingResponseEntry {
+  // A request that was sent to the server and waits for the response.  Each one
+  // has its own NNG context: a socket has only one and forgets the previous
+  // request with every new one, but the response to a move only arrives when
+  // the move is over.
+  struct SentRequest {
+    Impl* pimpl;           // The client that sent the request
     RequestID request_id;  // Unique ID of the request
     internal::TAsyncResultProvider<Message>*
         pasyncresultprovider_message;  // Pointer to async result provider to
                                        // receive the result
+    nngi::nng_ctx ctx = {0};        // NNG context of this request
+    nngi::nng_aio* paio = nullptr;  // Receives the response
 
-    PendingResponseEntry(RequestID request_id_in,
-                         internal::TAsyncResultProvider<Message>*
-                             pasyncresultprovider_message_in)
-        : request_id(request_id_in),
+    SentRequest(Impl* pimpl_in, RequestID request_id_in,
+                internal::TAsyncResultProvider<Message>*
+                    pasyncresultprovider_message_in)
+        : pimpl(pimpl_in),
+          request_id(request_id_in),
           pasyncresultprovider_message(pasyncresultprovider_message_in) {
       pasyncresultprovider_message->AddRef();
     }
-    ~PendingResponseEntry(void) {
-      if (pasyncresultprovider_message != nullptr)
-        pasyncresultprovider_message->Release();
+    SentRequest(const SentRequest&) = delete;
+    SentRequest& operator=(const SentRequest&) = delete;
+    ~SentRequest(void) {
+      // This can run in the callback of the aio, where only nng_aio_reap() is
+      // allowed to free it
+      if (paio != nullptr) nngi::nng_aio_reap(paio);
+      (void)nngi::nng_ctx_close(ctx);
+      pasyncresultprovider_message->Release();
     }
-  };  // struct PendingResponseEntry
+  };  // struct SentRequest
 
-  typedef std::list<PendingResponseEntry> ListPendingResponseEntry;
+  typedef std::unordered_set<SentRequest*> USetPSentRequest;
 
   // Entry for a request waiting to be sent to the server
   struct PendingRequestEntry {
@@ -264,8 +298,8 @@ class Client::Impl {
  protected:
   void DisconnectCore(void) noexcept;
   std::string GetUrl(const char* address, unsigned int port);
+  static void OnResponse(void* psent_request);
   void RequestSendingThreadProc(void);
-  void ResponseReceivingThreadProc(void);
   Status SendRequest(const std::string& str_method,
                      const nlohmann::json& json_parameters,
                      internal::TAsyncResultProvider<Message>* parp = nullptr);
@@ -284,35 +318,30 @@ class Client::Impl {
   std::condition_variable
       cv_pending_request_;  // Condition variable to signal when a request is
   std::condition_variable
-      cv_pending_response_;  // Condition variable to signal when a response is
-                             // added to list_pending_response_entry_
-  bool is_connected_;        // We're connected to a client
-  ListPendingResponseEntry
-      list_pending_response_entry_;  // List of expected responses from the
-                                     // server
+      cv_sent_request_;  // Condition variable to signal when a request is
+                         // removed from uset_psent_request_
+  bool is_connected_;    // We're connected to a client
   ListPendingRequestEntry
       list_pending_request_entry_;  // List of pending requests to the server
   std::mutex
       mutex_message_queues_;  // Access guard to list_pending_request_entry_
-  std::mutex
-      mutex_message_send_;  // Access guard to list_pending_response_entry_
+  std::mutex mutex_sent_requests_;  // Access guard to uset_psent_request_
   nngi::nng_socket nng_socket_services_;  // NNG socket to Project AirSim server
                                           // services interface
   nngi::nng_socket nng_socket_topics_;    // NNG socket to Project AirSim server
                                           // topics interface
   std::shared_ptr<NNGChannel>
       pnng_server_channel_topics_;  // Server channel to topics interface
-  std::unique_ptr<std::thread> pthread_receiving_;  // Response receiving thread
-  std::unique_ptr<std::thread> pthread_sending_;    // Request sending thread
-  RequestID request_id_next_;                       // Next service request ID
+  std::unique_ptr<std::thread> pthread_sending_;  // Request sending thread
+  std::atomic<RequestID> request_id_next_;        // Next service request ID
   std::atomic_bool
-      run_request_threads_;  // If true, the sending & receiving threads should
-                             // keep running
-  internal::Topics topics_;   // Topic handler
+      run_request_threads_;  // If true, the sending thread should keep running
+  internal::Topics topics_;  // Topic handler
   UMStrVecPSubscriptionToken
       um_str_vecpsubscription_token_;  // Mapping from topic name to
                                        // subscription tokens
-};                                     // class Client::Impl
+  USetPSentRequest uset_psent_request_;  // Requests waiting for a response
+};                                       // class Client::Impl
 
 ASC_DECL Client::Client(void) noexcept : pclient_impl_(new Impl()) {}
 
@@ -406,44 +435,52 @@ ASC_DECL Status Client::UnsubscribeAll(void) noexcept {
 
 Client::Impl::Impl(void)
     : cv_pending_request_(),
-      cv_pending_response_(),
+      cv_sent_request_(),
       is_connected_(false),
       list_pending_request_entry_(),
-      list_pending_response_entry_(),
       mutex_message_queues_(),
-      mutex_message_send_(),
+      mutex_sent_requests_(),
       nng_socket_services_(NNG_SOCKET_INITIALIZER),
       nng_socket_topics_(NNG_SOCKET_INITIALIZER),
       pnng_server_channel_topics_(
           std::make_shared<NNGChannel>(&nng_socket_topics_)),
-      pthread_receiving_(),
       pthread_sending_(),
       request_id_next_(0),
       run_request_threads_(true),
       topics_(std::static_pointer_cast<internal::ICommChannel>(
           pnng_server_channel_topics_)),
-      um_str_vecpsubscription_token_() {}
+      um_str_vecpsubscription_token_(),
+      uset_psent_request_() {}
 
 Client::Impl::~Impl() { DisconnectCore(); }
 
-void Client::Impl::CancelAllRequests(bool fNoLock) noexcept {
-  std::unique_lock ul(mutex_message_queues_, std::defer_lock);
-
-  // Lock pending request list to prevent new requests while we're trying
-  // to cancel the existing ones
-  if (!fNoLock) ul.lock();
-
+void Client::Impl::CancelAllRequests(void) noexcept {
   // Cancel all pending requests
-  for (auto& entry : list_pending_request_entry_)
-    entry.pasyncresultprovider_message->SetDone(Status::Canceled);
-  list_pending_request_entry_.clear();
+  {
+    std::lock_guard lg(mutex_message_queues_);
 
-  // Cancel request in progress, if any, in case the request is taking a long
-  // time
-  if (is_connected_) {
-    // Cancel the current request by sending another (no-op, but
-    // error-returning) request
-    RequestPriorityAsync("CancelRequest").Wait();
+    for (auto& entry : list_pending_request_entry_)
+      entry.pasyncresultprovider_message->SetDone(Status::Canceled);
+    list_pending_request_entry_.clear();
+  }
+
+  // Stop waiting for the responses to the requests that were already sent
+  {
+    std::unique_lock ul(mutex_sent_requests_);
+    const RequestID request_id_end = request_id_next_;
+    auto cancel_sent_requests = [this, request_id_end]() {
+      bool found = false;
+
+      for (auto* psent_request : uset_psent_request_) {
+        if (psent_request->request_id < request_id_end) {
+          nngi::nng_aio_cancel(psent_request->paio);
+          found = true;
+        }
+      }
+      return (found);
+    };
+
+    while (cancel_sent_requests()) cv_sent_request_.wait(ul);
   }
 }
 
@@ -493,12 +530,10 @@ Status Client::Impl::Connect(const std::string& address,
   // Indicate that we're connected
   is_connected_ = true;
 
-  // Start service request sending and response receiving threads
+  // Start service request sending thread
   run_request_threads_ = true;
   pthread_sending_.reset(
       new std::thread([this]() { RequestSendingThreadProc(); }));
-  pthread_receiving_.reset(
-      new std::thread([this]() { ResponseReceivingThreadProc(); }));
 
 LDone:
   if (statusRet != Status::OK)
@@ -530,9 +565,9 @@ void Client::Impl::DisconnectCore(void) noexcept {
   {
     std::unique_lock lg(mutex_message_queues_);
 
-    CancelAllRequests(true);
     is_connected_ = false;  // Fail any new external requests
   }
+  CancelAllRequests();
 
   // Unsubcribe from all topics
   UnsubscribeAll(true);
@@ -552,10 +587,6 @@ void Client::Impl::DisconnectCore(void) noexcept {
   if (pthread_sending_ != nullptr) {
     pthread_sending_->join();
     pthread_sending_.reset();
-  }
-  if (pthread_receiving_ != nullptr) {
-    pthread_receiving_->join();
-    pthread_receiving_.reset();
   }
 
   // Cancel any pending requests again in case any slipped through before we
@@ -776,101 +807,43 @@ void Client::Impl::RequestSendingThreadProc(void) {
 
     // Done with request in this method
     pasyncresultprovider_message->Release();
-
-    // Advance request ID
-    ++request_id_next_;
   }
 }
 
-void Client::Impl::ResponseReceivingThreadProc(void) {
-  while (run_request_threads_) {
-    json json_params;          // Method parameters
-    RequestID request_id = 0;  // Request ID to for which to get response
-    internal::TAsyncResultProvider<Message>* pasyncresultprovider_message =
-        nullptr;  // Pointer to async result provider to receive the result
+// Called by NNG in one of its threads when the response to a request arrived or
+// won't arrive anymore
+void Client::Impl::OnResponse(void* pv_sent_request) {
+  std::unique_ptr<SentRequest> psent_request(
+      static_cast<SentRequest*>(pv_sent_request));
+  auto* parp = psent_request->pasyncresultprovider_message;
+  Impl* pimpl = psent_request->pimpl;
+  int err = nngi::nng_aio_result(psent_request->paio);
 
-    // Get the next request for which we need to wait for response
-    {
-      std::unique_lock ul(mutex_message_send_);
+  if (err == 0) {
+    Message message;
 
-      while (run_request_threads_) {
-        if (!list_pending_response_entry_.empty()) {
-          auto& pending_response_entry = list_pending_response_entry_.front();
-
-          request_id = pending_response_entry.request_id;
-          pasyncresultprovider_message =
-              pending_response_entry.pasyncresultprovider_message;
-          pending_response_entry.pasyncresultprovider_message =
-              nullptr;  // Shortcut: take ownership of the reference count and
-                        // prevent entry from releasing it
-
-          list_pending_response_entry_.pop_front();
-          break;
-        }
-
-        // If there's no request, go to sleep for a bit
-        (void)cv_pending_response_.wait_until(
-            ul, std::chrono::steady_clock::now() +
-                    std::chrono::duration<float>(0.5f));
-      }
-    }
-
-    // Exit if we're not supposed to run
-    if (!run_request_threads_) {
-      // If we retrieved a pending response already, cancel and release it
-      if (pasyncresultprovider_message != nullptr) {
-        pasyncresultprovider_message->SetDone(Status::Canceled);
-        pasyncresultprovider_message->Release();
-      }
-      break;
-    }
-
-    // If the response has been canceled, ignore it and go to the next
-    if (!pasyncresultprovider_message->FIsCanceled()) {
-      int err;
-
-      // Wait for the reply from the server
-      for (;;) {
-        size_t cb_response;
-        uint8_t* rgb_response;
-
-        err = nngi::nng_recv(nng_socket_services_, &rgb_response, &cb_response,
-                             NNG_FLAG_ALLOC);
-        if (err == nngi::NNG_ETIMEDOUT) {
-          // Check to see whether we should exit
-                    if (run_request_threads_) {
-                        // Reply lost or never arrived within NNG_OPT_RECVTIMEO;
-                        // fail the request instead of retrying forever.
-                        pasyncresultprovider_message->SetDone(Status::TimedOut);
-                    } else {
-            // Yes, cancel the request and exit
-            pasyncresultprovider_message->SetDone(Status::Canceled);
-          }
-        } else if ((err == nngi::NNG_ECANCELED) || (err == nngi::NNG_ECLOSED)) {
-          // Request was canceled or socket was closed--cancel the request
-          pasyncresultprovider_message->SetDone(Status::Canceled);
-        } else if (err != 0) {
-          log.ErrorF(
-              "Client: error reading reply to request #%d from server: %s",
-              request_id, nngi::nng_strerror(err));
-          pasyncresultprovider_message->SetDone(internal::ErrNNGToStatus(err));
-        } else {
-          // Complete the async result with the response from the server
-          Message message;
-
-          // Found it, set the reply to the async result provider and complete
-          // the task
-          message.SetMessageBuffer(
-              new NNGMessageBuffer(rgb_response, cb_response));
-          pasyncresultprovider_message->SetDoneResult(std::move(message));
-        }
-        break;
-      }
-    }
-
-    // Done processing response
-    pasyncresultprovider_message->Release();
+    message.SetMessageBuffer(
+        new NNGReplyBuffer(nngi::nng_aio_get_msg(psent_request->paio)));
+    if (parp->FIsCanceled())
+      parp->SetDone(Status::Canceled);
+    else
+      parp->SetDoneResult(std::move(message));
+  } else if (err == nngi::NNG_ETIMEDOUT) {
+    parp->SetDone(Status::TimedOut);
+  } else if ((err == nngi::NNG_ECANCELED) || (err == nngi::NNG_ECLOSED)) {
+    // Request was canceled or socket was closed--cancel the request
+    parp->SetDone(Status::Canceled);
+  } else {
+    log.ErrorF("Client: error reading reply to request #%d from server: %s",
+               psent_request->request_id, nngi::nng_strerror(err));
+    parp->SetDone(internal::ErrNNGToStatus(err));
   }
+
+  // The client can be deleted as soon as it has no more sent requests
+  std::lock_guard lg(pimpl->mutex_sent_requests_);
+
+  pimpl->uset_psent_request_.erase(psent_request.get());
+  pimpl->cv_sent_request_.notify_all();
 }
 
 // Note: This method bypasses the request queue and is intended for direct use
@@ -879,29 +852,38 @@ void Client::Impl::ResponseReceivingThreadProc(void) {
 Status Client::Impl::SendRequest(
     const std::string& str_method, const nlohmann::json& json_parameters,
     internal::TAsyncResultProvider<Message>* parp) {
-  Status status = Status::OK;
+  nngi::nng_msg* pnng_msg = nullptr;
+  int err = 0;
 
   try {
-    int err;
-    std::lock_guard lg(mutex_message_send_);
-    RequestMessage request_message(request_id_next_, str_method,
-                                   json_parameters, client::kClientAPIVersion);
+    RequestID request_id = request_id_next_++;
+    auto psent_request = std::make_unique<SentRequest>(this, request_id, parp);
+    RequestMessage request_message(request_id, str_method, json_parameters,
+                                   client::kClientAPIVersion);
     std::string str = request_message.Serialize();
 
-    if ((err = nngi::nng_send(nng_socket_services_, str.data(), str.size(),
-                              0)) != 0)
-      status = internal::ErrNNGToStatus(err);
-    else {
-      // Queue entry to be handled by response receiving thread
-      list_pending_response_entry_.emplace_back(request_id_next_, parp);
-      cv_pending_response_.notify_all();
-      ++request_id_next_;
+    if ((err = nngi::nng_ctx_open(&psent_request->ctx,
+                                  nng_socket_services_)) == 0 &&
+        (err = nngi::nng_aio_alloc(&psent_request->paio, &OnResponse,
+                                   psent_request.get())) == 0 &&
+        (err = nngi::nng_msg_alloc(&pnng_msg, 0)) == 0 &&
+        (err = nngi::nng_msg_append(pnng_msg, str.data(), str.size())) == 0 &&
+        (err = nngi::nng_ctx_sendmsg(psent_request->ctx, pnng_msg, 0)) ==
+            0) {
+      std::lock_guard lg(mutex_sent_requests_);
+
+      // OnResponse() deletes the request when the response arrives
+      uset_psent_request_.insert(psent_request.get());
+      nngi::nng_ctx_recv(psent_request->ctx, psent_request->paio);
+      (void)psent_request.release();
+      return (Status::OK);
     }
   } catch (...) {
-    status = Status::Failed;
+    return (Status::Failed);
   }
 
-  return (status);
+  if (pnng_msg != nullptr) nngi::nng_msg_free(pnng_msg);
+  return (internal::ErrNNGToStatus(err));
 }
 
 Status Client::Impl::Publish(const char* sz_topic_name,

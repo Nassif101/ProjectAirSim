@@ -294,6 +294,20 @@ while (!move.FIsDone()) {
 pasc::Status status = move.Wait();
 ```
 
+Several operations can be under way at the same time, so you can ask for
+something during a move or move several drones at once:
+
+```cpp
+auto move1 = drone1->MoveToPositionAsync(20.0f, 0.0f, -5.0f, 5.0f);
+auto move2 = drone2->MoveToPositionAsync(20.0f, 5.0f, -5.0f, 5.0f);
+
+pasc::LandedState landed_state;
+drone1->GetLandedState(&landed_state);
+
+move1.Wait();
+move2.Wait();
+```
+
 ## More examples
 
 Additional example applications are available under:

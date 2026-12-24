@@ -420,9 +420,14 @@ add_executable(cpp_client_unit_tests
     tests/CppClientIntegrationTests.cpp
 )
 
+add_executable(cpp_client_request_tests
+    tests/CppClientRequestTests.cpp
+)
+
 include(CTest)
 if(BUILD_TESTING AND CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     add_test(NAME cpp_client_mocked_unit_tests COMMAND cpp_client_mocked_unit_tests)
+    add_test(NAME cpp_client_request_tests COMMAND cpp_client_request_tests)
 endif()
 
 target_link_libraries(hello_drone
@@ -480,6 +485,11 @@ target_link_libraries(cpp_client_unit_tests
         ProjectAirsimClient
 )
 
+target_link_libraries(cpp_client_request_tests
+    PRIVATE
+        ProjectAirsimClient
+)
+
 if(NOT WIN32)
     target_link_libraries(hello_drone PRIVATE Threads::Threads)
     target_link_libraries(cpp_client_scenarios PRIVATE Threads::Threads)
@@ -493,6 +503,7 @@ if(NOT WIN32)
     target_link_libraries(ProjectAirsimClientMocked PUBLIC Threads::Threads)
     target_link_libraries(cpp_client_mocked_unit_tests PRIVATE Threads::Threads)
     target_link_libraries(cpp_client_unit_tests PRIVATE Threads::Threads)
+    target_link_libraries(cpp_client_request_tests PRIVATE Threads::Threads)
 endif()
 
 # ---------------------------------------------------------------------------------------------------------------------

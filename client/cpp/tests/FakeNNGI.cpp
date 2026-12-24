@@ -4,7 +4,9 @@
 
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <mutex>
+#include <thread>
 
 namespace projectairsim_cpp_tests {
 namespace fake_nngi {
@@ -76,7 +78,56 @@ std::vector<std::string> DialedUrls() {
 
 namespace nngi {
 
+struct nng_aio {
+  std::function<void()> callback;
+  int result = 0;
+  nng_msg* msg = nullptr;
+};
+
+struct nng_msg {
+  std::string body;
+};
+
+int nng_aio_alloc(nng_aio** aio, void (*callback)(void*), void* arg) {
+  *aio = new nng_aio;
+  (*aio)->callback = [callback, arg] { callback(arg); };
+  return 0;
+}
+
+void nng_aio_cancel(nng_aio*) {}
+
+nng_msg* nng_aio_get_msg(nng_aio* aio) { return aio->msg; }
+
+void nng_aio_reap(nng_aio* aio) { delete aio; }
+
+int nng_aio_result(nng_aio* aio) { return aio->result; }
+
 int nng_close(nng_socket) { return 0; }
+
+int nng_ctx_close(nng_ctx) { return 0; }
+
+int nng_ctx_open(nng_ctx* ctx, nng_socket socket) {
+  ctx->id = socket.id;
+  return 0;
+}
+
+void nng_ctx_recv(nng_ctx ctx, nng_aio* aio) {
+  void* data = nullptr;
+  std::size_t size = 0;
+  aio->result = nng_recv(nng_socket{ctx.id}, &data, &size, NNG_FLAG_ALLOC);
+  if (aio->result == 0) {
+    aio->msg = new nng_msg{std::string(static_cast<char*>(data), size)};
+    nng_free(data, size);
+  }
+  // The real one also calls back from another thread
+  std::thread(aio->callback).detach();
+}
+
+int nng_ctx_sendmsg(nng_ctx ctx, nng_msg* msg, int) {
+  nng_send(nng_socket{ctx.id}, msg->body.data(), msg->body.size(), 0);
+  nng_msg_free(msg);
+  return 0;
+}
 
 int nng_dial(nng_socket, const char* addr, nng_dialer*, int) {
   std::lock_guard<std::mutex> lock(projectairsim_cpp_tests::fake_nngi::Mutex());
@@ -85,6 +136,22 @@ int nng_dial(nng_socket, const char* addr, nng_dialer*, int) {
 }
 
 void nng_free(void* buf, std::size_t) { delete[] static_cast<uint8_t*>(buf); }
+
+int nng_msg_alloc(nng_msg** msg, std::size_t size) {
+  *msg = new nng_msg{std::string(size, '\0')};
+  return 0;
+}
+
+int nng_msg_append(nng_msg* msg, const void* data, std::size_t size) {
+  msg->body.append(static_cast<const char*>(data), size);
+  return 0;
+}
+
+void* nng_msg_body(nng_msg* msg) { return msg->body.data(); }
+
+void nng_msg_free(nng_msg* msg) { delete msg; }
+
+std::size_t nng_msg_len(const nng_msg* msg) { return msg->body.size(); }
 
 int nng_pair0_open(nng_socket* socket) {
   std::lock_guard<std::mutex> lock(projectairsim_cpp_tests::fake_nngi::Mutex());
