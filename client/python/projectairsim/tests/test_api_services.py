@@ -15,7 +15,7 @@ from pynng import NNGException
 import pytest
 from typing import Dict
 
-from projectairsim import Drone, ProjectAirSimClient
+from projectairsim import Drone, ProjectAirSimClient, World as WorldWithCameras
 from regression_support import RegressionWorld as World, read_scene, runtime_scene
 from projectairsim.image_utils import segmentation_id_to_color, segmentation_color_to_id
 from projectairsim.utils import geo_to_ned_coordinates, quaternion_to_rpy
@@ -1928,6 +1928,40 @@ def test_kinematics_topics(client):
         climbing = messages[len(messages) * 3 // 4]["kinematics"]
         assert climbing["twist"]["linear"]["z"] == pytest.approx(-2.0, abs=0.5)
         assert climbing["pose"]["position"]["z"] < start["pose"]["position"]["z"]
+
+
+def first_message(client, topic):
+    """What somebody gets first who subscribes to a topic"""
+    messages = []
+    client.subscribe(topic, lambda _, message: messages.append(message))
+    deadline = time.monotonic() + 5.0
+    while not messages and time.monotonic() < deadline:
+        time.sleep(0.01)
+    client.unsubscribe(topic)
+    assert messages, f"Nothing came on {topic}"
+    return messages[0]
+
+
+@pytest.mark.runtime
+def test_every_subscriber_gets_the_camera_details(client):
+    """The simulator publishes them only once, before anybody can subscribe."""
+    world = WorldWithCameras(client, "scene_test_drone.jsonc")
+    drone = Drone(client, world, "Drone1")
+    details = drone.sensors["DownCamera"]["scene_camera_info"]
+    assert first_message(client, details)["width"] == 400
+    assert first_message(client, details)["width"] == 400
+
+
+@pytest.mark.runtime
+def test_a_new_subscription_starts_with_new_data(client):
+    """The simulator only works out these topics while somebody wants them."""
+    world = World(client, "scene_test_drone.jsonc")
+    drone = Drone(client, world, "Drone1")
+    for name in ("actual_kinematics", "estimated_kinematics"):
+        first_message(client, drone.robot_info[name])
+        time.sleep(0.3)
+        now = world.get_sim_time()
+        assert first_message(client, drone.robot_info[name])["time_stamp"] >= now
 
 
 @pytest.mark.runtime

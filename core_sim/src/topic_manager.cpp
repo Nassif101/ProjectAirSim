@@ -140,9 +140,10 @@ class TopicManager::Impl {
 
   bool ContainsTopic(const std::string& topic_path) const;
 
-  void RegisterTopic(const Topic& topic,
-                     std::function<void(const Topic&, bool is_subscribed)>
-                         callback_subscribed);
+  void RegisterTopic(
+      const Topic& topic,
+      std::function<void(const Topic&, bool is_subscribed)> callback_subscribed,
+      bool keeps_last_value);
 
   void SubscribeTopic(
       const Topic& topic,
@@ -181,6 +182,7 @@ class TopicManager::Impl {
     std::string last_value;
     std::function<void(const Topic&, const Message&)> callback;
     std::function<void(const Topic&, bool is_subscribed)> callback_subscribed;
+    bool keeps_last_value = true;
 
     TopicBlock(const Topic& topic,
                std::function<void(const Topic&, bool is_subscribed)>
@@ -268,8 +270,9 @@ bool TopicManager::ContainsTopic(const std::string& topic_path) const {
 
 void TopicManager::RegisterTopic(
     const Topic& topic,
-    std::function<void(const Topic&, bool is_subscribed)> callback_subscribed) {
-  pimpl_->RegisterTopic(topic, callback_subscribed);
+    std::function<void(const Topic&, bool is_subscribed)> callback_subscribed,
+    bool keeps_last_value) {
+  pimpl_->RegisterTopic(topic, callback_subscribed, keeps_last_value);
 }
 
 void TopicManager::SubscribeTopic(
@@ -520,7 +523,8 @@ void TopicManager::Impl::Stop() {
 
 void TopicManager::Impl::RegisterTopic(
     const Topic& topic,
-    std::function<void(const Topic&, bool is_subscribed)> callback_subscribed) {
+    std::function<void(const Topic&, bool is_subscribed)> callback_subscribed,
+    bool keeps_last_value) {
   std::unique_lock<std::shared_timed_mutex> exclusive_lock(manager_lock_);
 
   auto topic_path = topic.GetPath();
@@ -532,6 +536,7 @@ void TopicManager::Impl::RegisterTopic(
   }
 
   auto block = std::make_shared<TopicBlock>(topic, callback_subscribed);
+  block->keeps_last_value = keeps_last_value;
 
   {
     std::lock_guard<std::mutex> lock(registration_lock_);
@@ -704,9 +709,12 @@ void TopicManager::Impl::Subscribe(const Topic& topic) {
     auto block = iter->second;
     auto callback_subscribed = block->callback_subscribed;
 
+    const bool is_last_value_old =
+        !block->keeps_last_value && !block->is_subscribed;
+
     block->is_subscribed = true;
 
-    if (!block->last_value.empty()) {
+    if (!block->last_value.empty() && !is_last_value_old) {
       Send(block);
     }
 

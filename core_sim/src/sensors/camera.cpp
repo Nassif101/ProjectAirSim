@@ -979,7 +979,8 @@ void Camera::Impl::OnBeginUpdate() {
           image_entry.image_topic,
           [this](const Topic& topic, bool is_subscribed) {
             OnSubscribed(topic, is_subscribed);
-          });
+          },
+          /*keeps_last_value=*/false);
       topic_manager_.RegisterTopic(
           image_entry.info_topic,
           [this](const Topic& topic, bool is_subscribed) {
@@ -988,10 +989,12 @@ void Camera::Impl::OnBeginUpdate() {
     }
   }
 #if PROJECTAIRSIM_ENABLE_ONNX_RUNTIME
-  topic_manager_.RegisterTopic(onnx_.post_process_image_entry.image_topic,
-                               [this](const Topic& topic, bool is_subscribed) {
-                                 OnSubscribed_Onnx(topic, is_subscribed);
-                               });
+  topic_manager_.RegisterTopic(
+      onnx_.post_process_image_entry.image_topic,
+      [this](const Topic& topic, bool is_subscribed) {
+        OnSubscribed_Onnx(topic, is_subscribed);
+      },
+      /*keeps_last_value=*/false);
 #endif
 
   // Publish info topics for each camera type
