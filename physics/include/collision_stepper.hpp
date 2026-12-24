@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "base_physics.hpp"
+#include "contact_finder.hpp"
 #include "contact_solver.hpp"
 #include "convex_shape.hpp"
 #include "core_sim/clock.hpp"
@@ -20,6 +21,10 @@ namespace projectairsim {
 // Moves one vehicle past the obstacles. A step is only accepted when a plane
 // has stayed between the vehicle and everything that is near, so it cannot get
 // into or through anything, however thin it is and however fast it comes.
+//
+// It looks what the vehicle would touch first and stops it there. That changes
+// its way, so then it looks again. So nothing can hold the vehicle that it does
+// not get to, like the edge of a tile that is as high as the one before it.
 class CollisionStepper {
  public:
   // What pushed the vehicle in a step
@@ -48,32 +53,43 @@ class CollisionStepper {
  private:
   struct Neighbor {
     ObstaclePiece piece;
-    Eigen::AlignedBox3d box;    // around it
-    Eigen::Vector3d direction;  // in which the vehicle was apart from it
+    Eigen::AlignedBox3d box;  // around it
+    Separation separation;    // from the vehicle at the start of the step
+    bool is_apart = false;
+    bool has_contacts = false;
   };
 
   bool Advance(const Obstacles& obstacles, const BasePhysicsBody& body,
                const Kinematics& cur, TimeSec dt_sec, int halvings,
                Kinematics* next);
 
+  // The last way out if even the smallest parts of a step do not work
+  bool AdvanceCarefully(const BasePhysicsBody& body, const Kinematics& cur,
+                        TimeSec dt_sec, Kinematics* next);
+
   // Looks what is around the vehicle when it has left the old region
   void UpdateNeighbors(const Obstacles& obstacles,
                        const Eigen::Vector3d& position, double range);
 
-  // Finds all contacts of the free step, and which neighbors are close
-  std::vector<Contact> FindAllContacts(const Obstacles& obstacles,
-                                       const BasePhysicsBody& body,
-                                       const Kinematics& cur,
-                                       const Kinematics& next, TimeSec dt_sec);
+  // Finds the neighbors that the vehicle could reach in this step
+  void FindClose(const Obstacles& obstacles, const BasePhysicsBody& body,
+                 const Kinematics& cur, const Kinematics& next, TimeSec dt_sec);
+
+  ContactFinder MakeFinder(const Kinematics& cur, const Kinematics& next,
+                           TimeSec dt_sec) const;
+
+  // Adds the contacts of what the vehicle touches first if it moves like this.
+  // Returns false if nothing is in its way.
+  bool AddContacts(const Kinematics& cur, const Kinematics& next,
+                   TimeSec dt_sec, std::vector<Contact>* contacts);
+
+  // Does it stay outside of everything that it was outside of?
+  bool IsWayFree(const Kinematics& cur, const Kinematics& next,
+                 TimeSec dt_sec) const;
 
   // Forbids every corner to cross the planes that are between the vehicle and
   // its neighbors now. This is more than needed but simple.
   std::vector<Contact> FindSimpleContacts(const Kinematics& cur, double range);
-
-  // Can the vehicle go from one place to the other? If not, this adds the
-  // contacts that were missing.
-  bool IsWayFree(const Kinematics& cur, const Kinematics& next, TimeSec dt_sec,
-                 std::vector<Contact>* missing);
 
   void AddTouches(const Kinematics& cur, const std::vector<Contact>& contacts);
 
@@ -87,9 +103,9 @@ class CollisionStepper {
 
   // Of the current step
   ConvexShape shape_at_start_;
-  ConvexShape shape_at_end_;
+  double range_ = 0.0;            // that a point of the vehicle can move
   std::vector<Neighbor*> close_;  // that the vehicle could reach
-  std::vector<int> owners_;       // to which of these a contact belongs
+  std::vector<int> owners_;       // to which obstacle a contact belongs
   std::vector<Touch> touches_;
   int solutions_left_ = 0;
   bool was_touching_ = false;  // in the step before

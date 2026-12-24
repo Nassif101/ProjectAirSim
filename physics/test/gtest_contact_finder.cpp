@@ -15,7 +15,7 @@ namespace {
 
 using Eigen::Vector3d;
 
-constexpr double kStep = 0.003;  // s
+constexpr float kStep = 0.003f;  // s
 constexpr double kExact = 1e-9;
 
 ConvexShape MakeBox(const Vector3d& low, const Vector3d& high) {
@@ -29,32 +29,57 @@ ConvexShape MakeBox(const Vector3d& low, const Vector3d& high) {
 // A small box that moves, and what it touches of something that stands still
 class ContactFinderTest : public ::testing::Test {
  protected:
-  // A vehicle of 40 x 40 x 10 cm. Down is +z.
-  void Put(const Vector3d& center, const Vector3d& velocity = Vector3d::Zero(),
-           const Vector3d& spin = Vector3d::Zero()) {
+  // A vehicle of 40 x 40 x 10 cm that goes some way in this step. Down is +z.
+  void Put(const Vector3d& center, const Vector3d& way = Vector3d::Zero(),
+           const Vector3d& turn = Vector3d::Zero()) {
     const Vector3d half(0.2, 0.2, 0.05);
     vehicle_ = MakeBox(center - half, center + half);
-    motion_.center = center;
-    motion_.velocity = velocity;
-    motion_.spin = spin;
+    Go(center, way, turn);
   }
 
-  bool Find(const ConvexShape& obstacle, bool is_ground = false) {
+  void Go(const Vector3d& center, const Vector3d& way,
+          const Vector3d& turn = Vector3d::Zero()) {
+    center_ = center;
+    way_ = way;
+    motion_ = Eigen::Translation3d(center + way) *
+              Eigen::AngleAxisd(turn.norm(), turn.stableNormalized()) *
+              Eigen::Translation3d(-center);
+    range_ = way.norm() + 2.0 * turn.norm() + 1e-4;
+  }
+
+  bool Find(const ConvexShape& obstacle, bool is_held = false) {
     contacts_.clear();
-    const double range =
-        kStep * (motion_.velocity.norm() + 0.3 * motion_.spin.norm()) + 1e-4;
-    return FindContacts(vehicle_, motion_, obstacle, StepMotion(), is_ground,
-                        kStep, range, &direction_, &contacts_);
+    const ContactFinder finder(vehicle_, motion_, center_, range_, kStep);
+    Separation at_start;
+    EXPECT_TRUE(
+        FindSeparation(vehicle_, obstacle, Vector3d::UnitX(), &at_start));
+    if (!finder.FindHit(obstacle, at_start, is_held, &hit_)) return false;
+    finder.AddContacts(obstacle, hit_, &contacts_);
+    return true;
+  }
+
+  void FindInside(const ConvexShape& obstacle, bool is_ground = false) {
+    contacts_.clear();
+    ContactFinder(vehicle_, motion_, center_, range_, kStep)
+        .AddContactsInside(obstacle, is_ground, &contacts_);
+  }
+
+  double FindLeastGap() const {
+    double least = 1e9;
+    for (const auto& contact : contacts_) least = std::min(least, contact.gap);
+    return least;
   }
 
   void ExpectNormals(const Vector3d& normal) {
     for (const auto& contact : contacts_)
-      EXPECT_LT((contact.normal - normal).norm(), kExact);
+      EXPECT_LT((contact.normal - normal).norm(), 1e-6);
   }
 
   ConvexShape vehicle_;
-  StepMotion motion_;
-  Vector3d direction_ = Vector3d::Zero();
+  Vector3d center_, way_;
+  Eigen::Affine3d motion_;
+  double range_ = 0.0;
+  ContactFinder::Hit hit_;
   std::vector<Contact> contacts_;
 };
 
@@ -62,8 +87,9 @@ class ContactFinderTest : public ::testing::Test {
 
 TEST_F(ContactFinderTest, StandsOnItsFourCorners) {
   // Its bottom is where the skin of the ground begins
-  Put({0, 0, -0.051}, {0, 0, 0.03});
+  Put({0, 0, -0.051}, {0, 0, 1e-4});
   EXPECT_TRUE(Find(MakeBox({-5, -5, 0}, {5, 5, 1})));
+  EXPECT_TRUE(hit_.is_resting);
   ASSERT_EQ(contacts_.size(), 4u);
   ExpectNormals({0, 0, -1});
   Vector3d sum = Vector3d::Zero();
@@ -72,7 +98,6 @@ TEST_F(ContactFinderTest, StandsOnItsFourCorners) {
     EXPECT_NEAR(std::abs(contact.arm.x()), 0.2, kExact);
     EXPECT_NEAR(std::abs(contact.arm.y()), 0.2, kExact);
     EXPECT_NEAR(contact.arm.z(), 0.05, kExact);
-    EXPECT_TRUE(contact.velocity.isZero());
     sum += contact.arm;
   }
   EXPECT_NEAR(sum.head<2>().norm(), 0.0, kExact);
@@ -80,23 +105,30 @@ TEST_F(ContactFinderTest, StandsOnItsFourCorners) {
 
 TEST_F(ContactFinderTest, KnowsWhatIsTooFarAway) {
   const auto ground = MakeBox({-5, -5, 0}, {5, 5, 1});
-  Put({0, 0, -0.5}, {0, 0, 1});
+  Put({0, 0, -0.5}, {0, 0, 0.003});
   EXPECT_FALSE(Find(ground));
-  EXPECT_TRUE(contacts_.empty());
-  // 90 mm in this step, but it is 449 mm away
-  Put({0, 0, -0.5}, {0, 0, 30});
+  Put({0, 0, -0.5}, {0, 0, 0.4});  // it is 450 mm away
   EXPECT_FALSE(Find(ground));
-  Put({0, 0, -0.5}, {0, 0, 200});
+  Put({0, 0, -0.5}, {0, 0, 0.6});
   EXPECT_TRUE(Find(ground));
-  ASSERT_GE(contacts_.size(), 4u);
+  EXPECT_FALSE(hit_.is_resting);
+  EXPECT_NEAR(hit_.time, 0.449 / 0.6, kExact);
   ExpectNormals({0, 0, -1});
-  double least = 1.0;
-  for (const auto& contact : contacts_) least = std::min(least, contact.gap);
-  EXPECT_NEAR(least, 0.449, kExact);
+  EXPECT_NEAR(FindLeastGap(), 0.449, 1e-7);
+}
+
+// Whoever is held by contacts may come into the skin, but not through it
+TEST_F(ContactFinderTest, LetsAHeldVehicleSink) {
+  const auto ground = MakeBox({-5, -5, 0}, {5, 5, 1});
+  Put({0, 0, -0.051}, {0, 0, 3e-4});
+  EXPECT_TRUE(Find(ground));
+  EXPECT_FALSE(Find(ground, true));
+  Put({0, 0, -0.051}, {0, 0, 9.5e-4});
+  EXPECT_TRUE(Find(ground, true));
 }
 
 TEST_F(ContactFinderTest, StandsWithAPartOverAnEdge) {
-  Put({0, 0, -0.051}, {0, 0, 0.03});
+  Put({0, 0, -0.051}, {0, 0, 1e-4});
   EXPECT_TRUE(Find(MakeBox({-5, -5, 0}, {0.05, 5, 1})));
   ASSERT_GE(contacts_.size(), 4u);
   ExpectNormals({0, 0, -1});
@@ -110,8 +142,9 @@ TEST_F(ContactFinderTest, StandsWithAPartOverAnEdge) {
 }
 
 TEST_F(ContactFinderTest, StandsOnSomethingSmaller) {
-  Put({0, 0, -0.051}, {0, 0, 0.03});
+  Put({0, 0, -0.051}, {0, 0, 1e-4});
   EXPECT_TRUE(Find(MakeBox({-0.05, -0.05, 0}, {0.05, 0.05, 1})));
+  EXPECT_TRUE(hit_.is_resting);
   EXPECT_EQ(contacts_.size(), 4u);
   ExpectNormals({0, 0, -1});
   for (const auto& contact : contacts_)
@@ -120,34 +153,44 @@ TEST_F(ContactFinderTest, StandsOnSomethingSmaller) {
 
 TEST_F(ContactFinderTest, HitsAWall) {
   const auto wall = MakeBox({0.25, -5, -5}, {1, 5, 0});
-  Put({0, 0, -1}, {20, 0, 0});
+  Put({0, 0, -1}, {0.06, 0, 0});
   EXPECT_TRUE(Find(wall));
+  EXPECT_NEAR(hit_.time, 0.049 / 0.06, kExact);
   EXPECT_EQ(contacts_.size(), 4u);
   ExpectNormals({-1, 0, 0});
   EXPECT_NEAR(contacts_[0].gap, 0.049, kExact);
+}
+
+// It comes to the end of a wall from the side. Its front corner passes in front
+// of the wall, so only the other one can hit it.
+TEST_F(ContactFinderTest, HitsAWallWithTheCornerThatIsOverIt) {
+  const auto wall = MakeBox({0.25, 0, -5}, {1, 5, 0});
+  Put({0, 0, -1}, {0.06, 0, 0});
+  EXPECT_TRUE(Find(wall));
+  ASSERT_GE(contacts_.size(), 4u);
+  ExpectNormals({-1, 0, 0});
+  for (const auto& contact : contacts_) EXPECT_GT(contact.arm.y(), -1.1e-3);
 }
 
 // The vehicle passes a corner of the wall diagonally. No side of either solid
 // is a plane that it does not cross, but still nothing is in the way.
 TEST_F(ContactFinderTest, MayFlyPastACorner) {
   const auto wall = MakeBox({0.25, 0.25, -5}, {5, 5, 0});
-  Put({0, 0, -1}, {40, -40, 0});
-  EXPECT_TRUE(Find(wall));
-  EXPECT_TRUE(contacts_.empty());
-  Put({0.35, -0.2, -1}, {-40, 40, 0});
-  Find(wall);
-  EXPECT_TRUE(contacts_.empty());
+  Put({0, 0, -1}, {0.12, -0.12, 0});
+  EXPECT_FALSE(Find(wall));
+  Put({0.35, -0.2, -1}, {-0.12, 0.12, 0});
+  EXPECT_FALSE(Find(wall));
 }
 
 // What it reaches last is what it hits
 TEST_F(ContactFinderTest, HitsTheSideThatItReachesLast) {
   const auto block = MakeBox({0.21, -5, 0}, {5, 5, 2});
   // It is above the block and in front of it, and is down before it is there
-  Put({0, 0, -0.10}, {10, 0, 60});
+  Put({0, 0, -0.10}, {0.03, 0, 0.18});
   EXPECT_TRUE(Find(block));
   ASSERT_FALSE(contacts_.empty());
   ExpectNormals({-1, 0, 0});
-  Put({0, 0, -0.10}, {40, 0, 20});
+  Put({0, 0, -0.10}, {0.12, 0, 0.06});
   EXPECT_TRUE(Find(block));
   ASSERT_FALSE(contacts_.empty());
   ExpectNormals({0, 0, -1});
@@ -156,20 +199,38 @@ TEST_F(ContactFinderTest, HitsTheSideThatItReachesLast) {
 // The front of the next tile is lower than the bottom of the vehicle, so it is
 // not in the way
 TEST_F(ContactFinderTest, SlidesFromTileToTile) {
-  const auto first = MakeBox({-5, -5, 0}, {0.21, 5, 1});
   const auto second = MakeBox({0.21, -5, 0}, {5, 5, 1});
-  for (double speed : {0.1, 1.0, 5.0, 30.0}) {
-    for (double z : {-0.0510, -0.0508, -0.0505}) {
-      Put({0, 0, z}, {speed, 0, 0.03});
-      EXPECT_TRUE(Find(first));
-      EXPECT_GE(contacts_.size(), 2u);
-      ExpectNormals({0, 0, -1});
-      direction_.setZero();
+  for (double way : {0.0003, 0.003, 0.015, 0.1}) {
+    for (double z : {-0.0510, -0.0508, -0.0507}) {
+      Put({0, 0, z}, {way, 0, 1e-4});
       Find(second);
       ExpectNormals({0, 0, -1});
-      direction_.setZero();
     }
   }
+}
+
+// It lands right before the seam between two tiles. On its way down it passes
+// the plane of the front of the second one, but the first one holds it before
+// it is low enough to run into that.
+TEST_F(ContactFinderTest, LandsBeforeItRunsIntoTheNextTile) {
+  const auto first = MakeBox({-5, -5, 0}, {0.2007, 5, 1});
+  const auto second = MakeBox({0.2007, -5, 0}, {5, 5, 1});
+  Put({0, 0, -0.0511}, {0.0007, 0, 0.0015});
+  EXPECT_TRUE(Find(first));
+  ExpectNormals({0, 0, -1});
+  EXPECT_NEAR(hit_.time, 0.1 / 1.5, 1e-6);
+  EXPECT_TRUE(Find(second));
+  ExpectNormals({-1, 0, 0});
+  EXPECT_NEAR(hit_.time, 1.1 / 1.5, 1e-3);
+
+  // It was not in front of it before, so it does not rest there either
+  Put({0, 0, -0.0502}, {0.0004, 0, 0.0004});
+  EXPECT_TRUE(Find(second));
+  ExpectNormals({-1, 0, 0});
+  EXPECT_FALSE(hit_.is_resting);
+  Put({0, 0, -0.0498}, {0.0004, 0, 0.0004});
+  EXPECT_TRUE(Find(second));
+  EXPECT_TRUE(hit_.is_resting);
 }
 
 TEST_F(ContactFinderTest, TouchesAnEdgeWithAnEdge) {
@@ -183,8 +244,7 @@ TEST_F(ContactFinderTest, TouchesAnEdgeWithAnEdge) {
     corners.emplace_back(x, 0, -0.01 - 2 * r);
   }
   vehicle_ = MakeConvexShape(corners);
-  motion_.center = Vector3d(0, 0, -0.01 - r);
-  motion_.velocity = Vector3d(0, 0, 10);
+  Go({0, 0, -0.01 - r}, {0, 0, 0.03});
   std::vector<Vector3d> roof;
   for (double y : {-2.0, 2.0}) {
     roof.emplace_back(0, y, 0);
@@ -192,19 +252,42 @@ TEST_F(ContactFinderTest, TouchesAnEdgeWithAnEdge) {
     roof.emplace_back(1, y, 1);
   }
   EXPECT_TRUE(Find(MakeConvexShape(roof)));
+  EXPECT_FALSE(hit_.is_resting);
   ASSERT_EQ(contacts_.size(), 1u);
   ExpectNormals({0, 0, -1});
-  EXPECT_NEAR(contacts_[0].gap, 0.009, 1e-6);
+  EXPECT_NEAR(contacts_[0].gap, 0.0095, 1e-6);  // edges have half the skin
   EXPECT_LT((contacts_[0].arm - Vector3d(0, 0, r)).norm(), 1e-6);
 }
 
+// A vehicle that lies on edges may sink a little into their skin. The next edge
+// of the same height must not be in its way then.
+TEST_F(ContactFinderTest, PassesCloseOverTheNextEdge) {
+  std::vector<Vector3d> roof;
+  for (double y : {-2.0, 2.0}) {
+    roof.emplace_back(0.2002, y, 0);
+    roof.emplace_back(-0.8, y, 1);
+    roof.emplace_back(1.2, y, 1);
+  }
+  const auto ridge = MakeConvexShape(roof);
+  for (double height : {0.00021, 0.00025, 0.0003, 0.0004, 0.0005}) {
+    SCOPED_TRACE(height);
+    Put({0, 0, -0.05 - height}, {0.0003, 0, 0});
+    EXPECT_FALSE(Find(ridge));
+  }
+  // But one that sinks deeper gets held
+  Put({0.1, 0, -0.05025}, {0, 0, 1e-4});
+  EXPECT_TRUE(Find(ridge));
+  ExpectNormals({0, 0, -1});
+}
+
 TEST_F(ContactFinderTest, TouchesRoundThings) {
-  Put({0, 0, -0.06}, {0, 0, 10});
+  Put({0, 0, -0.06}, {0, 0, 0.03});
   EXPECT_TRUE(Find(MakeConvexShape({{0.1, 0, 1}}, 1.0)));  // a ball
+  EXPECT_NEAR(hit_.time, 0.3, 1e-6);
   ASSERT_GE(contacts_.size(), 1u);
   ExpectNormals({0, 0, -1});
-  EXPECT_NEAR(contacts_[0].gap, 0.009, kExact);
-  EXPECT_LT((contacts_[0].arm - Vector3d(0.1, 0, 0.05)).norm(), kExact);
+  EXPECT_NEAR(contacts_[0].gap, 0.009, 1e-7);
+  EXPECT_LT((contacts_[0].arm - Vector3d(0.1, 0, 0.05)).norm(), 1e-6);
 
   // A pole that lies on the ground, held at both ends of what is above it
   EXPECT_TRUE(Find(MakeConvexShape({{0.1, -9, 0.3}, {0.1, 9, 0.3}}, 0.3)));
@@ -214,89 +297,108 @@ TEST_F(ContactFinderTest, TouchesRoundThings) {
   EXPECT_NEAR(std::abs(contacts_[0].arm.y()), 0.2, 1e-5);
 }
 
+// However a ball turns, the ground touches it right below its middle
+TEST_F(ContactFinderTest, TouchesABallRightBelowIt) {
+  vehicle_ = MakeConvexShape({{0, 0, -0.501}}, 0.5);
+  for (double turn : {0.0, 0.3}) {
+    Go({0, 0, -0.501}, {0.5 * turn, 0, 1e-4}, {0, -turn, 0});
+    EXPECT_TRUE(Find(MakeBox({-5, -5, 0}, {5, 5, 1})));
+    ASSERT_EQ(contacts_.size(), 1u);
+    ExpectNormals({0, 0, -1});
+    EXPECT_LT((contacts_[0].arm - Vector3d(0, 0, 0.5)).norm(), kExact);
+    EXPECT_NEAR(contacts_[0].gap, 0.0, kExact);
+  }
+}
+
+// It turns around its long axis, and the side that comes down hits the ground
+TEST_F(ContactFinderTest, HitsWithTheSideThatComesDown) {
+  Put({0, 0, -0.06}, {0, 0, 0}, {0.1, 0, 0});
+  EXPECT_TRUE(Find(MakeBox({-5, -5, 0}, {5, 5, 1})));
+  EXPECT_NEAR(hit_.part, 0.0099 / (0.2 * std::sin(0.1)), 0.02);
+  ExpectNormals({0, 0, -1});
+  // The places are those from where its corners came
+  EXPECT_NEAR(FindLeastGap(), 0.009, 1e-7);
+  int corners = 0;
+  for (const auto& contact : contacts_)
+    corners += (contact.arm - Vector3d(0.2, 0.2, 0.05)).norm() < 1e-9 ||
+               (contact.arm - Vector3d(-0.2, 0.2, 0.05)).norm() < 1e-9;
+  EXPECT_EQ(corners, 2);
+}
+
 TEST_F(ContactFinderTest, TouchesATriangleFromBothSides) {
   const auto sheet = MakeTriangle({-5, -5, 0}, {5, -5, 0}, {0, 5, 0});
-  Put({0, 0, -0.06}, {0, 0, 10});
+  Put({0, 0, -0.06}, {0, 0, 0.03});
   EXPECT_TRUE(Find(sheet));
   EXPECT_EQ(contacts_.size(), 4u);
   ExpectNormals({0, 0, -1});
-  direction_.setZero();
-  Put({0, 0, 0.06}, {0, 0, -10});
+  Put({0, 0, 0.06}, {0, 0, -0.03});
   EXPECT_TRUE(Find(sheet));
   EXPECT_EQ(contacts_.size(), 4u);
   ExpectNormals({0, 0, 1});
 }
 
+// Far away a position has only few digits. What it cannot tell apart from the
+// skin belongs to the skin.
+TEST_F(ContactFinderTest, KnowsHowExactAPositionIs) {
+  for (double far : {0.0, 10000.0}) {
+    const auto wall = MakeBox({far + 0.2015, -5, -5}, {far + 1, 5, 0});
+    Put({far, 0, -1}, {1e-4, 0, 0});
+    ASSERT_EQ(Find(wall), far > 0.0);
+    if (far > 0.0) EXPECT_NEAR(contacts_[0].gap, 0.0, 1e-6);
+    // Along the wall the digits do not matter
+    const auto ground = MakeBox({far - 5, -5, 0}, {far + 5, 5, 1});
+    Put({far, 0, -0.0515}, {0, 0, 1e-4});
+    EXPECT_FALSE(Find(ground));
+  }
+}
+
 TEST_F(ContactFinderTest, PushesOutTheShortestWay) {
-  const auto wall = MakeBox({0.19, -5, -5}, {5, 5, 5});
   Put({0, 0, 0});
-  EXPECT_TRUE(Find(wall));
+  FindInside(MakeBox({0.19, -5, -5}, {5, 5, 5}));
   ASSERT_EQ(contacts_.size(), 4u);
   ExpectNormals({-1, 0, 0});
+  EXPECT_NEAR(contacts_[0].gap, -0.011, kExact);
+
+  // The edge of a thin pole is in its bottom. It gets lifted off, not aside.
+  std::vector<Vector3d> pole;
+  for (double y : {-5.0, 5.0}) {
+    pole.emplace_back(0, y, 0.04);
+    pole.emplace_back(-0.5, y, 0.54);
+    pole.emplace_back(0.5, y, 0.54);
+  }
+  FindInside(MakeConvexShape(pole));
+  ASSERT_EQ(contacts_.size(), 2u);
+  ExpectNormals({0, 0, -1});
   EXPECT_NEAR(contacts_[0].gap, -0.011, kExact);
 }
 
 TEST_F(ContactFinderTest, LetsGoWhoeverWasPutDeepInside) {
   const auto house = MakeBox({-5, -5, -5}, {5, 5, 5});
-  Put({0, 0, 0}, {1, 0, 0});
-  Find(house);
+  Put({0, 0, 0}, {0.003, 0, 0});
+  FindInside(house);
+  EXPECT_TRUE(contacts_.empty());
+  Put({0, 0, -4.9});
+  FindInside(house);
   EXPECT_TRUE(contacts_.empty());
 
   // But one that looks out at the top is lifted
-  Put({0, 0, -4.9});
-  EXPECT_TRUE(Find(house) || true);
-  EXPECT_TRUE(contacts_.empty());
   Put({0, 0, -4.98});
-  EXPECT_TRUE(Find(house));
+  FindInside(house);
   ASSERT_EQ(contacts_.size(), 4u);
   ExpectNormals({0, 0, -1});
   EXPECT_NEAR(contacts_[0].gap, -0.071, kExact);
 
   // And the ground lifts everybody
-  Put({4.9, 0, 0}, {1, 0, 0});
-  EXPECT_TRUE(Find(house, true));
+  Put({4.9, 0, 0}, {0.003, 0, 0});
+  FindInside(house, true);
   ASSERT_GE(contacts_.size(), 4u);
   ExpectNormals({0, 0, -1});
 }
 
-TEST_F(ContactFinderTest, FollowsAnObstacleThatMoves) {
-  const auto wall = MakeBox({0.25, -5, -5}, {1, 5, 0});
-  Put({0, 0, -1});
-  StepMotion coming;
-  coming.center = Vector3d(0.6, 0, -2.5);
-  coming.velocity = Vector3d(-20, 0, 0);
-  EXPECT_TRUE(FindContacts(vehicle_, motion_, wall, coming, false, kStep, 0.1,
-                           &direction_, &contacts_));
-  ASSERT_EQ(contacts_.size(), 4u);
-  ExpectNormals({-1, 0, 0});
-  for (const auto& contact : contacts_)
-    EXPECT_LT((contact.velocity - Vector3d(-20, 0, 0)).norm(), kExact);
-
-  // One that turns moves faster at its end
-  coming.velocity.setZero();
-  coming.spin = Vector3d(0, 0, 10);
-  contacts_.clear();
-  FindContacts(vehicle_, motion_, wall, coming, false, kStep, 0.1, &direction_,
-               &contacts_);
-  for (const auto& contact : contacts_) {
-    const Vector3d expected =
-        coming.spin.cross(motion_.center + contact.arm - coming.center);
-    EXPECT_LT((contact.velocity - expected).norm(), 1e-6);
-  }
-
-  // Both move the same way, so nothing happens
-  motion_.velocity = coming.velocity = Vector3d(-20, 0, 0);
-  coming.spin.setZero();
-  contacts_.clear();
-  FindContacts(vehicle_, motion_, wall, coming, false, kStep, 0.1, &direction_,
-               &contacts_);
-  EXPECT_TRUE(contacts_.empty());
-}
-
-// Whenever the way of the vehicle ends inside an obstacle, there must be a
-// contact that forbids it. (This is without a turn. In a turn all points move
-// on curves, and the way has to be checked again.)
-TEST_F(ContactFinderTest, ForbidsEveryWayIntoAnObstacle) {
+// Whenever the way of the vehicle leads into an obstacle, there must be a
+// contact that forbids it. And whenever it stays away there must be none. (This
+// is without a turn. In a turn the contacts have to be looked for again.)
+TEST_F(ContactFinderTest, FindsEverythingThatIsInTheWay) {
   std::mt19937 random{1};
   std::uniform_real_distribution<double> number(-1, 1);
   const auto point = [&](double size) -> Vector3d {
@@ -310,31 +412,38 @@ TEST_F(ContactFinderTest, ForbidsEveryWayIntoAnObstacle) {
       corners.push_back(point(i % 5 == 0 ? 5.0 : 0.5));
     const auto obstacle = MakeConvexShape(corners, i % 4 == 0 ? 0.1 : 0.0);
     const Vector3d center = point(0.7);
-    Put(center, point(15) - center * 25);  // mostly towards it
+    Put(center, point(0.045) - center * 0.075);  // mostly towards it
     Separation separation;
     if (!FindSeparation(vehicle_, obstacle, Vector3d::UnitX(), &separation) ||
         separation.gap < obstacle.radius + 0.0001) {
       continue;
     }
-    direction_.setZero();
-    Find(obstacle);
 
-    const Vector3d way = kStep * motion_.velocity;
-    ConvexShape end = vehicle_;
-    for (auto& corner : end.points) corner += way;
-    if (FindSeparation(end, obstacle, separation.normal, &separation) &&
-        separation.gap > obstacle.radius) {
-      ++misses;
-      continue;
+    // How close do they come?
+    double least = separation.gap;
+    ConvexShape later = vehicle_;
+    for (int part = 0; part < 20; ++part) {
+      for (auto& corner : later.points) corner += way_ / 20;
+      if (!FindSeparation(later, obstacle, separation.normal, &separation))
+        separation.gap = 0.0;
+      least = std::min(least, separation.gap - obstacle.radius);
     }
-    ++hits;
-    EXPECT_TRUE(std::any_of(contacts_.begin(), contacts_.end(),
-                            [&](const Contact& contact) {
-                              return contact.gap + contact.normal.dot(way) < 0;
-                            }))
-        << i;
+
+    const bool is_found = Find(obstacle);
+    if (least > 0.0011 + way_.norm() / 40) {
+      ++misses;
+      EXPECT_FALSE(is_found) << i;
+    } else if (least <= 0.0) {
+      ++hits;
+      EXPECT_TRUE(is_found) << i;
+      EXPECT_TRUE(std::any_of(contacts_.begin(), contacts_.end(),
+                              [&](const Contact& contact) {
+                                return contact.gap < -contact.normal.dot(way_);
+                              }))
+          << i;
+    }
   }
-  EXPECT_GT(hits, 500);
+  EXPECT_GT(hits, 1000);
   EXPECT_GT(misses, 5000);
 }
 

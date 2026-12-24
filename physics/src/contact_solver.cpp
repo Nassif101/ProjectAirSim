@@ -18,7 +18,6 @@ using Vector2 = Eigen::Vector2d;
 using Vector = Eigen::Vector3d;
 
 constexpr double kBounceSpeed = 0.3;    // m/s, slower hits do not bounce
-constexpr double kAllowedDepth = 3e-4;  // m, a body may stay this deep inside
 constexpr double kRecovery = 0.2;       // of the depth beyond that, per step
 constexpr double kMaxRecoverySpeed = 1.0;  // m/s
 constexpr double kStill = 1e-5;            // m/s
@@ -256,8 +255,8 @@ void SolveWithFixedLifts(const Motion& free, std::vector<Hold>* holds,
 }
 
 // Finds all pushes and returns the motion that they lead to
-Motion SolvePushes(const Motion& free, double friction,
-                   std::vector<Hold>* holds) {
+Motion SolveAllPushes(const Motion& free, double friction,
+                      std::vector<Hold>* holds) {
   constexpr int kMaxRounds = 20;
   constexpr double kHarder = 0.3;  // from round to round
   constexpr double kHardest = 1e-6;
@@ -313,6 +312,50 @@ Motion SolvePushes(const Motion& free, double friction,
   const Motion found = motion;
   SolveWithFixedLifts(found, &last, &motion);
   for (size_t i = 0; i < holds->size(); ++i) (*holds)[i].press += last[i].press;
+  return motion;
+}
+
+// The same, but fast. On a floor of small triangles a body has hundreds of
+// contacts, and only a few of them carry it. So this begins with those that
+// push anyway and adds the one where the body goes in the fastest, until it
+// goes in nowhere.
+Motion SolvePushes(const Motion& free, double friction,
+                   std::vector<Hold>* holds) {
+  constexpr size_t kFew = 6;
+  constexpr double kGoesIn = 1e-8;  // m/s
+  if (holds->size() <= kFew) return SolveAllPushes(free, friction, holds);
+
+  std::vector<Hold> chosen;
+  std::vector<size_t> origins;
+  std::vector<bool> is_chosen(holds->size(), false);
+  const auto choose = [&](size_t i) {
+    chosen.push_back((*holds)[i]);
+    origins.push_back(i);
+    is_chosen[i] = true;
+  };
+  for (size_t i = 0; i < holds->size(); ++i)
+    if ((*holds)[i].given > 0.0) choose(i);
+
+  Motion motion = free;
+  while (true) {
+    if (!chosen.empty()) motion = SolveAllPushes(free, friction, &chosen);
+    size_t worst = holds->size();
+    double fastest = kGoesIn;
+    for (size_t i = 0; i < holds->size(); ++i) {
+      const Hold& hold = (*holds)[i];
+      const double speed_in = hold.goal - hold.SpeedOut(motion);
+      if (is_chosen[i] || speed_in <= fastest) continue;
+      fastest = speed_in;
+      worst = i;
+    }
+    if (worst == holds->size()) break;
+    choose(worst);
+  }
+  for (Hold& hold : *holds) {
+    hold.press = 0.0;
+    hold.rub.setZero();
+  }
+  for (size_t i = 0; i < chosen.size(); ++i) (*holds)[origins[i]] = chosen[i];
   return motion;
 }
 

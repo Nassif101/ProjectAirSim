@@ -91,6 +91,24 @@ class CollisionStepperTest : public ::testing::Test {
     }
   }
 
+  // A field of triangles, as wide as it is long
+  template <typename GetPlace>
+  void AddField(int cells, const GetPlace& get_place) {
+    std::vector<Vector3d> points;
+    std::vector<int> corners;
+    for (int i = 0; i <= cells; ++i)
+      for (int k = 0; k <= cells; ++k) points.push_back(get_place(i, k));
+    for (int i = 0; i < cells; ++i) {
+      for (int k = 0; k < cells; ++k) {
+        const int a = i * (cells + 1) + k, b = a + cells + 1;
+        for (int corner : {a, b, b + 1, a, b + 1, a + 1})
+          corners.push_back(corner);
+      }
+    }
+    obstacles_.Place("Field", obstacles_.AddMesh(points, corners),
+                     Eigen::Affine3d::Identity());
+  }
+
   void Start(const Vector3d& position,
              const Vector3d& velocity = Vector3d::Zero(), double roll = 0.0,
              double pitch = 0.0, double yaw = 0.0,
@@ -127,6 +145,11 @@ class CollisionStepperTest : public ::testing::Test {
                              Energy() - energy_before - most_work});
       most_speed_ = std::max(most_speed_, Speed().norm());
     }
+  }
+
+  // The same without a look at how close everything is, so it is fast
+  void Hurry(double seconds, const Vector3d& push = Vector3d::Zero()) {
+    for (int i = 0; i < std::lround(seconds / step_sec_); ++i) Step(push);
   }
 
   // The free step is the same as in Fast Physics
@@ -461,6 +484,134 @@ TEST_F(CollisionStepperTest, SlidesOverTilesWithoutAStumble) {
   }
 }
 
+// Inside a floor of boxes or triangles there are many edges and sides. Nobody
+// who lands there may trip over them.
+TEST_F(CollisionStepperTest, LandsOnManyPiecesAsOnOne) {
+  std::vector<Vector3d> on_one;
+  for (int kind = 0; kind < 5; ++kind) {
+    const double cell = kind % 2 ? 1.0 : 0.25;
+    const int cells = static_cast<int>(14 / cell);
+    const auto get_place = [&](int i, int k) -> Vector3d {
+      return Vector3d(i * cell - 3.0, k * cell - 7.0, 0.0);
+    };
+    obstacles_.Clear();
+    solids_.clear();
+    if (kind == 0) {
+      AddGround();
+    } else if (kind < 3) {
+      for (int i = 0; i < cells; ++i)
+        for (int k = 0; k < cells; ++k)
+          AddBox(get_place(i, k), get_place(i + 1, k + 1) + Vector3d(0, 0, 1));
+    } else {
+      AddField(cells, get_place);
+    }
+
+    size_t number = 0;
+    for (int seed = 0; seed < 8; ++seed) {
+      for (double speed : {1.0, 3.0, 10.0}) {
+        for (double tilt : {0.0, 0.1}) {
+          for (double step_sec : {0.003, 0.01}) {
+            std::mt19937 random(seed);
+            const auto any = [&] {
+              return 2.0 * random() / random.max() - 1.0;
+            };
+            const double heading = 0.3 * any(), yaw = 3.0 * any();
+            const double x = any(), y = any(), z = -0.18 + 0.02 * any();
+            const double roll = tilt * any(), pitch = tilt * any();
+            step_sec_ = step_sec;
+            Start({x, y, z},
+                  {speed * std::cos(heading), speed * std::sin(heading), 0.5},
+                  roll, pitch, yaw);
+            Hurry(0.3);
+            if (kind == 0) {
+              on_one.push_back(Speed());
+              continue;
+            }
+            EXPECT_LT((Speed() - on_one[number++]).norm(), 0.1 * speed)
+                << "kind " << kind << ", seed " << seed << ", " << speed
+                << " m/s, tilt " << tilt << ", step " << step_sec;
+          }
+        }
+      }
+    }
+  }
+}
+
+// Without friction a hill of triangles only takes what is lost in its bends
+TEST_F(CollisionStepperTest, SlidesOverAHillWithoutAStumble) {
+  body_.SetFriction(0.0f);
+  body_.SetRestitution(0.0f);
+  const auto get_height = [](double x, double y) {
+    return 0.15 * std::sin(0.8 * x) + 0.1 * std::sin(0.6 * y);
+  };
+  AddField(100, [&](int i, int k) -> Vector3d {
+    const double x = 0.4 * i - 5.0, y = 0.4 * k - 20.0;
+    return Vector3d(x, y, get_height(x, y));
+  });
+  for (int seed = 0; seed < 20; ++seed) {
+    for (double step_sec : {0.003, 0.01}) {
+      SCOPED_TRACE(testing::Message() << "seed " << seed << ", " << step_sec);
+      std::mt19937 random(seed);
+      const auto any = [&] { return 2.0 * random() / random.max() - 1.0; };
+      step_sec_ = step_sec;
+      const double y = any(), heading = 0.5 * any(), yaw = 3.0 * any();
+      Start({0, y, get_height(0, y) - 0.2},
+            {6.0 * std::cos(heading), 6.0 * std::sin(heading), 0}, 0, 0, yaw);
+      Hurry(0.5);
+      const auto get_all_energy = [&] {
+        return Energy() - body_.GetMass() * kGravity * Place().z();
+      };
+      const double before = get_all_energy();
+      Hurry(2.5);
+      EXPECT_GT(Place().x(), 10.0);
+      EXPECT_GT(get_all_energy(), 0.9 * before);
+      EXPECT_LT(get_all_energy(), before + 0.01);
+      EXPECT_LT(now_.twist.angular.norm(), 5.0f) << "It should not tumble";
+    }
+  }
+}
+
+TEST_F(CollisionStepperTest, HitsAWallOfPiecesAsASolidOne) {
+  std::vector<Vector3d> at_one;
+  for (int kind = 0; kind < 3; ++kind) {
+    obstacles_.Clear();
+    solids_.clear();
+    const auto get_place = [&](int i, int k) -> Vector3d {
+      return Vector3d(0, 0.25 * i - 5.0, 0.25 * k - 5.0);
+    };
+    if (kind == 0) {
+      AddBox({0, -9, -9}, {1, 9, 9});
+    } else if (kind == 1) {
+      for (int i = 0; i < 40; ++i)
+        for (int k = 0; k < 40; ++k)
+          AddBox(get_place(i, k), get_place(i + 1, k + 1) + Vector3d(1, 0, 0));
+    } else {
+      AddField(40, get_place);
+    }
+    size_t number = 0;
+    int others = 0;
+    for (int seed = 0; seed < 20; ++seed) {
+      for (double speed : {2.0, 6.0}) {
+        std::mt19937 random(seed);
+        const auto any = [&] { return 2.0 * random() / random.max() - 1.0; };
+        const double y = any(), z = any(), along = any(), up = any();
+        const double roll = 0.3 * any(), pitch = 0.3 * any(), yaw = 3 * any();
+        Start({-0.5, y, z}, speed * Vector3d(1.0, along, 0.3 * up), roll, pitch,
+              yaw);
+        Hurry(0.6, {2.0, 0, -kGravity});
+        if (kind == 0) {
+          at_one.push_back(Speed());
+          continue;
+        }
+        others += (Speed() - at_one[number++]).norm() > 0.1 * speed;
+      }
+    }
+    // Where two corners come almost at once, the smallest difference decides
+    // which of them stops it
+    EXPECT_LE(others, 2) << "kind " << kind;
+  }
+}
+
 TEST_F(CollisionStepperTest, NeverGetsThroughThinThings) {
   std::mt19937 random{1};
   std::uniform_real_distribution<double> number(-1.0, 1.0);
@@ -750,6 +901,140 @@ TEST_F(CollisionStepperTest, WorksForAllSizesAndSteps) {
 }
 
 // Far from the origin a position is only known to a millimetre
+// It fits in nowhere, so it stays in the middle. The walls push it so unequally
+// that it always turns a little, by much less than anybody can measure.
+TEST_F(CollisionStepperTest, StandsStillInAGapThatIsTooNarrow) {
+  body_.SetInertia(Vector3(0.03625f, 0.03625f, 0.0625f).asDiagonal());
+  for (int seed = 0; seed < 16; ++seed) {
+    SCOPED_TRACE(seed);
+    std::mt19937 random(seed);
+    const auto any = [&] { return random() / 4294967296.0; };
+    const double right = 0.25 - 0.001 * (0.2 + 0.8 * any());
+    const double left = -0.25 + 0.001 * (0.2 + 0.8 * any());
+    obstacles_.Clear();
+    solids_.clear();
+    AddBox({-2e3, -2e3, 0}, {2e3, 2e3, 10});
+    AddBox({right, -5, -5}, {right + 1, 5, 0});
+    AddBox({left - 1, -5, -5}, {left, 5, 0});
+    Start({0, 0, -0.5});
+    Hurry(2.0);
+    EXPECT_TRUE(StandsStill());
+    EXPECT_NEAR(Place().x(), 0.5 * (left + right), 3e-4);
+    EXPECT_NEAR(Place().z(), -0.101, 0.001);
+  }
+}
+
+// The plate is smaller than the vehicle and not level. Only one of its corners
+// is as high as the bottom of the vehicle when that comes down.
+TEST_F(CollisionStepperTest, SettlesOnASlantedPlate) {
+  const Vector3d a(-0.15, -0.12, 0.0), b(0.17, -0.1, 0.004),
+      c(0.01, 0.18, 0.006);
+  obstacles_.Place("Plate", obstacles_.AddMesh({a, b, c}, {0, 1, 2}),
+                   Eigen::Affine3d::Identity());
+  Start({0, 0, -0.12});
+  Hurry(3.0);
+  EXPECT_TRUE(StandsStill());
+  const Vector3d up = (c - a).cross(b - a).normalized();
+  const Vector3d own_up =
+      now_.pose.orientation.cast<double>() * Vector3d(0, 0, -1);
+  EXPECT_LT((own_up - up).norm(), 0.003);
+}
+
+// It is thrown up at one end. How far the rail goes on beside it is no matter.
+TEST_F(CollisionStepperTest, DoesNotCareHowLongARailIs) {
+  std::vector<Vector3d> speeds, spins;
+  for (double length : {0.5, 100.0}) {
+    obstacles_.Clear();
+    solids_.clear();
+    Add({{0, -0.5 * length, 0.05}, {0, 0.5 * length, 0.05}}, 0.05);
+    Start({0, 0, -0.101}, {0, 0, 0}, 0, 0, 0, {3.0, 0, 0});
+    Hurry(0.02);
+    speeds.push_back(Speed());
+    spins.push_back(now_.twist.angular.cast<double>());
+  }
+  EXPECT_LT((speeds[1] - speeds[0]).norm(), 1e-3);
+  EXPECT_LT((spins[1] - spins[0]).norm(), 1e-3);
+  EXPECT_GT(spins[1].x(), 0.3);
+}
+
+TEST_F(CollisionStepperTest, RollsLikeABall) {
+  AddGround();
+  shape_ = MakeConvexShape({{0, 0, 0}}, 0.2);
+  stepper_.SetShape(shape_);
+  body_.SetInertia(Matrix3x3::Identity() * 0.4f * body_.GetMass() * 0.04f);
+  for (double step_sec : {0.003, 0.02}) {
+    step_sec_ = step_sec;
+    Start({0, 0, -0.201});
+    Hurry(1.2, {1.0, 0, 0});
+    // A solid ball needs 2/7 of the push to turn. The first step has only half
+    // of the push, because it starts from rest.
+    EXPECT_NEAR(Speed().x(), (1.2 - 0.5 * step_sec) * 5.0 / 7.0, 0.001);
+    EXPECT_NEAR(now_.twist.angular.norm(), Speed().x() / 0.2, 0.02);
+  }
+}
+
+// Within one step it turns so far that its corners go anywhere
+TEST_F(CollisionStepperTest, KnowsWhereItIsHoweverFastItSpins) {
+  AddGround();
+  SetVehicle({1.0, 0.02, 0.02}, 1.0);
+  for (double spin : {300.0, 3000.0, 30000.0}) {
+    for (double step_sec : {0.003, 0.02}) {
+      SCOPED_TRACE(testing::Message() << spin << " rad/s, " << step_sec);
+      step_sec_ = step_sec;
+      Start({0, 0, -0.8}, {0, 0, 1}, 0.1, 0.5, 0, spin * Vector3d(0.1, 1, 0.3));
+      Hurry(1.0);
+      ASSERT_TRUE(now_.pose.position.allFinite());
+      ASSERT_TRUE(now_.pose.orientation.coeffs().allFinite());
+      EXPECT_GT(Room(), 1e-5);
+      EXPECT_LE(Energy() - body_.GetMass() * kGravity * (Place().z() + 0.8),
+                1.001 * start_energy_);
+    }
+  }
+}
+
+// Its ends go around several times in a step. At the end of a step they may be
+// far away from the ground, but they were there.
+TEST_F(CollisionStepperTest, HitsTheGroundWithEndsThatNobodySees) {
+  AddGround();
+  SetVehicle({1.0, 0.02, 0.02}, 1.0);
+  for (double spin : {500.0, 1500.0, 3000.0}) {
+    for (double start : {0.0, 0.4, 0.8, 1.2}) {
+      SCOPED_TRACE(testing::Message() << spin << " rad/s from " << start);
+      Start({0, 0, -1.2}, {0, 0, 1}, 0, start, 0, {0, spin, 0});
+      double height = 0.0;
+      do {
+        height = -Place().z();
+        Step(Vector3d::Zero());
+      } while (!is_hit_ && Place().z() < 0.0);
+      EXPECT_NEAR(height, 1.0, 0.05);
+    }
+  }
+}
+
+// A position has only few digits there, 4 mm at 50 km
+TEST_F(CollisionStepperTest, DoesNotHangFarFromTheOrigin) {
+  for (double distance : {20e3, 50e3}) {
+    obstacles_.Clear();
+    solids_.clear();
+    AddBox({distance - 1e3, -1e3, 0}, {distance + 1e3, 1e3, 10});
+    for (int seed = 0; seed < 12; ++seed) {
+      SCOPED_TRACE(testing::Message() << distance << " m, seed " << seed);
+      std::mt19937 random(seed);
+      const auto any = [&] { return 2.0 * random() / random.max() - 1.0; };
+      const Vector3d speed(3 * any(), 3 * any(), 2.0);
+      const double roll = 3 * any(), pitch = any();
+      Start({distance, 0, -1.0}, speed, roll, pitch, 0,
+            {5 * any(), 5 * any(), 5 * any()});
+      Hurry(8.0);
+      EXPECT_LT(Speed().norm(), 0.01);
+      EXPECT_LT(Tilt(), 1e-3) << "Should lie on one of its sides";
+      const double height = Place().z();
+      Hurry(1.0, {0, 0, -1.5 * kGravity});
+      EXPECT_LT(Place().z(), height - 1.0);
+    }
+  }
+}
+
 TEST_F(CollisionStepperTest, WorksFarFromTheOrigin) {
   AddGround();
   for (double distance : {100.0, 1000.0, 10000.0}) {

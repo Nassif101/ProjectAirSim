@@ -564,28 +564,65 @@ TEST_F(ContactSolver, NeverGivesEnergy) {
 }
 
 // A place that presses stays there. If it slides, it rubs against that as much
-// as it can.
+// as it can. So few contacts may break this, because sometimes no pushes exist
+// that fit everywhere.
 TEST_F(ContactSolver, KeepsTheLawOfFriction) {
-  int wrong = 0;
-  for (int i = 0; i < 3000; ++i) {
-    auto contacts = HitAnything(1 + i % 5);
-    surface_.friction = static_cast<float>(0.5 + 0.5 * Any());
-    surface_.restitution = 0.0f;
-    auto next = Free(Vector::Zero());
-    if (!Solve(&contacts, &next)) continue;
-    double fault = 0.0;  // m/s
-    for (const auto& contact : contacts) {
-      const Vector speed = SpeedAt(next, contact.arm);
-      const Vector push = contact.impulse / mass_;
-      const double out = speed.dot(contact.normal);
-      const double press = push.dot(contact.normal);
-      const Vector rub = push - press * contact.normal;
-      Vector more = rub - (speed - out * contact.normal);
-      const double most = surface_.friction * press;
-      if (more.norm() > most) more *= most / more.norm();
-      fault = std::max({fault, std::min(out, press), (more - rub).norm()});
+  for (bool is_crowd : {false, true}) {
+    int wrong = 0;
+    for (int i = 0; i < 3000; ++i) {
+      auto contacts = HitAnything(is_crowd ? 7 + i % 60 : 1 + i % 5);
+      surface_.friction = static_cast<float>(0.5 + 0.5 * Any());
+      surface_.restitution = 0.0f;
+      auto next = Free(Vector::Zero());
+      if (!Solve(&contacts, &next)) continue;
+      double fault = 0.0;  // m/s
+      for (const auto& contact : contacts) {
+        const Vector speed = SpeedAt(next, contact.arm);
+        const Vector push = contact.impulse / mass_;
+        const double out = speed.dot(contact.normal);
+        const double press = push.dot(contact.normal);
+        const Vector rub = push - press * contact.normal;
+        Vector more = rub - (speed - out * contact.normal);
+        const double most = surface_.friction * press;
+        if (more.norm() > most) more *= most / more.norm();
+        fault =
+            std::max({fault, -out, std::min(out, press), (more - rub).norm()});
+      }
+      if (fault > 1e-3) ++wrong;
     }
-    if (fault > 1e-3) ++wrong;
+    EXPECT_LT(wrong, is_crowd ? 9 : 3);
   }
-  EXPECT_LT(wrong, 3);
+}
+
+// A floor of small triangles touches it in hundreds of places. That is the same
+// as if only its corners stood on it.
+TEST_F(ContactSolver, StandsOnHundredsOfPlacesAsOnFour) {
+  SetSize({0.3, 0.2, 0.05});
+  for (float restitution : {0.0f, 0.5f}) {
+    for (double friction : {0.0, 0.4, 2.0}) {
+      SCOPED_TRACE(testing::Message() << restitution << ", " << friction);
+      surface_.restitution = restitution;
+      surface_.friction = static_cast<float>(friction);
+      std::vector<projectairsim::Kinematics> results;
+      for (int count : {2, 31}) {
+        Place({0, 0, -0.05}, Rotation::Identity(), {3, -1, 2}, Vector::Zero());
+        std::vector<projectairsim::Contact> contacts;
+        for (int i = 0; i < count; ++i) {
+          for (int k = 0; k < count; ++k) {
+            projectairsim::Contact contact;
+            contact.arm = Vector(0.6 * i / (count - 1) - 0.3,
+                                 0.4 * k / (count - 1) - 0.2, 0.05);
+            contact.normal = normal_;
+            contacts.push_back(contact);
+          }
+        }
+        auto next = Free(Weight());
+        EXPECT_TRUE(Solve(&contacts, &next));
+        results.push_back(next);
+      }
+      EXPECT_LT((Speed(results[1]) - Speed(results[0])).norm(), 1e-5);
+      EXPECT_LT((Turning(results[1]) - Turning(results[0])).norm(), 1e-4);
+      EXPECT_NEAR(Speed(results[1]).z(), -2.0 * restitution, 0.07);
+    }
+  }
 }
