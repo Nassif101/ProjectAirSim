@@ -20,13 +20,16 @@ set(TARGET_NAME physics)
 add_library(
     ${TARGET_NAME}
     STATIC
+    box_tree.cpp
     contact_solver.cpp
+    convex_shape.cpp
     fast_physics.cpp
     unreal_physics.cpp
     physics_world.cpp
     matlab_physics.cpp
     jsbsim_physics.cpp
     jsbsim_ground_callback.cpp
+    obstacles.cpp
     reported_surfaces.cpp
 )
 
