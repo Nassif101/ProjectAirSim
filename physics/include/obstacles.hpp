@@ -122,12 +122,16 @@ class Obstacles {
   // The numbers of all whose boxes reach into the region
   std::vector<int> FindNumbers(const Eigen::AlignedBox3d& region) const;
 
+  // Those that are larger than `huge` get cut to the part around the region
+  std::vector<ObstaclePiece> FindPieces(const Eigen::AlignedBox3d& region,
+                                        double huge) const;
+
   void FindTriangles(int number, const Obstacle& obstacle,
-                     const Eigen::AlignedBox3d& region,
+                     const Eigen::AlignedBox3d& region, double huge,
                      std::vector<ObstaclePiece>* found) const;
 
   void FindTrianglesOfField(int number, const Obstacle& obstacle,
-                            const Eigen::AlignedBox3d& region,
+                            const Eigen::AlignedBox3d& region, double huge,
                             std::vector<ObstaclePiece>* found) const;
 
   mutable std::mutex mutex_;  // for everything below

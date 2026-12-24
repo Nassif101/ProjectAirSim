@@ -85,10 +85,10 @@ bool IsRotation(const Eigen::Matrix3d& matrix) {
 
 // The corners of huge obstacles are so far away that contacts would lose the
 // digits that they need
-ConvexShape TakePartNearby(const ConvexShape& shape,
-                           const AlignedBox3d& region) {
+ConvexShape TakePartNearby(const ConvexShape& shape, const AlignedBox3d& region,
+                           double huge) {
   const AlignedBox3d box = FindBox(shape);
-  if (box.sizes().maxCoeff() <= kHuge) return shape;
+  if (box.sizes().maxCoeff() <= huge) return shape;
   const AlignedBox3d around(region.min() - region.sizes(),
                             region.max() + region.sizes());
   return around.contains(box) ? shape : CutShape(shape, around);
@@ -292,19 +292,24 @@ std::vector<int> Obstacles::FindNumbers(const AlignedBox3d& region) const {
 }
 
 std::vector<ObstaclePiece> Obstacles::Find(const AlignedBox3d& region) const {
+  return FindPieces(region, kHuge);
+}
+
+std::vector<ObstaclePiece> Obstacles::FindPieces(const AlignedBox3d& region,
+                                                 double huge) const {
   std::lock_guard<std::mutex> lock(mutex_);
   std::vector<ObstaclePiece> found;
   for (int number : FindNumbers(region)) {
     const Obstacle& obstacle = obstacles_.at(number);
     if (obstacle.mesh >= 0) {
-      FindTriangles(number, obstacle, region, &found);
+      FindTriangles(number, obstacle, region, huge, &found);
     } else if (obstacle.field != nullptr) {
-      FindTrianglesOfField(number, obstacle, region, &found);
+      FindTrianglesOfField(number, obstacle, region, huge, &found);
     } else {
       ConvexShape shape;
       MoveShape(obstacle.shape, obstacle.place.linear(),
                 obstacle.place.translation(), &shape);
-      shape = TakePartNearby(shape, region);
+      shape = TakePartNearby(shape, region, huge);
       if (!shape.points.empty())
         found.push_back({number, 0, std::move(shape), obstacle.is_ground});
     }
@@ -318,9 +323,9 @@ bool Obstacles::FindGround(const Vector3d& place, Ground* ground) const {
   constexpr double kSteepest = 1e-6;
   constexpr int kMostSteps = 100;
   const Vector3d down = Vector3d::UnitZ();
-  const Vector3d around(1.0, 1.0, 0.0);
-  const auto pieces =
-      Find(AlignedBox3d(place - around, place + around + kDeepest * down));
+  const Vector3d around(0.001, 0.001, 0.0);
+  const auto pieces = FindPieces(
+      AlignedBox3d(place - around, place + around + kDeepest * down), INFINITY);
 
   ground->depth = kDeepest;
   for (const auto& piece : pieces) {
@@ -365,12 +370,15 @@ bool Obstacles::FindGround(const Vector3d& place, Ground* ground) const {
 }
 
 void Obstacles::FindTriangles(int number, const Obstacle& obstacle,
-                              const AlignedBox3d& region,
+                              const AlignedBox3d& region, double huge,
                               std::vector<ObstaclePiece>* found) const {
   const Mesh& mesh = meshes_.at(obstacle.mesh);
+  const Vector3d margin = Vector3d::Constant(0.001);
+  const AlignedBox3d part_of_region = region.intersection(
+      AlignedBox3d(obstacle.box.min() - margin, obstacle.box.max() + margin));
 
-  // The region, seen from the mesh. Without a thickness it has no inside, so
-  // then this looks at all triangles.
+  // This part, seen from the mesh. Without a thickness the mesh has no inside,
+  // so then this looks at all triangles.
   AlignedBox3d own_region(Vector3d::Constant(-INFINITY),
                           Vector3d::Constant(INFINITY));
   Eigen::Matrix3d turn_back;
@@ -382,8 +390,8 @@ void Obstacles::FindTriangles(int number, const Obstacle& obstacle,
     own_region.setEmpty();
     for (int i = 0; i < 8; ++i) {
       const auto corner = static_cast<AlignedBox3d::CornerType>(i);
-      own_region.extend(turn_back *
-                        (region.corner(corner) - obstacle.place.translation()));
+      own_region.extend(turn_back * (part_of_region.corner(corner) -
+                                     obstacle.place.translation()));
     }
   }
 
@@ -396,14 +404,14 @@ void Obstacles::FindTriangles(int number, const Obstacle& obstacle,
     }
     if (!region.intersects(box)) continue;
     auto shape = TakePartNearby(
-        MakeTriangle(corners[0], corners[1], corners[2]), region);
+        MakeTriangle(corners[0], corners[1], corners[2]), region, huge);
     if (!shape.points.empty())
       found->push_back({number, part, std::move(shape), false});
   }
 }
 
 void Obstacles::FindTrianglesOfField(int number, const Obstacle& obstacle,
-                                     const AlignedBox3d& region,
+                                     const AlignedBox3d& region, double huge,
                                      std::vector<ObstaclePiece>* found) const {
   const HeightField& field = *obstacle.field;
   const Eigen::Vector2d low = region.min().head<2>() - field.place;
@@ -434,7 +442,7 @@ void Obstacles::FindTrianglesOfField(int number, const Obstacle& obstacle,
         AlignedBox3d box(a);
         box.extend(b).extend(c);
         if (!region.intersects(box)) continue;
-        auto shape = TakePartNearby(MakeTriangle(a, b, c), region);
+        auto shape = TakePartNearby(MakeTriangle(a, b, c), region, huge);
         if (!shape.points.empty()) {
           found->push_back({number, 2 * cell + half, std::move(shape), true});
         }
