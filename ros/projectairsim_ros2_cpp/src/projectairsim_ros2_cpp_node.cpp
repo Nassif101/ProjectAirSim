@@ -30,8 +30,10 @@
 #include "builtin_interfaces/msg/time.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "geometry_msgs/msg/transform_stamped.hpp"
+#include "geometry_msgs/msg/twist.hpp"
 #include "msgpack.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
+#include "nav_msgs/msg/odometry.hpp"
 #include "projectairsim_ros2_cpp/action/move_on_path.hpp"
 #include "projectairsim_ros2_cpp/msg/radar_scan.hpp"
 #include "projectairsim_ros2_cpp/msg/radar_tracks.hpp"
@@ -81,6 +83,7 @@
 #include "sensor_msgs/point_cloud2_iterator.hpp"
 #include "std_msgs/msg/header.hpp"
 #include "std_msgs/msg/string.hpp"
+#include "tf2/buffer_core.h"
 #include "tf2_ros/transform_broadcaster.h"
 
 namespace pasc = microsoft::projectairsim::client;
@@ -202,6 +205,20 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     if (image_qos_depth_ < 1) {
       throw std::invalid_argument("image_qos_depth must be at least 1");
     }
+    ros_conventions_ = declare_parameter<bool>("ros_conventions", false);
+    tf_drone_pose_ = declare_parameter<std::string>("tf_drone_pose", "actual");
+    if (tf_drone_pose_ != "actual" && tf_drone_pose_ != "estimated" &&
+        tf_drone_pose_ != "none") {
+      throw std::invalid_argument(
+          "tf_drone_pose must be actual, estimated or none");
+    }
+    tf_odom_frame_id_ =
+        declare_parameter<std::string>("tf_odom_frame_id", "odom");
+    cmd_vel_timeout_sec_ =
+        declare_parameter<double>("cmd_vel_timeout_sec", 0.5);
+    if (cmd_vel_timeout_sec_ <= 0.0) {
+      throw std::invalid_argument("cmd_vel_timeout_sec must be positive");
+    }
 
     const auto status =
         client_->Connect(address_, static_cast<unsigned int>(port_topics_),
@@ -247,6 +264,7 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
         create_callback_group(rclcpp::CallbackGroupType::Reentrant);
     CreateServices(vehicle_name_);
     CreateActionServer(vehicle_name_);
+    CreateVelocitySubscription(vehicle_name_);
     DiscoverAndSubscribeIfReady();
     if (refresh_topics_period_sec_ > 0.0) {
       refresh_timer_ = create_wall_timer(
@@ -380,12 +398,19 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     handlers_.clear();
     image_handlers_.clear();
     camera_details_.clear();
+    poses_.clear();
   }
 
   std::optional<TopicHandler> CreateHandler(const std::string& topic) {
     if (EndsWith(topic, "/clock")) return CreateClockPublisher();
     if (EndsWith(topic, "/gps")) return CreateGpsPublisher(topic);
     if (EndsWith(topic, "/actual_pose")) return CreatePosePublisher(topic);
+    if (EndsWith(topic, "/actual_kinematics"))
+      return CreateOdometryPublisher(topic, tf_world_frame_id_, false);
+    if (EndsWith(topic, "/estimated_kinematics")) {
+      return CreateOdometryPublisher(topic, tf_odom_frame_id_,
+                                     tf_drone_pose_ == "estimated");
+    }
     if (EndsWith(topic, "/imu") || EndsWith(topic, "/imu_kinematics")) {
       return CreateImuPublisher(topic);
     }
@@ -433,31 +458,32 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     return projectairsim_topic;
   }
 
-  void MaybeBroadcastTransform(const std::string& parent_frame_id,
-                               const std::string& child_frame_id,
-                               const builtin_interfaces::msg::Time& time_stamp,
-                               const json& position,
-                               const json& orientation) {
-    if (!tf_broadcaster_ || child_frame_id.empty()) return;
-
-    geometry_msgs::msg::TransformStamped transform;
-    transform.header.stamp = time_stamp;
-    transform.header.frame_id = parent_frame_id;
-    transform.child_frame_id = child_frame_id;
-    transform.transform.translation = ToRosVector3(position);
-    transform.transform.rotation = ToRosQuaternion(orientation);
-    tf_broadcaster_->sendTransform(transform);
+  void MaybeBroadcastTransform(
+      const geometry_msgs::msg::TransformStamped& transform) {
+    if (tf_broadcaster_) tf_broadcaster_->sendTransform(transform);
   }
 
-  void MaybeBroadcastTransform(const std::string& parent_frame_id,
-                               const std::string& child_frame_id,
-                               const builtin_interfaces::msg::Time& time_stamp,
-                               const NativeImageMetadata& metadata) {
-    if (!tf_broadcaster_ || child_frame_id.empty()) return;
-
+  geometry_msgs::msg::TransformStamped TransformFromPose(
+      const std::string& child_frame_id,
+      const builtin_interfaces::msg::Time& time_stamp, const json& pose) const {
     geometry_msgs::msg::TransformStamped transform;
     transform.header.stamp = time_stamp;
-    transform.header.frame_id = parent_frame_id;
+    transform.header.frame_id = tf_world_frame_id_;
+    transform.child_frame_id = child_frame_id;
+    transform.transform.translation =
+        ToRosVector3(pose.value("position", json::object()));
+    transform.transform.rotation =
+        ToRosQuaternion(pose.value("orientation", json::object()));
+    return transform;
+  }
+
+  geometry_msgs::msg::TransformStamped TransformFromPose(
+      const std::string& child_frame_id,
+      const builtin_interfaces::msg::Time& time_stamp,
+      const NativeImageMetadata& metadata) const {
+    geometry_msgs::msg::TransformStamped transform;
+    transform.header.stamp = time_stamp;
+    transform.header.frame_id = tf_world_frame_id_;
     transform.child_frame_id = child_frame_id;
     transform.transform.translation.x = metadata.pos_x;
     transform.transform.translation.y = -metadata.pos_y;
@@ -466,6 +492,30 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     transform.transform.rotation.y = -metadata.rot_y;
     transform.transform.rotation.z = -metadata.rot_z;
     transform.transform.rotation.w = metadata.rot_w;
+    return transform;
+  }
+
+  // With ros_conventions, sensors belong to the frame of their drone instead of
+  // the world. So a program can use them without knowing where the drone is.
+  void MaybeBroadcastSensorTransform(
+      const std::string& topic,
+      geometry_msgs::msg::TransformStamped transform) {
+    if (!tf_broadcaster_) return;
+    const auto drone_frame_id = TopicToFrameId(topic);
+    if (ros_conventions_ && IsRobotTopic(topic)) {
+      try {
+        poses_.setTransform(transform, "projectairsim");
+        transform = poses_.lookupTransform(
+            drone_frame_id, transform.child_frame_id,
+            tf2::TimePoint(std::chrono::nanoseconds(
+                rclcpp::Time(transform.header.stamp).nanoseconds())));
+      } catch (const tf2::TransformException& error) {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                             "No transform for %s: %s", topic.c_str(),
+                             error.what());
+        return;
+      }
+    }
     tf_broadcaster_->sendTransform(transform);
   }
 
@@ -499,15 +549,40 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     return [this, publisher, child_frame_id = TopicToFrameId(topic)](
                const std::string&, const json& msg) {
       geometry_msgs::msg::PoseStamped ros_msg;
-            ros_msg.header = MakeHeader(*this, tf_world_frame_id_, msg);
-            ros_msg.pose.position =
-                ToRosPoint(msg.value("position", json::object()));
+      ros_msg.header = MakeHeader(*this, tf_world_frame_id_, msg);
+      ros_msg.pose.position = ToRosPoint(msg.value("position", json::object()));
       ros_msg.pose.orientation =
           ToRosQuaternion(msg.value("orientation", json::object()));
-      MaybeBroadcastTransform(tf_world_frame_id_, child_frame_id,
-                              ros_msg.header.stamp,
-                              msg.value("position", json::object()),
-                              msg.value("orientation", json::object()));
+      const auto transform =
+          TransformFromPose(child_frame_id, ros_msg.header.stamp, msg);
+      if (ros_conventions_) poses_.setTransform(transform, "projectairsim");
+      if (tf_drone_pose_ == "actual") MaybeBroadcastTransform(transform);
+      publisher->publish(ros_msg);
+    };
+  }
+
+  TopicHandler CreateOdometryPublisher(const std::string& topic,
+                                       const std::string& frame_id,
+                                       bool has_transform) {
+    auto publisher = create_publisher<nav_msgs::msg::Odometry>(
+        ToRosTopic(topic), rclcpp::QoS(10));
+    return [this, publisher, frame_id, has_transform,
+            child_frame_id = TopicToFrameId(topic)](const std::string&,
+                                                    const json& msg) {
+      nav_msgs::msg::Odometry ros_msg;
+      ros_msg.header = MakeHeader(*this, frame_id, msg);
+      ros_msg.child_frame_id = child_frame_id;
+      PopulateOdometryFromJson(msg, &ros_msg);
+      if (has_transform) {
+        geometry_msgs::msg::TransformStamped transform;
+        transform.header = ros_msg.header;
+        transform.child_frame_id = child_frame_id;
+        transform.transform.translation.x = ros_msg.pose.pose.position.x;
+        transform.transform.translation.y = ros_msg.pose.pose.position.y;
+        transform.transform.translation.z = ros_msg.pose.pose.position.z;
+        transform.transform.rotation = ros_msg.pose.pose.orientation;
+        MaybeBroadcastTransform(transform);
+      }
       publisher->publish(ros_msg);
     };
   }
@@ -565,13 +640,14 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     const auto ros_topic = ToRosTopic(topic);
     auto publisher = create_publisher<sensor_msgs::msg::PointCloud2>(
         ros_topic, rclcpp::SensorDataQoS());
-    return [this, publisher, frame_id = TopicToFrameId(topic)](
-               const std::string&, const json& msg) {
-            const auto points =
-                ArrayNumbers(msg.value("point_cloud", json::array()));
+    // The points are relative to the scanner, not to the drone
+    const auto frame_id =
+        ros_conventions_ ? SanitizeFrameId(topic) : TopicToFrameId(topic);
+    return [this, publisher, frame_id, topic](const std::string&,
+                                              const json& msg) {
+      const auto points = ArrayNumbers(msg.value("point_cloud", json::array()));
       sensor_msgs::msg::PointCloud2 cloud;
-            cloud.header =
-                MakeHeader(*this, msg.value("frame_id", frame_id), msg);
+      cloud.header = MakeHeader(*this, msg.value("frame_id", frame_id), msg);
       cloud.height = 1;
       cloud.width = static_cast<uint32_t>(points.size() / 3);
       cloud.is_bigendian = false;
@@ -589,6 +665,11 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
         *iter_x = static_cast<float>(points[i]);
         *iter_y = static_cast<float>(-points[i + 1]);
         *iter_z = static_cast<float>(-points[i + 2]);
+      }
+      if (ros_conventions_ && msg.contains("pose")) {
+        MaybeBroadcastSensorTransform(
+            topic, TransformFromPose(cloud.header.frame_id, cloud.header.stamp,
+                                     msg["pose"]));
       }
       publisher->publish(cloud);
     };
@@ -669,8 +750,13 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
               ? static_cast<std::int64_t>(metadata.time_stamp)
               : -1;
       ros_msg->header = MakeHeader(*this, frame_id, time_stamp);
-      MaybeBroadcastTransform(tf_world_frame_id_, ros_msg->header.frame_id,
-                              ros_msg->header.stamp, metadata);
+      MaybeBroadcastSensorTransform(
+          topic, TransformFromPose(frame_id, ros_msg->header.stamp, metadata));
+      if (ros_conventions_) {
+        MaybeBroadcastTransform(
+            OpticalTransform(frame_id, ros_msg->header.stamp));
+        ros_msg->header.frame_id = OpticalFrameId(frame_id);
+      }
       if (auto details = GetCameraDetails(topic)) {
         details->header = ros_msg->header;
         details_publisher->publish(*details);
@@ -885,14 +971,22 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
                : pasc::Drone::YawControlMode::MaxDegreeOfFreedom;
   }
 
-  static pasc::VecVector3 PathFromRos(
-      const std::vector<geometry_msgs::msg::PoseStamped>& path) {
+  // Goals are in the simulator's directions north, east and down, or with
+  // ros_conventions in those of the published positions: north, west and up
+  template <typename T>
+  T FromRosDirection(T value) const {
+    return ros_conventions_ ? -value : value;
+  }
+
+  pasc::VecVector3 PathFromRos(
+      const std::vector<geometry_msgs::msg::PoseStamped>& path) const {
     pasc::VecVector3 result;
     result.reserve(path.size());
     for (const auto& pose : path) {
-      result.push_back({static_cast<float>(pose.pose.position.x),
-                        static_cast<float>(pose.pose.position.y),
-                        static_cast<float>(pose.pose.position.z)});
+      const auto& position = pose.pose.position;
+      result.push_back({static_cast<float>(position.x),
+                        static_cast<float>(FromRosDirection(position.y)),
+                        static_cast<float>(FromRosDirection(position.z))});
     }
     return result;
   }
@@ -994,10 +1088,10 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     auto drone = GetDrone(vehicle_name);
     if (!drone) return false;
     auto result = drone->MoveToPositionAsync(
-        static_cast<float>(x), static_cast<float>(y), static_cast<float>(z),
-        static_cast<float>(velocity), timeout_sec,
-        YawModeFromDriveTrain(drive_train_type), yaw_is_rate, yaw, lookahead,
-        adaptive_lookahead);
+        static_cast<float>(x), static_cast<float>(FromRosDirection(y)),
+        static_cast<float>(FromRosDirection(z)), static_cast<float>(velocity),
+        timeout_sec, YawModeFromDriveTrain(drive_train_type), yaw_is_rate,
+        FromRosDirection(yaw), lookahead, adaptive_lookahead);
     return !wait_on_last_task || result.Wait() == pasc::Status::OK;
   }
 
@@ -1010,7 +1104,7 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     return drone->MoveOnPathAsync(
         PathFromRos(params.path), static_cast<float>(params.velocity),
         params.timeout_sec, YawModeFromDriveTrain(params.drive_train_type),
-        params.yaw_is_rate, params.yaw, params.lookahead,
+        params.yaw_is_rate, FromRosDirection(params.yaw), params.lookahead,
         params.adaptive_lookahead);
   }
 
@@ -1558,6 +1652,28 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     }
   }
 
+  // Flies at the speeds that navigation programs ask for: forward, left and up,
+  // and turning to the left. Stops soon after they end.
+  void CreateVelocitySubscription(const std::string& vehicle_name) {
+    velocity_subscription_ = create_subscription<geometry_msgs::msg::Twist>(
+        service_root_ + "/" + vehicle_name + "/cmd_vel", rclcpp::QoS(1),
+        [this, vehicle_name](
+            const geometry_msgs::msg::Twist::ConstSharedPtr command) {
+          std::shared_lock<std::shared_timed_mutex> lock(scene_mutex_,
+                                                         std::try_to_lock);
+          if (!lock.owns_lock()) return;  // The scene is being replaced
+          auto drone = GetDrone(vehicle_name);
+          if (!drone) return;
+          drone->MoveByVelocityBodyFrameAsync(
+              static_cast<float>(command->linear.x),
+              static_cast<float>(-command->linear.y),
+              static_cast<float>(-command->linear.z),
+              static_cast<float>(cmd_vel_timeout_sec_),
+              pasc::Drone::YawControlMode::MaxDegreeOfFreedom, true,
+              static_cast<float>(-command->angular.z));
+        });
+  }
+
   void HandleProjectAirSimMessage(const std::string& topic_name,
                                   const std::string& payload) {
     try {
@@ -1606,6 +1722,10 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
   std::string vehicle_name_;
   std::string service_root_;
   int image_qos_depth_;
+  bool ros_conventions_;
+  std::string tf_drone_pose_;
+  std::string tf_odom_frame_id_;
+  double cmd_vel_timeout_sec_;
   std::atomic<std::int64_t> latest_clock_nanos_{0};
   std::atomic<bool> has_clock_sample_{false};
   bool publish_unmatched_as_json_;
@@ -1619,9 +1739,12 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr topic_info_publisher_;
   rclcpp::Publisher<rosgraph_msgs::msg::Clock>::SharedPtr clock_publisher_;
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
+  tf2::BufferCore poses_;  // Where drones and sensors were in the last seconds
   rclcpp::CallbackGroup::SharedPtr services_group_;
   std::vector<rclcpp::ServiceBase::SharedPtr> services_;
   rclcpp_action::Server<MoveOnPathAction>::SharedPtr action_server_;
+  rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr
+      velocity_subscription_;
   std::vector<std::string> subscribed_topics_;
   std::map<std::string, TopicHandler> handlers_;
   std::map<std::string, ImageTopicHandler> image_handlers_;

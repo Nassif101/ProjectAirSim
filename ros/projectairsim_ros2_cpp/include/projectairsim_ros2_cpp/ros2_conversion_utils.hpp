@@ -15,14 +15,18 @@
 
 #include "geometry_msgs/msg/point.hpp"
 #include "geometry_msgs/msg/quaternion.hpp"
+#include "geometry_msgs/msg/transform_stamped.hpp"
 #include "geometry_msgs/msg/vector3.hpp"
 #include "json.hpp"
 #include "msgpack.hpp"
+#include "nav_msgs/msg/odometry.hpp"
 #include "projectairsim_ros2_cpp/msg/radar_scan.hpp"
 #include "projectairsim_ros2_cpp/msg/radar_tracks.hpp"
 #include "sensor_msgs/msg/camera_info.hpp"
 #include "sensor_msgs/msg/image.hpp"
 #include "sensor_msgs/msg/magnetic_field.hpp"
+#include "tf2/LinearMath/Quaternion.h"
+#include "tf2/LinearMath/Vector3.h"
 
 namespace projectairsim_ros2_cpp::bridge {
 
@@ -95,6 +99,10 @@ inline std::string TopicToFrameId(const std::string& topic) {
   }
 
   return SanitizeFrameId(normalized_topic);
+}
+
+inline bool IsRobotTopic(const std::string& topic) {
+  return topic.find("/robots/") != std::string::npos;
 }
 
 inline std::string CameraFrameId(const std::string& topic) {
@@ -311,6 +319,49 @@ inline geometry_msgs::msg::Quaternion ToRosQuaternion(const json& value) {
     out.w = 1.0;
   }
   return out;
+}
+
+// ROS expects the speeds of odometry in the drone's own directions
+inline void PopulateOdometryFromJson(const json& msg,
+                                     nav_msgs::msg::Odometry* ros_msg) {
+  const auto kinematics = msg.value("kinematics", json::object());
+  const auto pose = kinematics.value("pose", json::object());
+  const auto twist = kinematics.value("twist", json::object());
+
+  ros_msg->pose.pose.position =
+      ToRosPoint(pose.value("position", json::object()));
+  ros_msg->pose.pose.orientation =
+      ToRosQuaternion(pose.value("orientation", json::object()));
+
+  const auto& q = ros_msg->pose.pose.orientation;
+  const auto speed = ToRosVector3(twist.value("linear", json::object()));
+  const auto own_speed =
+      tf2::quatRotate(tf2::Quaternion(q.x, q.y, q.z, q.w).inverse(),
+                      tf2::Vector3(speed.x, speed.y, speed.z));
+  ros_msg->twist.twist.linear.x = own_speed.x();
+  ros_msg->twist.twist.linear.y = own_speed.y();
+  ros_msg->twist.twist.linear.z = own_speed.z();
+  ros_msg->twist.twist.angular =
+      ToRosVector3(twist.value("angular", json::object()));
+}
+
+// In pictures, ROS expects x to the right, y down and z forward
+inline std::string OpticalFrameId(const std::string& camera_frame_id) {
+  return camera_frame_id + "_optical";
+}
+
+inline geometry_msgs::msg::TransformStamped OpticalTransform(
+    const std::string& camera_frame_id,
+    const builtin_interfaces::msg::Time& time_stamp) {
+  geometry_msgs::msg::TransformStamped transform;
+  transform.header.stamp = time_stamp;
+  transform.header.frame_id = camera_frame_id;
+  transform.child_frame_id = OpticalFrameId(camera_frame_id);
+  transform.transform.rotation.x = -0.5;
+  transform.transform.rotation.y = 0.5;
+  transform.transform.rotation.z = -0.5;
+  transform.transform.rotation.w = 0.5;
+  return transform;
 }
 
 // The simulator gives the field in gauss, but ROS expects tesla

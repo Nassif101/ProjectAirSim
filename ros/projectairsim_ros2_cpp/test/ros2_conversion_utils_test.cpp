@@ -162,6 +162,51 @@ TEST(Ros2ConversionUtils, TheMagneticFieldIsInTesla) {
   EXPECT_NEAR(ros_msg.magnetic_field_covariance[8], 3e-10, 1e-15);
 }
 
+TEST(Ros2ConversionUtils, OdometryHasTheSpeedInTheDronesOwnDirections) {
+  // The drone faces east, flies there at 3 m/s and climbs at 1 m/s
+  const double half = std::sqrt(0.5);
+  const json kinematics{
+      {"pose",
+       {{"position", {{"x", 1.0}, {"y", 2.0}, {"z", -3.0}}},
+        {"orientation", {{"w", half}, {"x", 0.0}, {"y", 0.0}, {"z", half}}}}},
+      {"twist",
+       {{"linear", {{"x", 0.0}, {"y", 3.0}, {"z", -1.0}}},
+        {"angular", {{"x", 0.1}, {"y", 0.2}, {"z", 0.3}}}}}};
+
+  nav_msgs::msg::Odometry ros_msg;
+  bridge::PopulateOdometryFromJson(json{{"kinematics", kinematics}}, &ros_msg);
+
+  EXPECT_DOUBLE_EQ(ros_msg.pose.pose.position.x, 1.0);
+  EXPECT_DOUBLE_EQ(ros_msg.pose.pose.position.y, -2.0);
+  EXPECT_DOUBLE_EQ(ros_msg.pose.pose.position.z, 3.0);
+  EXPECT_DOUBLE_EQ(ros_msg.pose.pose.orientation.w, half);
+  EXPECT_DOUBLE_EQ(ros_msg.pose.pose.orientation.z, -half);
+  EXPECT_NEAR(ros_msg.twist.twist.linear.x, 3.0, 1e-12);
+  EXPECT_NEAR(ros_msg.twist.twist.linear.y, 0.0, 1e-12);
+  EXPECT_NEAR(ros_msg.twist.twist.linear.z, 1.0, 1e-12);
+  EXPECT_DOUBLE_EQ(ros_msg.twist.twist.angular.x, 0.1);
+  EXPECT_DOUBLE_EQ(ros_msg.twist.twist.angular.y, -0.2);
+  EXPECT_DOUBLE_EQ(ros_msg.twist.twist.angular.z, -0.3);
+}
+
+TEST(Ros2ConversionUtils, TheOpticalFrameLooksAlongZ) {
+  builtin_interfaces::msg::Time time_stamp;
+  time_stamp.nanosec = 5;
+  const auto transform = bridge::OpticalTransform("camera", time_stamp);
+
+  EXPECT_EQ(transform.header.frame_id, "camera");
+  EXPECT_EQ(transform.child_frame_id, "camera_optical");
+  EXPECT_EQ(transform.header.stamp.nanosec, 5u);
+  const auto& q = transform.transform.rotation;
+  const tf2::Quaternion rotation(q.x, q.y, q.z, q.w);
+  const auto forward = tf2::quatRotate(rotation, tf2::Vector3(0, 0, 1));
+  const auto right = tf2::quatRotate(rotation, tf2::Vector3(1, 0, 0));
+  const auto down = tf2::quatRotate(rotation, tf2::Vector3(0, 1, 0));
+  EXPECT_LT(forward.distance(tf2::Vector3(1, 0, 0)), 1e-12);
+  EXPECT_LT(right.distance(tf2::Vector3(0, -1, 0)), 1e-12);
+  EXPECT_LT(down.distance(tf2::Vector3(0, 0, -1)), 1e-12);
+}
+
 TEST(Ros2ConversionUtils, CameraInfoAndImagePayloadsAreConverted) {
   sensor_msgs::msg::CameraInfo camera_info;
   bridge::PopulateCameraInfoFromJson(
