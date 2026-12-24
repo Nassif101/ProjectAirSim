@@ -67,7 +67,7 @@ namespace UnityProjectAirSim
 
         public static void UnityEUNToNED(Quaternion src, ref InteropQuaternion dst)
         {
-            dst.Set(src.z, -src.x, -src.y, src.w);
+            dst.Set(-src.z, -src.x, src.y, src.w);
         }
 
         // Expects rotation in radians
