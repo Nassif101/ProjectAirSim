@@ -345,6 +345,15 @@ bridge or load the scene through its own load service with
 The native topic channel is single-consumer (PAIR0). When ROS owns it, connect
 Python diagnostics with `client.connect_services()` rather than `connect()`;
 otherwise the competing topic connection can prevent clock and TF delivery.
+With `attach=True`, such a program uses the scene of the bridge instead of
+loading it again:
+
+```python
+client = ProjectAirSimClient()
+client.connect_services()
+world = World(client, "scene_drone_sensors.jsonc", attach=True)
+drone = Drone(client, world, "Drone1")
+```
 
 Example:
 
