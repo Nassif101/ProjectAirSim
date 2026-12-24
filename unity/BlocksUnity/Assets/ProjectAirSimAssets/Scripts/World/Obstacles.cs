@@ -2,6 +2,8 @@
 // MIT License. All rights reserved.
 
 using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
 using UnityProjectAirSim.Robot;
 using UnityEngine;
 
@@ -14,9 +16,10 @@ namespace UnityProjectAirSim.World
     /// </summary>
     public static class Obstacles
     {
-        // The numbers that the simulator gave them
-        private static readonly Dictionary<Collider, int> Numbers =
-            new Dictionary<Collider, int>();
+        // The numbers that the simulator gave them. The trees of a terrain have
+        // their own.
+        private static readonly Dictionary<Collider, List<int>> Numbers =
+            new Dictionary<Collider, List<int>>();
 
         /// <summary>Sends all colliders of the loaded scenes.</summary>
         public static void SendAll()
@@ -55,47 +58,83 @@ namespace UnityProjectAirSim.World
         {
             foreach (var collider in obj.GetComponentsInChildren<Collider>())
             {
-                if (Numbers.Remove(collider, out var number))
+                if (Numbers.Remove(collider, out var numbers))
                 {
-                    PInvokeWrapper.RemoveObstacle(number);
+                    numbers.ForEach(PInvokeWrapper.RemoveObstacle);
                 }
             }
         }
 
-        private static int Send(Collider collider, Dictionary<Mesh, int> meshes)
+        private static List<int> Send(Collider collider, Dictionary<Mesh, int> meshes)
         {
+            var numbers = new List<int>();
             if (!collider.enabled || collider.isTrigger ||
                 collider.GetComponentInParent<UnityRobot>() != null)
             {
-                return -1;
+                return numbers;
             }
 
             var place = collider.transform;
             switch (collider)
             {
-                case BoxCollider box:
-                    return SendBox(place, new Bounds(box.center, box.size));
-
-                case SphereCollider sphere:
-                    var scale = Abs(place.lossyScale);
-                    return SendPoints(
-                        place, new[] { place.TransformPoint(sphere.center) },
-                        sphere.radius * Mathf.Max(scale.x, scale.y, scale.z));
-
-                case CapsuleCollider capsule:
-                    return SendCapsule(place, capsule.center, capsule.direction,
-                                       capsule.height, capsule.radius);
+                case BoxCollider _:
+                case SphereCollider _:
+                case CapsuleCollider _:
+                    numbers.Add(SendSimple(place, collider, GetCenter(collider)));
+                    break;
 
                 case CharacterController person:
-                    return SendCapsule(place, person.center, 1, person.height,
-                                       person.radius);
+                    numbers.Add(SendCapsule(place, person.center, 1, person.height,
+                                            person.radius));
+                    break;
 
                 case MeshCollider mesh when mesh.sharedMesh != null:
-                    return SendMesh(place, mesh, meshes);
+                    numbers.Add(SendMesh(place, mesh, meshes));
+                    break;
+
+                case TerrainCollider terrain when terrain.terrainData != null:
+                    numbers.Add(SendHeights(terrain));
+                    SendTrees(terrain, numbers);
+                    break;
 
                 default:
                     Debug.LogWarning($"Vehicles pass through {place.name}: its " +
                                      $"{collider.GetType().Name} is not supported.");
+                    break;
+            }
+            return numbers;
+        }
+
+        private static Vector3 GetCenter(Collider collider)
+        {
+            return collider switch
+            {
+                BoxCollider box => box.center,
+                SphereCollider sphere => sphere.center,
+                CapsuleCollider capsule => capsule.center,
+                _ => Vector3.zero
+            };
+        }
+
+        // A box, a sphere or a capsule as if it were at another place
+        private static int SendSimple(Transform place, Collider collider, Vector3 center)
+        {
+            switch (collider)
+            {
+                case BoxCollider box:
+                    return SendBox(place, new Bounds(center, box.size));
+
+                case SphereCollider sphere:
+                    var scale = Abs(place.lossyScale);
+                    return SendPoints(
+                        place, new[] { place.TransformPoint(center) },
+                        sphere.radius * Mathf.Max(scale.x, scale.y, scale.z));
+
+                case CapsuleCollider capsule:
+                    return SendCapsule(place, center, capsule.direction, capsule.height,
+                                       capsule.radius);
+
+                default:
                     return -1;
             }
         }
@@ -156,6 +195,97 @@ namespace UnityProjectAirSim.World
                 meshes[mesh] = number;
             }
             return PInvokeWrapper.PlaceObstacleMesh(place.name, number, ToNED(place));
+        }
+
+        // Unity never turns or scales a terrain, whatever its object says
+        private static int SendHeights(TerrainCollider terrain)
+        {
+            var data = terrain.terrainData;
+            var count = data.heightmapResolution;
+            var solid = data.GetHoles(0, 0, count - 1, count - 1);
+            var isSolid = new byte[solid.Length];
+            System.Buffer.BlockCopy(solid, 0, isSolid, 0, isSolid.Length);
+
+            // They are too many to copy them once more
+            var heights = GCHandle.Alloc(data.GetHeights(0, 0, count, count),
+                                         GCHandleType.Pinned);
+            var number = PInvokeWrapper.AddObstacleHeights(
+                terrain.name, UnityTransform.UnityEUNToNED(terrain.transform.position),
+                UnityTransform.UnityEUNToNED(data.heightmapScale), count, count,
+                heights.AddrOfPinnedObject(), isSolid);
+            heights.Free();
+            return number;
+        }
+
+        // Unity lets vehicles hit the simple colliders of trees, even triggers, but
+        // no meshes. It moves and scales each collider with its tree, but turns
+        // neither of them.
+        private static void SendTrees(TerrainCollider terrain, List<int> numbers)
+        {
+            var data = terrain.terrainData;
+            if (data.treeInstanceCount == 0) return;
+
+            var kinds = data.treePrototypes.Select(kind => kind.prefab).ToArray();
+            var colliders = kinds.Select(GetTreeColliders).ToArray();
+            var place = new GameObject().transform;  // of one collider of one tree
+            var isFirst = true;
+            foreach (var tree in data.treeInstances)
+            {
+                var origin = terrain.transform.position +
+                             Vector3.Scale(tree.position, data.size);
+                var scale = new Vector3(tree.widthScale, tree.heightScale, tree.widthScale);
+                foreach (var collider in colliders[tree.prototypeIndex])
+                {
+                    var root = kinds[tree.prototypeIndex].transform;
+                    var part = collider.transform;
+                    var turnBack = Quaternion.Inverse(root.rotation);
+                    var center = turnBack * (part.TransformPoint(GetCenter(collider)) -
+                                             root.position);
+                    place.name = root.name;
+                    place.SetPositionAndRotation(origin + Vector3.Scale(scale, center),
+                                                 turnBack * part.rotation);
+                    place.localScale = Vector3.Scale(scale, part.lossyScale);
+                    if (isFirst && !IsHit(terrain, place.position))
+                    {
+                        Debug.Log($"Vehicles pass through the trees of {terrain.name}, " +
+                                  "like in Unity. Are its tree colliders switched off?");
+                        Object.Destroy(place.gameObject);
+                        return;
+                    }
+                    isFirst = false;
+                    numbers.Add(SendSimple(place, collider, Vector3.zero));
+                }
+            }
+            Object.Destroy(place.gameObject);
+        }
+
+        private static Collider[] GetTreeColliders(GameObject prefab)
+        {
+            if (prefab == null) return new Collider[0];
+            return prefab.GetComponentsInChildren<Collider>(true)
+                .Where(collider => collider.enabled && IsActive(collider.transform) &&
+                                   (collider is BoxCollider || collider is SphereCollider ||
+                                    collider is CapsuleCollider))
+                .ToArray();
+        }
+
+        // Prefabs are never active, but their parts can be switched off
+        private static bool IsActive(Transform part)
+        {
+            return part.gameObject.activeSelf &&
+                   (part.parent == null || IsActive(part.parent));
+        }
+
+        // Whether the tree colliders of a terrain are switched on is only visible in
+        // the editor. A ray from below passes through the ground but not through them.
+        private static bool IsHit(TerrainCollider terrain, Vector3 centerOfTree)
+        {
+            const float Way = 1000;
+            Physics.SyncTransforms();
+            return Physics
+                .RaycastAll(centerOfTree + Way * Vector3.down, Vector3.up, Way,
+                            Physics.AllLayers)
+                .Any(hit => hit.collider == terrain);
         }
 
         // The solid around these points in the world, made thicker by the radius

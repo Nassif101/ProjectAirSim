@@ -21,10 +21,25 @@ namespace projectairsim {
 // A part of an obstacle that has no dents
 struct ObstaclePiece {
   int obstacle;  // its number
-  int part;      // which triangle of its mesh, 0 if it has none
+  int part;      // which triangle of its mesh or its heights, 0 if it has none
   ConvexShape shape;
-  // So large that nobody gets in from the side. It lifts whoever is inside.
+  // So large that nobody gets in from the side, or made of heights. It lifts
+  // whoever is inside.
   bool is_ground;
+};
+
+// The surface of the ground: heights on a grid. The four corners of a cell make
+// two triangles, which share the edge from the first corner to the last one.
+struct HeightField {
+  Eigen::Vector2d place = Eigen::Vector2d::Zero();  // m, of the first height
+  Eigen::Vector2d step = Eigen::Vector2d::Ones();   // m, from one to the next
+  int count_x = 0;
+  int count_y = 0;
+  // All with the first x, then all with the next one. Down is positive. Cells
+  // next to one that is not a number are holes.
+  std::vector<float> depths;
+  // Which cells are holes too, in the same order. Can be left empty.
+  std::vector<bool> holes;
 };
 
 // Everything in the world that vehicles can hit. The program that shows the
@@ -43,6 +58,9 @@ class Obstacles {
 
   // Puts a mesh into the world. Returns the number of the obstacle or -1.
   int Place(const std::string& name, int mesh, const Eigen::Affine3d& place);
+
+  // Adds the surface of the ground. Returns its number or -1.
+  int AddHeightField(const std::string& name, HeightField field);
 
   // A mesh goes together with the last obstacle that is made of it
   void Remove(int obstacle);
@@ -70,6 +88,7 @@ class Obstacles {
     ConvexShape shape;        // if it has no mesh
     int mesh = -1;
     Eigen::Affine3d place = Eigen::Affine3d::Identity();  // of the mesh
+    std::shared_ptr<const HeightField> field;             // if it has heights
   };
 
   int Insert(const Obstacle& obstacle);
@@ -77,6 +96,10 @@ class Obstacles {
   void FindTriangles(int number, const Obstacle& obstacle,
                      const Eigen::AlignedBox3d& region,
                      std::vector<ObstaclePiece>* found) const;
+
+  void FindTrianglesOfField(int number, const Obstacle& obstacle,
+                            const Eigen::AlignedBox3d& region,
+                            std::vector<ObstaclePiece>* found) const;
 
   mutable std::mutex mutex_;  // for everything below
   std::map<int, Obstacle> obstacles_;
