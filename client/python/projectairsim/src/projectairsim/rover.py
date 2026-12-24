@@ -406,6 +406,10 @@ class Rover(Robot):
         """Sets up robot info topics for the rover. Called automatically"""
         self.robot_info = {}
         self.robot_info["actual_pose"] = f"{self.parent_topic}/actual_pose"
+        self.robot_info["actual_kinematics"] = f"{self.parent_topic}/actual_kinematics"
+        self.robot_info[
+            "estimated_kinematics"
+        ] = f"{self.parent_topic}/estimated_kinematics"
         self.robot_info["collision_info"] = f"{self.parent_topic}/collision_info"
         self.robot_info["rotor_info"] = f"{self.parent_topic}/rotor_info"
 

@@ -264,6 +264,13 @@ drone.set_ground_truth_kinematics(kinematic)
 ```
 Note: `linear_twist["z"]` needs to have a -ve value (upwards direction) for the drone to move with the specified kinematics
 
+To follow a flight continuously, [`subscribe()`]() to one of these topics instead of asking again and again. They are only calculated and sent while a client is subscribed.
+
+- `drone.robot_info["actual_kinematics"]` - where the drone is and how it moves.
+- `drone.robot_info["estimated_kinematics"]` - the same as the flight controller believes it to be. Only Simple Flight, PX4 and Simple Drive have such an estimate, the topic stays silent with the other controllers. PX4 gives its position relative to the point where its own estimate started.
+
+Each message contains the `time_stamp` and the `kinematics` in the format above, for example the climb rate is `-message["kinematics"]["twist"]["linear"]["z"]`. The linear velocity and acceleration are along north, east and down, the angular ones are about the drone's own axes.
+
 
 ### Sensors API
 

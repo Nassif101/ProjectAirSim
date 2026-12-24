@@ -251,10 +251,16 @@ class Robot::Impl : public ActorImpl {
   std::vector<std::reference_wrapper<Actuator>> actuators_ref_;
 
   Topic actual_robot_pose_topic_;
+  Topic actual_kinematics_topic_;
+  Topic estimated_kinematics_topic_;
   Topic desired_robot_pose_topic_;
   Topic collision_info_topic_;
   Topic rotor_info_topic_;
   std::vector<std::reference_wrapper<Topic>> topics_;
+
+  // The kinematics are only published to clients that ask for them
+  std::atomic<bool> actual_kinematics_is_subscribed_{false};
+  std::atomic<bool> estimated_kinematics_is_subscribed_{false};
 
   // Pull API event accumulation buffer
   std::vector<json> step_event_buffer_;
@@ -731,6 +737,14 @@ void Robot::Impl::CreateTopics() {
       Topic("actual_pose", topic_path_, TopicType::kPublished, 0,
             MessageType::kPosestamped);
 
+  actual_kinematics_topic_ =
+      Topic("actual_kinematics", topic_path_, TopicType::kPublished, 0,
+            MessageType::kKinematics);
+
+  estimated_kinematics_topic_ =
+      Topic("estimated_kinematics", topic_path_, TopicType::kPublished, 0,
+            MessageType::kKinematics);
+
   desired_robot_pose_topic_ =
       Topic("desired_pose", topic_path_, TopicType::kSubscribed, 0,
             MessageType::kPosestamped);
@@ -1014,6 +1028,17 @@ void Robot::Impl::OnBeginUpdate() {
     topic_manager_.RegisterTopic(topic_ref.get());
   }
 
+  topic_manager_.RegisterTopic(actual_kinematics_topic_,
+                               [this](const Topic&, bool is_subscribed) {
+                                 actual_kinematics_is_subscribed_ =
+                                     is_subscribed;
+                               });
+  topic_manager_.RegisterTopic(estimated_kinematics_topic_,
+                               [this](const Topic&, bool is_subscribed) {
+                                 estimated_kinematics_is_subscribed_ =
+                                     is_subscribed;
+                               });
+
   // Subscribe to topics and bind their callbacks
   topic_manager_.SubscribeTopic(
       desired_robot_pose_topic_,
@@ -1087,6 +1112,10 @@ void Robot::Impl::OnEndUpdate() {
   for (const auto& topic_ref : topics_) {
     topic_manager_.UnregisterTopic(topic_ref.get());
   }
+  topic_manager_.UnregisterTopic(actual_kinematics_topic_);
+  topic_manager_.UnregisterTopic(estimated_kinematics_topic_);
+  actual_kinematics_is_subscribed_ = false;
+  estimated_kinematics_is_subscribed_ = false;
 
   if (controller_ != nullptr) {
     controller_->EndUpdate();
@@ -1362,6 +1391,14 @@ void Robot::Impl::UpdateControlInput() {
   if (controller_ != nullptr) {
     controller_->Update();
 
+    Kinematics estimate;
+    if (estimated_kinematics_is_subscribed_ &&
+        controller_->GetEstimatedKinematics(&estimate)) {
+      topic_manager_.PublishTopic(
+          estimated_kinematics_topic_,
+          KinematicsMessage(SimClock::Get()->NowSimNanos(), estimate));
+    }
+
     // Capture once per control tick, even without actuators when Unreal needs
     // SimpleDrive's [throttle, steering, brake] channels. Reuse vector capacity.
     if (!actuators_.empty() ||
@@ -1521,7 +1558,13 @@ void Robot::Impl::UpdateKinematics(const Kinematics& kinematics,
   // Publish actual pose topic
   PoseStampedMessage pose_msg(time_stamp, kinematics_.pose.position,
                               kinematics_.pose.orientation);
-  if (IsUpdating()) topic_manager_.PublishTopic(actual_robot_pose_topic_, pose_msg);
+  if (IsUpdating()) {
+    topic_manager_.PublishTopic(actual_robot_pose_topic_, pose_msg);
+    if (actual_kinematics_is_subscribed_) {
+      topic_manager_.PublishTopic(actual_kinematics_topic_,
+                                  KinematicsMessage(time_stamp, kinematics_));
+    }
+  }
 
   // logger_.LogTrace(name_, "[%s] Pose at simtime=%lld xyz=%f, %f, %f",
   //                  id_.c_str(), time_stamp,

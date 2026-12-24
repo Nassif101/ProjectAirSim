@@ -5,6 +5,8 @@
 // Tests for Robot class
 
 #include <atomic>
+#include <chrono>
+#include <functional>
 #include <future>
 #include <limits>
 #include <memory>
@@ -16,6 +18,7 @@
 #include "core_sim/config_json.hpp"
 #include "core_sim/error.hpp"
 #include "core_sim/logger.hpp"
+#include "core_sim/message/kinematics_message.hpp"
 #include "core_sim/message/pose_stamped_message.hpp"
 #include "core_sim/sensors/distance_sensor.hpp"
 #include "core_sim/sensors/imu.hpp"
@@ -23,6 +26,9 @@
 #include "core_sim/service_method.hpp"
 #include "gtest/gtest.h"
 #include "json.hpp"
+#include "msgpack.hpp"
+#include "nng/nng.h"
+#include "nng/protocol/pair0/pair.h"
 #include "state_manager.hpp"
 #include "topic_manager.hpp"
 
@@ -42,8 +48,13 @@ class Scene {
   }
 
   static Robot MakeRobot(const std::string& id, const Logger& logger) {
+    return MakeRobot(id, logger, TopicManager(logger));
+  }
+
+  static Robot MakeRobot(const std::string& id, const Logger& logger,
+                         const TopicManager& topic_manager) {
     Transform origin = {{0, 0, 0}, {1, 0, 0, 0}};
-    return Robot(id, origin, logger, TopicManager(logger), "",
+    return Robot(id, origin, logger, topic_manager, "",
                  ServiceManager(logger), StateManager(logger), "");
   }
 
@@ -123,8 +134,72 @@ class TestSimpleDriveController : public projectairsim::IController {
     return gimbal_state_;
   }
 
+  bool GetEstimatedKinematics(
+      projectairsim::Kinematics* kinematics) const override {
+    ++estimate_calls;
+    kinematics->twist.linear.x() = has_estimate ? 4.0f : 99.0f;
+    return has_estimate;
+  }
+  bool has_estimate = false;
+  mutable int estimate_calls = 0;
+
  private:
   GimbalState gimbal_state_{};
+};
+
+// A client that subscribes to topics over the network
+class TestClient {
+ public:
+  TestClient(projectairsim::TopicManager& topic_manager, int port)
+      : topic_manager_(topic_manager) {
+    topic_manager_.Load(json{{"ip", "127.0.0.1"}, {"port", port}});
+    topic_manager_.Start();
+    EXPECT_EQ(nng_pair0_open(&socket_), 0);
+    const std::string url = "tcp://127.0.0.1:" + std::to_string(port);
+    EXPECT_EQ(nng_dial(socket_, url.c_str(), nullptr, 0), 0);
+  }
+
+  ~TestClient() {
+    nng_close(socket_);
+    topic_manager_.Stop();
+  }
+
+  void Subscribe(const std::string& topic) {
+    Send(projectairsim::FrameType::kSubscribe, topic);
+  }
+
+  void Unsubscribe(const std::string& topic) {
+    Send(projectairsim::FrameType::kUnsubscribe, topic);
+  }
+
+  // All messages on this topic that arrived since the last call
+  std::vector<projectairsim::KinematicsMessage> Receive(
+      const std::string& topic) {
+    std::vector<projectairsim::KinematicsMessage> messages;
+    void* data = nullptr;
+    size_t size = 0;
+    while (nng_recv(socket_, &data, &size, NNG_FLAG_ALLOC | NNG_FLAG_NONBLOCK) ==
+           0) {
+      const auto handle = msgpack::unpack(static_cast<char*>(data), size);
+      const auto frame =
+          handle.get().as<std::tuple<int, std::string, std::string>>();
+      nng_free(data, size);
+      if (std::get<1>(frame) != topic) continue;
+      messages.emplace_back();
+      messages.back().Deserialize(std::get<2>(frame));
+    }
+    return messages;
+  }
+
+ private:
+  void Send(projectairsim::FrameType type, const std::string& topic) {
+    msgpack::sbuffer buffer;
+    projectairsim::detail::PackTopicFrame(buffer, type, topic, "");
+    EXPECT_EQ(nng_send(socket_, buffer.data(), buffer.size(), 0), 0);
+  }
+
+  projectairsim::TopicManager& topic_manager_;
+  nng_socket socket_ = NNG_SOCKET_INITIALIZER;
 };
 
 // These tests specify the capture-once contract for the shared robot snapshot.
@@ -483,6 +558,80 @@ TEST(Robot, SpinningMotorsShakeItsImu) {
   EXPECT_EQ(most(0.0f), 0.0f);
   EXPECT_GT(most(1.0f), 1.0f);
   EXPECT_EQ(most(0.0f), 0.0f);
+}
+
+TEST(Robot, TellsSubscribersHowItMovesAndWhatItsControllerThinks) {
+  // Arrange: a robot that moves, and a client that wants to know how
+  projectairsim::Logger logger([](const std::string&, projectairsim::LogLevel,
+                                  const std::string&) {});
+  projectairsim::TopicManager topic_manager(logger);
+  auto robot =
+      projectairsim::Scene::MakeRobot("Mover", logger, topic_manager);
+  json config = {{"physics-type", "non-physics"},
+                 {"links", {{{"name", "Frame"}}}}};
+  projectairsim::Scene::LoadRobot(robot, config);
+  auto controller = std::make_unique<TestSimpleDriveController>();
+  auto* source = controller.get();
+  robot.SetController(std::move(controller));
+  robot.BeginUpdate();
+  TestClient client(topic_manager, 18994);
+
+  projectairsim::Kinematics truth;
+  truth.pose.position = {1, 2, -3};
+  truth.twist.linear = {4.5f, 0, -1};
+  truth.twist.angular = {0, 0, 0.5f};
+  TimeNano time = 0;
+  auto simulate_until = [&](const std::function<bool()>& happened) {
+    for (int i = 0; i < 2000; ++i) {
+      robot.UpdateControlInput();
+      robot.UpdateKinematics(truth, time += 1'000'000);
+      if (happened()) return true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return false;
+  };
+  std::vector<projectairsim::KinematicsMessage> messages;
+
+  // Act and assert: the client gets the truth when it asks for it.
+  client.Subscribe("/Mover/actual_kinematics");
+  ASSERT_TRUE(simulate_until([&] {
+    messages = client.Receive("/Mover/actual_kinematics");
+    return !messages.empty();
+  }));
+  const auto actual = messages.front().GetKinematics();
+  EXPECT_EQ(actual.pose.position, truth.pose.position);
+  EXPECT_EQ(actual.twist.linear, truth.twist.linear);
+  EXPECT_EQ(actual.twist.angular, truth.twist.angular);
+  EXPECT_GT(messages.front().GetTimeStamp(), 0);
+  EXPECT_LE(messages.front().GetTimeStamp(), time);
+
+  // Nobody wanted to know what the controller thinks, so it wasn't asked.
+  EXPECT_EQ(source->estimate_calls, 0);
+
+  // There is nothing to tell while the controller has no estimate.
+  client.Subscribe("/Mover/estimated_kinematics");
+  ASSERT_TRUE(simulate_until([&] {
+    EXPECT_TRUE(client.Receive("/Mover/estimated_kinematics").empty());
+    return source->estimate_calls > 5;
+  }));
+
+  source->has_estimate = true;
+  ASSERT_TRUE(simulate_until([&] {
+    messages = client.Receive("/Mover/estimated_kinematics");
+    return !messages.empty();
+  }));
+  EXPECT_EQ(messages.front().GetKinematics().twist.linear.x(), 4.0f);
+
+  // The controller isn't asked any more when the client has seen enough.
+  client.Unsubscribe("/Mover/estimated_kinematics");
+  int calls = 0;
+  EXPECT_TRUE(simulate_until([&] {
+    client.Receive("/Mover/estimated_kinematics");
+    const int calls_before = calls;
+    calls = source->estimate_calls;
+    return calls == calls_before;
+  }));
+  robot.EndUpdate();
 }
 
 TEST(Robot, ActuatorOnlyUpdatesReuseLastCapturedSnapshot) {
