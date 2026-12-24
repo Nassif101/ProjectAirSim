@@ -33,6 +33,7 @@ class Imu::Loader {
  private:
   static float GetPositive(const json& json, const char* name,
                            float default_value);
+  static void CheckDrift(float bias_stability, float tau);
 
   void LoadImuSettings(const json& json);
   void LoadAccelerometerSettings(const json& json);
@@ -53,6 +54,11 @@ struct ImuData {
 // Propellers don't turn perfectly evenly. This is how far one wanders from an
 // even turn in a second (rad), so the motors' vibrations don't stay in step.
 constexpr float kPropellerWander = 2.0f;
+
+// How fast the bias drifts, per square root of a second
+static float GetBiasWalk(float bias_stability, float tau) {
+  return bias_stability == 0.0f ? 0.0f : bias_stability / std::sqrt(tau);
+}
 
 class Imu::Impl : public SensorImpl {
  public:
@@ -361,9 +367,9 @@ void Imu::Impl::ApplyNoiseModel(ImuData& imu_data, const TimeSec& dt) {
       accelerometer.velocity_random_walk / sqrt_dt * noise_.NextVector() +
       state_.accelerometer_bias;
   //! 2. Update bias random walk
-  state_.accelerometer_bias += accelerometer.bias_stability /
-                               std::sqrt(accelerometer.tau) * sqrt_dt *
-                               noise_.NextVector();
+  state_.accelerometer_bias +=
+      GetBiasWalk(accelerometer.bias_stability, accelerometer.tau) * sqrt_dt *
+      noise_.NextVector();
 
   //! Model Gyroscope noise
   //! 1. Convert angle random walk to stddev
@@ -371,8 +377,8 @@ void Imu::Impl::ApplyNoiseModel(ImuData& imu_data, const TimeSec& dt) {
       gyro.angle_random_walk / sqrt_dt * noise_.NextVector() +
       state_.gyroscope_bias;
   //! 2. Update bias random walk
-  state_.gyroscope_bias +=
-      gyro.bias_stability / std::sqrt(gyro.tau) * sqrt_dt * noise_.NextVector();
+  state_.gyroscope_bias += GetBiasWalk(gyro.bias_stability, gyro.tau) *
+                           sqrt_dt * noise_.NextVector();
 }
 
 // A first-order Gauss-Markov process, which keeps its size
@@ -423,6 +429,14 @@ float Imu::Loader::GetPositive(const json& json, const char* name,
     throw Error("IMU setting '" + std::string(name) + "' can't be negative.");
   }
   return value;
+}
+
+void Imu::Loader::CheckDrift(float bias_stability, float tau) {
+  if (bias_stability != 0.0f && tau <= 0.0f) {
+    throw Error(
+        "IMU 'tau' must be above zero, because the bias drifts by "
+        "'bias-stability' in that time.");
+  }
 }
 
 void Imu::Loader::Load(const json& json) {
@@ -524,6 +538,8 @@ void Imu::Loader::LoadAccelerometerSettings(const json& json) {
       JsonUtils::GetVector3(json, Constant::Config::turn_on_bias);
   impl.imu_settings.accelerometer.turn_on_bias_sigma =
       GetPositive(json, Constant::Config::turn_on_bias_sigma, 0.0f);
+  CheckDrift(impl.imu_settings.accelerometer.bias_stability,
+             impl.imu_settings.accelerometer.tau);
 
   impl.logger_.LogVerbose(impl.name_, "Accelerometer Loaded.");
 }
@@ -542,6 +558,7 @@ void Imu::Loader::LoadGyroSettings(const json& json) {
       JsonUtils::GetVector3(json, Constant::Config::turn_on_bias);
   impl.imu_settings.gyro.turn_on_bias_sigma =
       GetPositive(json, Constant::Config::turn_on_bias_sigma, 0.0f);
+  CheckDrift(impl.imu_settings.gyro.bias_stability, impl.imu_settings.gyro.tau);
 
   impl.logger_.LogVerbose(impl.name_, "Gyroscope loaded.");
 }

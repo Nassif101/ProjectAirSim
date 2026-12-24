@@ -62,7 +62,7 @@ different at every start, its own rate and delay, and errors in the orientation.
 | Parameter | Value | Default | Description |
 | --------- | ----- | ------- | ----------- |
 | `velocity-random-walk`, `angle-random-walk` | float | 2.35e-3, 8.73e-5 | Noise density, per square root of Hz. A reading that averages over a time T has a noise of this / sqrt(T). |
-| `bias-stability`, `tau` | float | 3.53e-4 and 800, 2.23e-5 and 500 | The slow drift: a random walk that grows to `bias-stability` in `tau` seconds. |
+| `bias-stability`, `tau` | float | 3.53e-4 and 800, 2.23e-5 and 500 | The slow drift: a random walk that grows to `bias-stability` in `tau` seconds. `tau` may only be 0 if `bias-stability` is 0 too. |
 | `turn-on-bias` | string of 3 floats | "0 0 0" | Constant error on each axis. |
 | `turn-on-bias-sigma` | float | 0 | Standard deviation of a random constant error on top of it. |
 
