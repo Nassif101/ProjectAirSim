@@ -21,6 +21,7 @@ add_library(
     ${TARGET_NAME}
     STATIC
     box_tree.cpp
+    contact_finder.cpp
     contact_solver.cpp
     convex_shape.cpp
     fast_physics.cpp
