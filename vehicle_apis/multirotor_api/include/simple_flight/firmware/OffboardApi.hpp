@@ -383,9 +383,15 @@ class OffboardApi : public IUpdatable, public IOffboardApi {
     // and we are not currently moving (based on current velocities)
     auto angular = state_estimator_->GetAngularVelocity();
     auto velocity = state_estimator_->GetLinearVelocity();
-    return IsAlmostZero(angular.Roll()) && IsAlmostZero(angular.Pitch()) &&
-           IsAlmostZero(angular.Yaw()) && IsAlmostZero(velocity.X()) &&
-           IsAlmostZero(velocity.Y()) && IsAlmostZero(velocity.Z());
+    const bool is_moving = !IsAlmostZero(velocity.X()) ||
+                           !IsAlmostZero(velocity.Y()) ||
+                           !IsAlmostZero(velocity.Z());
+    const bool is_turning = !IsAlmostZero(angular.Roll()) ||
+                            !IsAlmostZero(angular.Pitch()) ||
+                            !IsAlmostZero(angular.Yaw());
+    // With precise control, turning does not count: with the noise of a gyro, a
+    // drone that stands on the ground seems to turn all the time.
+    return !is_moving && (params_->precise_control || !is_turning);
   }
 
   // Precise control: true if the drone is sent down, but does not sink as fast

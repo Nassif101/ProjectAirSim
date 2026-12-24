@@ -86,9 +86,9 @@ class Firmware : public IFirmware {
     } else {
       AxisNr output_controls = controller_->GetOutput();
       offboard_api_.SetAskedThrottle(output_controls[3]);
-      // Without this, the rotors of a disarmed drone would try to turn it, and
-      // so they would follow the noise of its gyro
-      if (!IsArmed())
+      // The rotors of a disarmed drone stand still. Without this, they would
+      // follow the noise of its gyro. But it also flies without being armed.
+      if (!IsArmed() && output_controls[3] <= 0)
         output_controls[0] = output_controls[1] = output_controls[2] = 0;
 
       // convert controller output in to motor outputs

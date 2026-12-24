@@ -304,6 +304,31 @@ TEST_F(FlyOnSensors, KnowsItsHeadingHoweverItsCompassWorks) {
   }
 }
 
+// Its noise does not get smaller along with the field that it shows
+TEST_F(FlyOnSensors, TrustsACompassLessThatShowsAWeakField) {
+  json sensors = GetDefaultSensors();
+  sensors[3]["scale-factor"] = 0.1;
+  sensors[3]["noise-sigma"] = "0.02 0.02 0.02";
+  SensorDrone drone(*clock, sensors, kPrecise);
+  drone.Wait(30);
+  EXPECT_LT(drone.worst_heading, 3);
+}
+
+TEST_F(FlyOnSensors, NeedsACompassThatShowsTheField) {
+  json sensors = GetDefaultSensors();
+  sensors[3]["scale-factor"] = 0;
+  const auto robot = projectairsim::Scene::MakePathTestRobot(
+      kOn.dump().c_str(), "quadrotor-x", 0.055f, 1, 0, 0,
+      sensors.dump().c_str());
+  try {
+    projectairsim::SimpleFlightApi api(robot, nullptr);
+    ADD_FAILURE() << "accepts it";
+  } catch (const projectairsim::Error& error) {
+    const std::string message = error.what();
+    EXPECT_NE(message.find("scale-factor"), std::string::npos) << message;
+  }
+}
+
 TEST_F(FlyOnSensors, KnowsThatItsImuIsLate) {
   json sensors = GetDefaultSensors();
   sensors[0]["update-latency"] = 0.006;
@@ -408,6 +433,23 @@ TEST_P(FlyOnSensorsBothWays, KeepsItsRotorsStillWhileItIsDisarmed) {
   };
   drone.Wait(5);
   EXPECT_EQ(most, 0);
+}
+
+// Most of the example robots have a gyro this noisy
+TEST_P(FlyOnSensorsBothWays, NoticesTheGroundWithANoisyGyro) {
+  json sensors = GetDefaultSensors();
+  sensors[0]["gyroscope"] = {{"angle-random-walk", 0.0123}};
+  for (int seed = 1; seed <= 4; ++seed) {
+    sensors[0]["noise-seed"] = seed;
+    SensorDrone drone(*clock, sensors, settings, wind);
+    drone.on_step = [&] { EXPECT_FALSE(drone.HasLanded()); };
+    EXPECT_TRUE(drone.FlyAround());
+    drone.on_step = [] {};
+    EXPECT_TRUE(drone.LandAt(-19)) << seed;
+    if (!GetParam()) drone.Disarm();
+    drone.Wait(1);
+    EXPECT_TRUE(drone.HasLanded()) << seed;
+  }
 }
 
 INSTANTIATE_TEST_SUITE_P(Control, FlyOnSensorsBothWays, ::testing::Bool(),
