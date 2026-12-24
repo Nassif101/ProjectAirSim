@@ -316,7 +316,7 @@ void FastPhysicsBody::ReadRobotData() {
       (pose.position != last_pose_.position ||
        pose.orientation.coeffs() != last_pose_.orientation.coeffs())) {
     is_grounded_ = false;
-    stepper_.Forget();
+    contacts_.Forget();
   }
 }
 
@@ -383,37 +383,13 @@ bool FastPhysicsBody::NeedsCollisionResponse(const Kinematics& next_kin) {
 bool FastPhysicsBody::SetObstacles(const Obstacles* obstacles,
                                    const std::vector<Eigen::Vector3d>& points) {
   if (sim_robot_.HasWheels()) return false;
-  obstacles_ = obstacles;
-  stepper_.SetShape(MakeConvexShape(GetCorners(points)));
+  contacts_.SetObstacles(obstacles, GetCorners(points));
   return true;
 }
 
 void FastPhysicsBody::AvoidObstacles(TimeSec dt_sec, Kinematics* next_kin) {
   if (is_grounded_) return;  // It is held where it stands
-  stepper_.Step(*obstacles_, *this, kinematics_, dt_sec, next_kin);
-}
-
-void FastPhysicsBody::ReportTouches() {
-  // It may leave an obstacle for a moment when it bounces or lands
-  constexpr TimeNano kSameTouch = 200000000;  // ns
-
-  const TimeNano now = SimClock::Get()->NowSimNanos();
-  for (const auto& touch : stepper_.GetTouches()) {
-    const bool is_known = touched_.count(touch.obstacle) > 0;
-    touched_[touch.obstacle] = now;
-    if (is_known) continue;
-    sim_robot_.UpdateCollisionInfo(
-        CollisionInfo(true, touch.normal.cast<float>(),
-                      touch.place.cast<float>(), last_pose_.position, 0.0f, now,
-                      obstacles_->GetName(touch.obstacle), -1));
-  }
-
-  if (touched_.empty()) return;
-  for (auto touched = touched_.begin(); touched != touched_.end();) {
-    touched = now - touched->second > kSameTouch ? touched_.erase(touched)
-                                                 : std::next(touched);
-  }
-  if (touched_.empty()) sim_robot_.SetHasCollided(false);
+  contacts_.Step(*this, kinematics_, dt_sec, next_kin);
 }
 
 FastPhysicsBody::operator TransformTree::RefFrame&(void) {
@@ -500,7 +476,8 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
 
     // Step 4 - Save new kinematics to body's referenced sim robot
     fp_body->WriteRobotData(next_kin);
-    if (fp_body->FindsObstacles()) fp_body->ReportTouches();
+    if (fp_body->FindsObstacles())
+      fp_body->contacts_.Report(next_kin.pose.position, &fp_body->sim_robot_);
   }
 }
 

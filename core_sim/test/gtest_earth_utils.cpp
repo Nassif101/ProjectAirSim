@@ -1,6 +1,7 @@
 // MIT License. All rights reserved.
 
 #include <cmath>
+#include <memory>
 
 #include "core_sim/earth_utils.hpp"
 #include "gtest/gtest.h"
@@ -115,6 +116,16 @@ TEST(EarthUtils, MagneticFieldFromTableAtTableEdges) {
   EarthUtils::GetMagneticFieldFromTable(GeoPoint(-90.0, -180.0, 0.0f),
                                         declination, inclination);
   EXPECT_NEAR(declination, 26020 * 1e-4, 1e-6);
+}
+
+// A robot has none until its scene is there
+TEST(EarthUtils, HomeIsAtZeroUntilItIsSet) {
+  const auto home = std::make_unique<HomeGeoPoint>();
+  const GeoPoint geo_point =
+      EarthUtils::NedToGeodetic({1000, 2000, -30}, *home);
+  EXPECT_NEAR(geo_point.latitude, 0.0089832, 1e-6);
+  EXPECT_NEAR(geo_point.longitude, 0.0179663, 1e-6);
+  EXPECT_FLOAT_EQ(geo_point.altitude, 30.0f);
 }
 
 TEST(EarthUtils, GeodeticToNedLeadsBackFromNedToGeodetic) {

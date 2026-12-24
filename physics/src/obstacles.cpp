@@ -58,6 +58,22 @@ double FindWidth(const ConvexShape& shape) {
   return (shape.faces.empty() ? 0.0 : width) + 2.0 * shape.radius;
 }
 
+// Is a place straight over or under a side?
+bool IsOver(const Vector3d& place, const ConvexShape& shape,
+            const ConvexShape::Face& side) {
+  constexpr double kTolerance = 1e-6;  // m, so nothing falls between two sides
+  for (int i = 0; i < side.count; ++i) {
+    const auto& a = shape.points[shape.corners[side.first + i]];
+    const auto& b =
+        shape.points[shape.corners[side.first + (i + 1) % side.count]];
+    const double beside = (b - a).cross(place - a).z();
+    const double tolerance = kTolerance * (b - a).norm();
+    if (side.normal.z() > 0.0 ? beside < -tolerance : beside > tolerance)
+      return false;
+  }
+  return true;
+}
+
 bool AreFinite(const std::vector<Vector3d>& points) {
   return std::all_of(points.begin(), points.end(),
                      [](const Vector3d& point) { return point.allFinite(); });
@@ -227,6 +243,11 @@ void Obstacles::Clear() {
   ++version_;
 }
 
+bool Obstacles::IsEmpty() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return obstacles_.empty();
+}
+
 std::string Obstacles::GetName(int obstacle) const {
   std::lock_guard<std::mutex> lock(mutex_);
   const auto found = obstacles_.find(obstacle);
@@ -289,6 +310,58 @@ std::vector<ObstaclePiece> Obstacles::Find(const AlignedBox3d& region) const {
     }
   }
   return found;
+}
+
+bool Obstacles::FindGround(const Vector3d& place, Ground* ground) const {
+  constexpr double kDeepest = 1e5;  // m, higher than airplanes fly
+  constexpr double kNear = 1e-7;    // m, as good as there
+  constexpr double kSteepest = 1e-6;
+  constexpr int kMostSteps = 100;
+  const Vector3d down = Vector3d::UnitZ();
+  const Vector3d around(1.0, 1.0, 0.0);
+  const auto pieces =
+      Find(AlignedBox3d(place - around, place + around + kDeepest * down));
+
+  ground->depth = kDeepest;
+  for (const auto& piece : pieces) {
+    if (piece.shape.radius == 0.0) {
+      for (const auto& side : piece.shape.faces) {
+        const Vector3d& corner =
+            piece.shape.points[piece.shape.corners[side.first]];
+        const double flatness = -side.normal.dot(down);
+        const double depth = side.normal.dot(place - corner) / flatness;
+        if (flatness > kSteepest && depth > -kNear && depth < ground->depth &&
+            IsOver(place, piece.shape, side)) {
+          *ground = {std::max(depth, 0.0), side.normal};
+        }
+      }
+      continue;
+    }
+
+    // Goes down as far as it cannot get into the obstacle, again and again
+    ConvexShape falling;
+    falling.points.push_back(place);
+    Vector3d normal = -down;
+    for (int i = 0; i < kMostSteps; ++i) {
+      const double depth = falling.points[0].z() - place.z();
+      if (depth >= ground->depth) break;
+      Separation apart;
+      const bool is_outside =
+          FindSeparation(falling, piece.shape, normal, &apart) &&
+          apart.gap > piece.shape.radius;
+      if (!is_outside && i == 0) break;
+      const double gap = is_outside ? apart.gap - piece.shape.radius : 0.0;
+      if (is_outside) normal = apart.normal;
+      if (gap < kNear) {
+        *ground = {depth, normal};
+        break;
+      }
+      const double speed = -normal.dot(down);
+      if (speed <= 0.0) break;
+      falling.points[0] += gap / speed * down;
+    }
+  }
+  return ground->depth < kDeepest;
 }
 
 void Obstacles::FindTriangles(int number, const Obstacle& obstacle,
