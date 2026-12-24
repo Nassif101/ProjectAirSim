@@ -198,10 +198,15 @@ class Scene::Impl : public ComponentWithTopicsAndServiceMethods {
 
   void UnregisterAllServiceMethods();
 
+  void StopAnswering();
+  void StartAnswering();
+  void WaitForRequests();
+
   bool SceneTick();
 
   // Waits until the clock is paused and the last step is worked out completely.
-  // Must not be called from the scene tick thread.
+  // Throws if the scene stops before. Must not be called from the scene tick
+  // thread.
   void WaitUntilPaused() const;
 
   void CreateTopics();
@@ -430,15 +435,18 @@ void Scene::Start() {
                              // scene tick starts processing robot updates on it
                              // own thread)
   pimpl_->StartSceneTick();  // begin scene ticks
+  pimpl_->StartAnswering();  // now everything behind the methods is ready
 }
 
 void Scene::Stop() {
+  pimpl_->StopAnswering();  // what the methods use is about to go
   pimpl_->EndUpdate();  // stop all robot updates (do this before stopping scene
                         // tick to give robots a chance to unblock any wait
                         // loops like an external Simulink controller connection
                         // before trying stop and join scene tick thread that
                         // they are being updated on)
   pimpl_->StopSceneTick();  // stop scene ticks
+  pimpl_->WaitForRequests();
   pimpl_->UnregisterAllServiceMethods();
   // TODO Scene doesn't currently manage any topics, but should consider if
   // scene should do an UnregisterAllTopics() to ensure final clean up in case
@@ -756,6 +764,7 @@ void Scene::Impl::WaitUntilPaused() const {
   // this method was called from the scene tick thread.
   while (!SimClock::Get()->IsPaused() ||
          finished_time_ != SimClock::Get()->NowSimNanos()) {
+    if (!IsUpdating()) throw Error("The scene was stopped.");
     std::this_thread::yield();
   }
 }
@@ -1030,6 +1039,16 @@ void Scene::Impl::RegisterServiceMethods() {
 
 void Scene::Impl::UnregisterAllServiceMethods() {
   service_manager_.UnregisterAllMethods();
+}
+
+void Scene::Impl::StopAnswering() { service_manager_.StopAnswering(); }
+
+void Scene::Impl::StartAnswering() { service_manager_.StartAnswering(); }
+
+void Scene::Impl::WaitForRequests() {
+  if (!service_manager_.WaitForRequests(std::chrono::seconds(3))) {
+    logger_.LogWarning(name_, "A request goes on although the scene ends.");
+  }
 }
 
 // Main scene tick loop to move simulation robots over each sim clock time step

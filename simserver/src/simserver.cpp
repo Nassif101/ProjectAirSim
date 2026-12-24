@@ -5,6 +5,7 @@
 
 #include "simserver.hpp"
 
+#include <mutex>
 #include <simple_drive/simple_drive_api.hpp>
 #include <simple_flight_api.hpp>
 #include <string>
@@ -164,6 +165,14 @@ void SimServer::SetCallbackValidateExternalScene(
 }
 
 std::string SimServer::SimReloadSceneWithJSON(std::string json_data) {
+  // Two clients can ask at the same moment, but only one scene can run.
+  std::unique_lock<std::mutex> lock(reload_lock_, std::try_to_lock);
+  if (!lock.owns_lock()) {
+    throw Error(
+        "The simulator is already loading a scene. Try again when it is "
+        "running.");
+  }
+
   // Preserve the RPC's empty-string shorthand while validating the actual
   // configured default scene, including any connector configuration it owns.
   if (json_data.empty()) {

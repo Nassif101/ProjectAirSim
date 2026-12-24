@@ -5,8 +5,10 @@
 
 #include "core_sim/service_manager.hpp"
 
+#include <condition_variable>
 #include <exception>
 #include <map>
+#include <mutex>
 #include <shared_mutex>
 #include <string>
 #include <utility>
@@ -40,6 +42,12 @@ class ServiceManager::Impl {
 
   void UnregisterAllMethods();
 
+  void StopAnswering();
+
+  bool WaitForRequests(std::chrono::milliseconds limit);
+
+  void StartAnswering();
+
   void Start();
 
   void Stop();
@@ -52,8 +60,7 @@ class ServiceManager::Impl {
     // Job state
     nng_aio* aio;
     nng_ctx ctx;
-    const std::map<std::string, MethodHandler>* methods_registry;
-    const std::map<std::string, ParamsList>* method_parameters_registry;
+    ServiceManager::Impl* manager;
     const std::string* parent_name;
     const std::atomic<bool>* parent_is_alive;
     const Logger* logger;
@@ -67,13 +74,15 @@ class ServiceManager::Impl {
   };
 
  private:
+  // Counts as a running request as long as it exists
+  class RunningRequest;
+
   static std::string RequestResponse(TimeNano service_method_start_time,
                                      const Job* job);
 
   static std::string ProcessRequest(
       TimeNano service_method_start_time, int id, std::string method_name,
-      MethodHandler method_handler, json params,
-      const std::map<std::string, ParamsList> method_params_registry,
+      MethodHandler method_handler, json params, const ParamsList& params_list,
       const std::string name, const Logger logger,
       const ClientAuthorization* p_client_authorization);
 
@@ -91,8 +100,7 @@ class ServiceManager::Impl {
     }
   };
 
-  void CreateJob(nng_socket sock, const ServiceManager::Impl* manager,
-                 Job* new_job);
+  void CreateJob(nng_socket sock, ServiceManager::Impl* manager, Job* new_job);
 
   static void ResetJob(Job* job);
 
@@ -126,8 +134,13 @@ class ServiceManager::Impl {
   nng_socket service_socket_;
   ClientAuthorization client_authorization_;
   std::atomic<bool> is_alive_;
+  // Requests arrive in other threads than the one that changes the methods
+  std::mutex methods_lock_;
+  std::condition_variable request_ended_;
   std::map<std::string, MethodHandler> methods_registry_;
   std::map<std::string, ParamsList> method_parameters_registry_;
+  bool is_answering_ = true;
+  int running_requests_ = 0;
   mutable std::shared_timed_mutex service_manager_lock_;
   Job jobs_[kMaxConcurrentJobs];
 };
@@ -155,6 +168,14 @@ void ServiceManager::UnregisterMethod(const ServiceMethod& method) {
 }
 
 void ServiceManager::UnregisterAllMethods() { pimpl_->UnregisterAllMethods(); }
+
+void ServiceManager::StopAnswering() { pimpl_->StopAnswering(); }
+
+bool ServiceManager::WaitForRequests(std::chrono::milliseconds limit) {
+  return pimpl_->WaitForRequests(limit);
+}
+
+void ServiceManager::StartAnswering() { pimpl_->StartAnswering(); }
 
 void ServiceManager::Start() { pimpl_->Start(); }
 
@@ -255,6 +276,7 @@ void ServiceManager::Impl::Stop() {
 
 void ServiceManager::Impl::RegisterMethod(const ServiceMethod& method,
                                           MethodHandler method_handler) {
+  std::lock_guard<std::mutex> lock(methods_lock_);
   // TODO: Assert method.ParamsList === method_handler's ParamsList
   methods_registry_.insert(std::make_pair(method.GetName(), method_handler));
 
@@ -263,6 +285,7 @@ void ServiceManager::Impl::RegisterMethod(const ServiceMethod& method,
 }
 
 void ServiceManager::Impl::UnregisterMethod(const ServiceMethod& method) {
+  std::lock_guard<std::mutex> lock(methods_lock_);
   const std::string& method_name = method.GetName();
   auto iter = methods_registry_.find(method_name);
   if (iter == methods_registry_.end()) {
@@ -279,8 +302,53 @@ void ServiceManager::Impl::UnregisterMethod(const ServiceMethod& method) {
 }
 
 void ServiceManager::Impl::UnregisterAllMethods() {
-  methods_registry_.clear();
+  {
+    std::lock_guard<std::mutex> lock(methods_lock_);
+    methods_registry_.clear();
+  }
   logger_.LogVerbose(name_, "Unregistered ALL ServiceMethods");
+}
+
+void ServiceManager::Impl::StopAnswering() {
+  std::lock_guard<std::mutex> lock(methods_lock_);
+  is_answering_ = false;
+}
+
+void ServiceManager::Impl::StartAnswering() {
+  std::lock_guard<std::mutex> lock(methods_lock_);
+  is_answering_ = true;
+}
+
+class ServiceManager::Impl::RunningRequest {
+ public:
+  // Needs the lock of the methods, so that nobody misses it
+  explicit RunningRequest(ServiceManager::Impl* manager) : manager_(manager) {
+    ++manager_->running_requests_;
+    ++InThisThread();
+  }
+  ~RunningRequest() {
+    --InThisThread();
+    std::lock_guard<std::mutex> lock(manager_->methods_lock_);
+    --manager_->running_requests_;
+    manager_->request_ended_.notify_all();
+  }
+  RunningRequest(const RunningRequest&) = delete;
+  RunningRequest& operator=(const RunningRequest&) = delete;
+
+  static int& InThisThread() {
+    thread_local int count = 0;
+    return count;
+  }
+
+ private:
+  ServiceManager::Impl* manager_;
+};
+
+bool ServiceManager::Impl::WaitForRequests(std::chrono::milliseconds limit) {
+  std::unique_lock<std::mutex> lock(methods_lock_);
+  return request_ended_.wait_for(lock, limit, [this] {
+    return running_requests_ <= RunningRequest::InThisThread();
+  });
 }
 
 std::string ServiceManager::Impl::RequestResponse(
@@ -288,10 +356,17 @@ std::string ServiceManager::Impl::RequestResponse(
   int request_id = job->request_id;
   //! Find the handler for the requested method
   auto requested_method = job->request_method;
-  auto iter = job->methods_registry->find(requested_method);
-  if (iter == job->methods_registry->end()) {
-    std::string error_msg = "Requested ServiceMethod " + requested_method +
-                            " is not supported by Request-Response Service";
+  auto* manager = job->manager;
+  std::unique_lock<std::mutex> lock(manager->methods_lock_);
+  auto iter = manager->methods_registry_.find(requested_method);
+  if (!manager->is_answering_ || iter == manager->methods_registry_.end()) {
+    std::string error_msg =
+        manager->is_answering_
+            ? "Requested ServiceMethod " + requested_method +
+                  " is not supported by Request-Response Service"
+            : "The simulator is changing the scene and cannot answer " +
+                  requested_method + ". Try again when the scene is running.";
+    lock.unlock();
     // TODO: Use a local logger
     // logger_.LogError(name_, error_msg.c_str());
     json error = {{"code", 1.0}, {"message", error_msg}};
@@ -300,7 +375,13 @@ std::string ServiceManager::Impl::RequestResponse(
         ResponseFailureMessage(request_id, error, kApiVersion));
   }
 
+  // The methods may change as soon as the lock is gone
   MethodHandler method_handler = iter->second;
+  const ParamsList params_list =
+      manager->method_parameters_registry_.at(requested_method);
+  const RunningRequest running_request(manager);
+  lock.unlock();
+
   std::string job_name = *(job->parent_name) + ":::" + requested_method;
   // TODO: Need to sanitize request_msg or it's fields (params)?
   json parameters = job->request_params;
@@ -308,7 +389,7 @@ std::string ServiceManager::Impl::RequestResponse(
   //! Launch the handler with the provided parameters
   std::string response = ServiceManager::Impl::ProcessRequest(
       service_method_start_time, request_id, requested_method, method_handler,
-      parameters, *(job->method_parameters_registry), job_name, *(job->logger),
+      parameters, params_list, job_name, *(job->logger),
       &*(job->client_authorization));
 
   return response;
@@ -316,15 +397,13 @@ std::string ServiceManager::Impl::RequestResponse(
 
 std::string ServiceManager::Impl::ProcessRequest(
     TimeNano service_method_start_time, int id, std::string method_name,
-    MethodHandler method_handler, json params,
-    const std::map<std::string, ParamsList> method_parameters_registry,
+    MethodHandler method_handler, json params, const ParamsList& params_list,
     const std::string name, const Logger logger,
     const ClientAuthorization* client_authorization) {
   // A vector to store the positional args to be supplied to the method_handler
   std::vector<json> args;
   bool request_params_valid = true;
 
-  const auto& params_list = method_parameters_registry.at(method_name);
   std::string error_msg;
   // Preserve ordering of the args based on the ordering of the service
   // method's ParamsList provided during service method registration
@@ -460,6 +539,7 @@ void ServiceManager::Impl::RunJob(Job* job) {
         size_t request_len = nng_msg_len(request_nng_msg);
         request_buffer_str.resize(request_len);
         request_buffer_str.assign(request_buffer, request_len);
+        nng_msg_free(request_nng_msg);  // whoever receives it owns it
 
         if (request_len < 1)
           response = "Error: Got bad request message.";
@@ -528,7 +608,7 @@ void ServiceManager::Impl::RunJob(Job* job) {
 }
 
 void ServiceManager::Impl::CreateJob(nng_socket sock,
-                                     const ServiceManager::Impl* manager,
+                                     ServiceManager::Impl* manager,
                                      Job* new_job) {
   if (new_job == nullptr) return;
 
@@ -547,8 +627,7 @@ void ServiceManager::Impl::CreateJob(nng_socket sock,
   }
 
   // Save management pointers
-  new_job->methods_registry = &manager->methods_registry_;
-  new_job->method_parameters_registry = &manager->method_parameters_registry_;
+  new_job->manager = manager;
   new_job->parent_name = &manager->name_;
   new_job->parent_is_alive = &manager->is_alive_;
   new_job->logger = &manager->logger_;
