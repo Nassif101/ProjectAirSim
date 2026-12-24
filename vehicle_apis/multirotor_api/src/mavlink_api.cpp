@@ -1922,8 +1922,7 @@ void MavLinkApi::ProcessMavMessages(const mavlinkcom::MavLinkMessage& msg) {
          static_cast<uint8_t>(
              mavlinkcom::MAV_MODE_FLAG::MAV_MODE_FLAG_SAFETY_ARMED)) > 0;
     SetArmed(armed);
-    // if (!got_first_heartbeat_) {
-    if (heartbeat_messages_received_count_ == 1) {
+    if (!got_first_heartbeat_) {
       got_first_heartbeat_ = true;
 
       vehicle_type_ = static_cast<mavlinkcom::MAV_TYPE>(HeartbeatMessage.type);
