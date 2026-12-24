@@ -170,8 +170,8 @@ namespace UnityProjectAirSim.Robot
 
         // The simulator looks for contacts itself if it can and needs the shape
         // of the robot for that. It makes a simple one from the size of the robot
-        // and its rotors if Unity does not have its model. Otherwise Unity has to
-        // report the contacts.
+        // and its rotors if Unity does not have its model. Then Unity only looks for
+        // triggers. Otherwise it has to report the contacts.
         private void InitializeBody(CollisionConfig collisionConfig)
         {
             if (collisionConfig == null || !collisionConfig.IsEnabled)
@@ -187,10 +187,17 @@ namespace UnityProjectAirSim.Robot
                     body.sharedMesh.vertices,
                     point => UnityTransform.UnityEUNToNED(point));
             }
-            if (!PInvokeWrapper.SetRobotBody(SimRobotIndex, points, points.Length) &&
-                hasModel)
+            var findsContacts =
+                PInvokeWrapper.SetRobotBody(SimRobotIndex, points, points.Length);
+            if (!hasModel) return;
+            var link = GetComponent<UnityRobotLink>();
+            if (findsContacts)
             {
-                GetComponent<UnityRobotLink>().ReportCollisions();
+                link.TouchTriggers();
+            }
+            else
+            {
+                link.ReportCollisions();
             }
         }
 
