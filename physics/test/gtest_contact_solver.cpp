@@ -359,6 +359,53 @@ TEST_F(ContactSolver, GetsOutGently) {
       << "Should not be thrown out";
 }
 
+TEST_F(ContactSolver, DoesNotBounceBeforeItGetsThere) {
+  SetSize({0.2, 0.2, 0.05});
+  surface_.restitution = 0.5f;
+  Place({0, 0, -0.08}, Rotation::Identity(), {0, 0, 5}, Vector::Zero());
+  Fly(kStep, Vector::Zero());
+  EXPECT_EQ(Speed(state_), Vector(0, 0, 5));
+}
+
+// The belt drags it along, but that does not keep it from bouncing off
+TEST_F(ContactSolver, BouncesOffAFastBelt) {
+  SetSize({0.2, 0.2, 0.05});
+  surface_.friction = 0.5f;
+  surface_.restitution = 0.5f;
+  ground_speed_ = Vector(20, 0, 0);
+  Place({0, 0, -0.05}, Rotation::Identity(), {0, 0, 4}, Vector::Zero());
+  Fly(kStep, Vector::Zero());
+  EXPECT_NEAR(Speed(state_).z(), -2, 1e-5);
+  EXPECT_NEAR(Speed(state_).x(), 0.5 * (4 + 2), 1e-5);
+}
+
+TEST_F(ContactSolver, GetsOutBitByBit) {
+  // A fifth of what is more than the allowed depth per step
+  const auto get_next = [](double depth) {
+    return depth - 0.2 * (depth - 3e-4);
+  };
+  SetSize({0.2, 0.2, 0.05});
+  for (double speed : {0.0, -1.0}) {
+    SCOPED_TRACE(speed);
+    ground_ = Vector::Zero();
+    ground_speed_ = Vector(0, 0, speed);
+    Place({0, 0, -0.049}, Rotation::Identity(), ground_speed_, Vector::Zero());
+    double depth = 0.001;
+    for (int i = 0; i < 10; ++i) {
+      Fly(kStep, Vector::Zero());
+      depth = get_next(depth);
+      EXPECT_NEAR(-Gap(), depth, 1e-6);
+    }
+  }
+
+  ground_ = ground_speed_ = Vector::Zero();
+  Place({0, 0, -0.045}, Rotation::Identity(), {0, 0, -1}, Vector::Zero());
+  Fly(kStep, Vector::Zero());
+  EXPECT_NEAR(-Gap(), get_next(0.002), 1e-6) << "Leaves already";
+  Fly(kStep, Vector::Zero());
+  EXPECT_NEAR(Gap(), 0.003 - get_next(0.002), 1e-6) << "Leaves already";
+}
+
 // What is left of the depth could add up when a body is pushed again and again
 TEST_F(ContactSolver, GetsOutGentlyWhereItDoesNotFit) {
   std::mt19937 random(3);
@@ -401,6 +448,10 @@ TEST_F(ContactSolver, StaysOnlySlightlyInside) {
   Place({0, 0, -0.0491}, Rotation::Identity(), {0, 0, 0}, {0, 0, 0});
   Fly(0.3, Weight());
   EXPECT_GT(Gap(), -3.1e-4);
+
+  Place({0, 0, -0.0498}, Rotation::Identity(), {0, 0, 0}, {0, 0, 0});
+  Fly(0.3, Weight());
+  EXPECT_NEAR(Gap(), -2e-4, 1e-6);
 }
 
 TEST_F(ContactSolver, StopsABodyThatOnlyCreeps) {
@@ -419,6 +470,15 @@ TEST_F(ContactSolver, MovesAlongWithAMovingObstacle) {
   EXPECT_LT((Speed(state_) - ground_speed_).norm(), 1e-3);
   EXPECT_LT(Turning(state_).norm(), 1e-3);
   EXPECT_NEAR(Gap(), 0, 0.0011);
+}
+
+TEST_F(ContactSolver, MovesAlongHoweverSlowly) {
+  SetSize({0.2, 0.2, 0.05});
+  surface_.friction = 0.5f;
+  ground_speed_ = Vector(5e-6, 0, 0);
+  Place({0, 0, -0.05}, Rotation::Identity(), Vector::Zero(), Vector::Zero());
+  Fly(0.1, Weight());
+  EXPECT_NEAR(Speed(state_).x(), 5e-6, 1e-7);
 }
 
 // The obstacle gives it the energy
@@ -464,7 +524,10 @@ TEST_F(ContactSolver, NeverGivesEnergy) {
     const Vector move = Position(next) - Position(state_);
     const Eigen::AngleAxisd turn(Attitude(next) * Attitude(state_).conjugate());
     next.pose = state_.pose;  // the arms belong to the start of the step
+    Vector push = Vector::Zero(), twist = Vector::Zero();
     for (const auto& contact : contacts) {
+      push += contact.impulse;
+      twist += contact.arm.cross(contact.impulse);
       const double pressed = contact.impulse.dot(contact.normal);
       const double rubbed = (contact.impulse - pressed * contact.normal).norm();
       ASSERT_GE(pressed, -1e-9) << "Should never pull, hit " << i;
@@ -477,5 +540,9 @@ TEST_F(ContactSolver, NeverGivesEnergy) {
       }
       ASSERT_LE(rubbed, surface_.friction * pressed + 1e-6) << "hit " << i;
     }
+    ASSERT_LT((mass_ * (Speed(next) - Speed(state_)) - push).norm(), 1e-3)
+        << "Should tell all its pushes, hit " << i;
+    ASSERT_LT((Spin(next) - Spin(state_) - twist).norm(), 1e-3)
+        << "Should tell all its pushes, hit " << i;
   }
 }

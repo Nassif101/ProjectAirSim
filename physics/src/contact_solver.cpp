@@ -296,21 +296,18 @@ Motion Bounce(const Motion& start, const Motion& free, const Motion& way,
   const Motion stopped = SolvePushes(before, surface.friction, &stops);
 
   // Several places together could throw the body faster than it came. So they
-  // give back only as much as adds no energy: a + b * part + c * part^2 <= 0
+  // give back only as much as adds no energy. All places that press stand still
+  // at this moment, so that means: a + c * part^2 <= 0
   Motion back = Motion::Zero();
   double a = 0.5 * (stopped.squaredNorm() - before.squaredNorm());
-  double b = 0.0;
   for (const Hold& hold : stops) a -= hold.Work();
   for (size_t i : hits) {
-    Hold& hold = stops[i];
-    hold.given = surface.restitution * hold.press;
-    back += hold.given * hold.out;
-    b += hold.given * hold.SpeedOut(stopped);
+    stops[i].given = surface.restitution * stops[i].press;
+    back += stops[i].given * stops[i].out;
   }
   const double c = 0.5 * back.squaredNorm();
   double part = 1.0;
-  if (a + b + c > 0.0)
-    part = a < 0.0 ? (std::sqrt(b * b - 4.0 * a * c) - b) / (2.0 * c) : 0.0;
+  if (a + c > 0.0) part = a < 0.0 ? std::sqrt(-a / c) : 0.0;
 
   std::vector<Hold> rest = stops;
   for (Hold& hold : rest) hold.given *= part;
