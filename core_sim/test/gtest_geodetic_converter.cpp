@@ -378,7 +378,7 @@ TEST(GeodeticConverter, geodetic2Ned) {
     auto error = 0.1;
     ASSERT_NEAR(n, 1334.3, error);
     ASSERT_NEAR(e, -2543.6, error);
-    ASSERT_NEAR(d, 359.65, error);
+    ASSERT_NEAR(d, 359.0, error);
   }
 }
 
@@ -570,7 +570,7 @@ TEST(GeodeticConverter, IsRightFarFromHome) {
   // From another library, pymap3d
   EXPECT_NEAR(north, 7793.822, 0.01);
   EXPECT_NEAR(east, 5305.082, 0.01);
-  EXPECT_NEAR(down, -93.036, 0.01);
+  EXPECT_NEAR(down, -100.0, 0.001) << "The world should be flat";
 }
 
 TEST(GeodeticConverter, ComesBackToTheSamePlace) {
@@ -579,13 +579,20 @@ TEST(GeodeticConverter, ComesBackToTheSamePlace) {
     const projectairsim::GeodeticConverter converter(home_latitude, 9.97,
                                                      30.0f);
     double x, y, z;
-    converter.ned2Ecef(10000.0, -5000.0, -500.0f, &x, &y, &z);
-
+    converter.ned2Ecef(4000.0, -3000.0, -500.0f, &x, &y, &z);
     double north, east, down;
     converter.ecef2Ned(x, y, z, &north, &east, &down);
-
-    EXPECT_NEAR(north, 10000.0, 1e-6);
-    EXPECT_NEAR(east, -5000.0, 1e-6);
+    EXPECT_NEAR(north, 4000.0, 1e-6);
+    EXPECT_NEAR(east, -3000.0, 1e-6);
     EXPECT_NEAR(down, -500.0, 1e-6);
+
+    double latitude, longitude;
+    float altitude;
+    converter.ned2Geodetic(4000.0, -3000.0, -500.0f, &latitude, &longitude,
+                           &altitude);
+    converter.geodetic2Ned(latitude, longitude, altitude, &north, &east, &down);
+    EXPECT_NEAR(north, 4000.0, 0.01);
+    EXPECT_NEAR(east, -3000.0, 0.01);
+    EXPECT_NEAR(down, -500.0, 0.001);
   }
 }

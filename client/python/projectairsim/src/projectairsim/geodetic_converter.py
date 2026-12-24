@@ -11,6 +11,7 @@ class GeodeticConverter:
         assert abs(home_latitude) <= 90
         assert abs(home_longitude) <= 180
 
+        self._home_altitude = home_altitude
         self.home_ecef = self.geodetic_to_ecef(
             np.array([home_latitude, home_longitude, home_altitude])
         )
@@ -73,4 +74,7 @@ class GeodeticConverter:
     def geodetic_to_ned(self, lat_long_alt):
         """Converts geodetic coordinates to North, East, Down."""
         ecef = self.geodetic_to_ecef(lat_long_alt)
-        return self.ecef_to_ned(ecef)
+        ned = self.ecef_to_ned(ecef)
+        # The world of the simulator is flat, so a height is the same everywhere
+        ned[2] = self._home_altitude - lat_long_alt[2]
+        return ned
