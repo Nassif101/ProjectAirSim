@@ -10,7 +10,8 @@ namespace fake_nngi {
 
 void Reset();
 void PushServiceResponse(const std::string& response);
-void PushTopicMessage(const std::string& message);
+// The answer each time that the client asks for the list of topics
+void SetTopicList(const std::string& message);
 std::vector<std::string> SentServiceMessages();
 std::vector<std::string> SentTopicMessages();
 std::vector<std::string> DialedUrls();

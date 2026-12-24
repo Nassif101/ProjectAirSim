@@ -15,6 +15,7 @@ namespace {
 std::mutex g_mutex;
 std::deque<std::string> g_service_responses;
 std::deque<std::string> g_topic_messages;
+std::string g_topic_list;
 std::vector<std::string> g_sent_service_messages;
 std::vector<std::string> g_sent_topic_messages;
 std::vector<std::string> g_dialed_urls;
@@ -27,6 +28,7 @@ constexpr uint32_t kTopicSocketId = 2;
 std::mutex& Mutex() { return g_mutex; }
 std::deque<std::string>& ServiceResponses() { return g_service_responses; }
 std::deque<std::string>& TopicMessages() { return g_topic_messages; }
+const std::string& TopicList() { return g_topic_list; }
 std::vector<std::string>& SentServiceMessagesStore() {
   return g_sent_service_messages;
 }
@@ -42,6 +44,7 @@ void Reset() {
   std::lock_guard<std::mutex> lock(g_mutex);
   g_service_responses.clear();
   g_topic_messages.clear();
+  g_topic_list.clear();
   g_sent_service_messages.clear();
   g_sent_topic_messages.clear();
   g_dialed_urls.clear();
@@ -53,9 +56,9 @@ void PushServiceResponse(const std::string& response) {
   g_service_responses.push_back(response);
 }
 
-void PushTopicMessage(const std::string& message) {
+void SetTopicList(const std::string& message) {
   std::lock_guard<std::mutex> lock(g_mutex);
-  g_topic_messages.push_back(message);
+  g_topic_list = message;
 }
 
 std::vector<std::string> SentServiceMessages() {
@@ -209,8 +212,13 @@ int nng_send(nng_socket socket, void* buf, std::size_t len, int) {
     projectairsim_cpp_tests::fake_nngi::SentServiceMessagesStore().emplace_back(
         static_cast<const char*>(buf), len);
   } else if (socket.id == projectairsim_cpp_tests::fake_nngi::TopicSocketId()) {
-    projectairsim_cpp_tests::fake_nngi::SentTopicMessagesStore().emplace_back(
-        static_cast<const char*>(buf), len);
+    const std::string message(static_cast<const char*>(buf), len);
+    projectairsim_cpp_tests::fake_nngi::SentTopicMessagesStore().push_back(
+        message);
+    const std::string& topic_list =
+        projectairsim_cpp_tests::fake_nngi::TopicList();
+    if (!topic_list.empty() && message.find("/$topics") != std::string::npos)
+      projectairsim_cpp_tests::fake_nngi::TopicMessages().push_back(topic_list);
   }
   return 0;
 }

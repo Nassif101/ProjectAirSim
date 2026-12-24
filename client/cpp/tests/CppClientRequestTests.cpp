@@ -2,8 +2,9 @@
 //
 // MIT License. All rights reserved.
 //
-// Tests how the client matches answers to requests. They use a real connection
-// to a server in this process that answers when and in the order it is told to.
+// Tests how the client matches answers to requests, and what it learns about
+// topics. They use a real connection to a server in this process that answers
+// when and in the order it is told to.
 
 #include <ProjectAirsimClient/ProjectAirsimClient.h>
 #include <nng/nng.h>
@@ -16,8 +17,12 @@
 #include <future>
 #include <iostream>
 #include <memory>
+#include <msgpack.hpp>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <vector>
 
 namespace {
 
@@ -48,10 +53,12 @@ class TestServer {
                                0) == 0 &&
                     nng_listen(topics_, Url(kPortTopics).c_str(), nullptr,
                                0) == 0;
+    topics_thread_ = std::thread([this]() { ServeTopicList(); });
   }
   ~TestServer() {
     nng_close(services_);
     nng_close(topics_);
+    topics_thread_.join();
   }
 
   bool IsListening() const { return is_listening_; }
@@ -81,7 +88,53 @@ class TestServer {
     if (nng_ctx_sendmsg(request.context, data, 0) != 0) nng_msg_free(data);
   }
 
+  void SetTopic(const std::string& path) {
+    std::lock_guard<std::mutex> lock(topic_mutex_);
+    topic_ = path;
+  }
+
  private:
+  // As in the simulator, the client only gets the list when it asks for it
+  void ServeTopicList() {
+    void* data = nullptr;
+    size_t size = 0;
+    while (nng_recv(topics_, &data, &size, NNG_FLAG_ALLOC) == 0) {
+      std::tuple<int, std::string, std::string> frame;
+      msgpack::unpack(static_cast<const char*>(data), size)
+          .get()
+          .convert(frame);
+      nng_free(data, size);
+      constexpr int kSubscribe = 0;
+      if (std::get<0>(frame) == kSubscribe && std::get<1>(frame) == "/$topics")
+        SendTopicList();
+    }
+  }
+
+  void SendTopicList() {
+    msgpack::sbuffer list;
+    msgpack::packer<msgpack::sbuffer> list_packer(list);
+    list_packer.pack_array(1);
+    list_packer.pack_map(4);
+    list_packer.pack("path");
+    {
+      std::lock_guard<std::mutex> lock(topic_mutex_);
+      list_packer.pack(topic_);
+    }
+    list_packer.pack("type");
+    list_packer.pack("published");
+    list_packer.pack("message_type");
+    list_packer.pack("clock");
+    list_packer.pack("frequency");
+    list_packer.pack(0);
+
+    constexpr int kMessage = 2;
+    msgpack::sbuffer frame;
+    msgpack::pack(frame,
+                  std::make_tuple(kMessage, std::string("/$topics"),
+                                  std::string(list.data(), list.size())));
+    nng_send(topics_, frame.data(), frame.size(), 0);
+  }
+
   static std::string Url(unsigned int port) {
     return "tcp://127.0.0.1:" + std::to_string(port);
   }
@@ -89,6 +142,9 @@ class TestServer {
   nng_socket services_ = NNG_SOCKET_INITIALIZER;
   nng_socket topics_ = NNG_SOCKET_INITIALIZER;
   bool is_listening_ = false;
+  std::mutex topic_mutex_;
+  std::string topic_ = "/Sim/FirstScene/clock";
+  std::thread topics_thread_;
 };
 
 struct Connection {
@@ -212,6 +268,22 @@ bool TestDisconnectDuringARequest() {
                 "Disconnecting should end a request");
 }
 
+// Another program may load a scene while this one stays connected.
+bool TestTopicInfoIsUpToDate() {
+  Connection connection;
+  if (!Expect(connection.is_ready, "Should connect to the server"))
+    return false;
+  auto& [server, client, is_ready] = connection;
+
+  using Topics = std::vector<std::string>;
+  bool ok = Expect(client.GetTopicInfo() == Topics{"/Sim/FirstScene/clock"},
+                   "The client should know the topics of the first scene");
+  server.SetTopic("/Sim/SecondScene/clock");
+  ok &= Expect(client.GetTopicInfo() == Topics{"/Sim/SecondScene/clock"},
+               "The client should know the topics of the second scene");
+  return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -221,6 +293,7 @@ int main() {
   failed += TestCancelAllRequests() ? 0 : 1;
   failed += TestCancelOneRequest() ? 0 : 1;
   failed += TestDisconnectDuringARequest() ? 0 : 1;
+  failed += TestTopicInfoIsUpToDate() ? 0 : 1;
   if (failed != 0) {
     std::cerr << "[FAIL] " << failed << " test(s) failed" << std::endl;
     return 1;
