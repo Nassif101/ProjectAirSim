@@ -20,6 +20,7 @@ using Eigen::Vector3d;
 constexpr double kInfinity = std::numeric_limits<double>::infinity();
 constexpr double kNeededSkin = 1e-4;  // m, what must be left of the skin
 constexpr double kDeep = 0.05;     // m, only who was put there is so far inside
+constexpr double kFlatEnough = 0.7;  // to stand there, cosine of the slope
 constexpr double kGravity = 9.81;  // m/s^2
 constexpr double kRounding = 1e-6;  // m
 const Vector3d kUp(0.0, 0.0, -1.0);
@@ -31,6 +32,24 @@ const ConvexShape::Face* FindSide(const ConvexShape& shape,
   for (const auto& face : shape.faces)
     if (face.normal.dot(direction) > kSameDirection) return &face;
   return nullptr;
+}
+
+// The side of a solid on which somebody stands who was put into it and looks
+// out there. At least this part of its height has to be over it.
+const ConvexShape::Face* FindTop(const ConvexShape& solid,
+                                 const ConvexShape& other, double part) {
+  const ConvexShape::Face* top = nullptr;
+  double best_room = -kInfinity;
+  for (const auto& face : solid.faces) {
+    if (face.normal.dot(kUp) < kFlatEnough) continue;
+    const double level = solid.FindHighest(face.normal);
+    const double room = other.FindLowest(face.normal) - level;
+    const double over = other.FindHighest(face.normal) - level;
+    if (over <= part * (over - room) || room <= best_room) continue;
+    best_room = room;
+    top = &face;
+  }
+  return top;
 }
 
 // Everything over a side of a solid, up to `margin` beyond its edges
@@ -335,18 +354,20 @@ void ContactFinder::AddContactsInside(const ConvexShape& obstacle,
       best_room = room;
       own_side = &face;
     }
+    const bool is_flat = obstacle.faces.size() == 2;
+    const double upwards = own_side ? -own_side->normal.dot(kUp)
+                           : side   ? side->normal.dot(kUp)
+                                    : 0.0;
     if (best_room < radii - kDeep) {
       // Somebody put it there. But if it looks out at the top it stands there
-      side = own_side = nullptr;
-      best_room = -kInfinity;
-      for (const auto& face : obstacle.faces) {
-        if (face.normal.dot(kUp) < 0.7) continue;
-        const double level = obstacle.FindHighest(face.normal);
-        const double room = start_.FindLowest(face.normal) - level;
-        if (start_.FindHighest(face.normal) <= level || room <= best_room)
-          continue;
-        best_room = room;
-        side = &face;
+      side = FindTop(obstacle, start_, 0.0);
+      own_side = nullptr;
+    } else if (is_flat || upwards < -kFlatEnough) {
+      // A floor can be so thin that the way down is shorter, and a triangle
+      // does not even tell what is up. Whoever is well over it belongs there.
+      if (const auto* top = FindTop(obstacle, start_, 0.2)) {
+        side = top;
+        own_side = nullptr;
       }
     }
   }

@@ -924,6 +924,36 @@ TEST_F(CollisionStepperTest, CanStartInsideSomething) {
   }
 }
 
+// Most robots start with their origin at the height of the floor
+TEST_F(CollisionStepperTest, IsLiftedOutOfAThinFloor) {
+  std::mt19937 random(6);
+  const auto any = [&] { return 2.0 * random() / random.max() - 1.0; };
+  for (double height : {0.04, 0.08, 0.2}) {
+    SetVehicle({0.15, 0.15, 0.5 * height}, 1.5);
+    for (double width : {0.0, 0.25, 9.0, 99.0}) {  // of its triangles
+      SCOPED_TRACE(testing::Message() << height << " m, " << width << " m");
+      obstacles_.Clear();
+      solids_.clear();
+      if (width > 0.0) {
+        AddField(8, [&](int i, int k) {
+          return Vector3d((i - 4) * width, (k - 4) * width, 0);
+        });
+      } else {
+        AddBox({-5, -5, 0}, {5, 5, 0.01});
+      }
+      for (int i = 0; i < 20; ++i) {
+        const double depth = 0.2 * height * std::abs(any());
+        const double x = 0.4 * width * any(), y = 0.4 * width * any();
+        Start({x, y, depth}, Vector3d::Zero(), 0.03 * any(), 0.03 * any(),
+              3 * any());
+        Fly(1.5);
+        EXPECT_NEAR(Place().z(), -0.5 * height - 0.001, 4e-4);
+        EXPECT_LT(most_speed_, 1.0) << "Should not be shot out";
+      }
+    }
+  }
+}
+
 // In a field of random blocks, balls and poles with random pushes. This is
 // where simpler rules failed.
 TEST_F(CollisionStepperTest, NeverEntersAnythingInACrowd) {

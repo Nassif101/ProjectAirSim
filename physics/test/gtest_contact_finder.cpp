@@ -372,12 +372,50 @@ TEST_F(ContactFinderTest, PushesOutTheShortestWay) {
   EXPECT_NEAR(contacts_[0].gap, -0.011, kExact);
 }
 
+// A floor can be so thin that the way down is shorter. But whoever reaches well
+// over it belongs on it.
+TEST_F(ContactFinderTest, LiftsWhoeverWasPutIntoAFloor) {
+  const Vector3d a(-9, -9, 0), b(9, -9, 0), c(0, 9, 0);
+  int number = 0;
+  for (const auto& floor : {MakeTriangle(a, b, c), MakeTriangle(b, a, c),
+                            MakeBox({-9, -9, 0}, {9, 9, 0.01})}) {
+    SCOPED_TRACE(++number);
+    for (double depth : {-0.03, 0.0, 0.02}) {
+      SCOPED_TRACE(depth);
+      Put({0, 0, depth});
+      FindInside(floor);
+      ASSERT_EQ(contacts_.size(), 4u);
+      ExpectNormals({0, 0, -1});
+      EXPECT_NEAR(contacts_[0].gap, -0.051 - depth, kExact);
+    }
+    // Not if only its top is in something above it
+    Put({0, 0, 0.04});
+    FindInside(floor);
+    ASSERT_EQ(contacts_.size(), 4u);
+    ExpectNormals({0, 0, 1});
+  }
+
+  // The edge of a triangle that lies flat does not push it aside, but a wall
+  // does
+  const auto edge = MakeTriangle({0.19, -9, 0}, {0.19, 9, 0}, {9, 0, 0});
+  Put({0, 0, 0.02});
+  FindInside(edge);
+  ASSERT_FALSE(contacts_.empty());
+  ExpectNormals({0, 0, -1});
+  FindInside(MakeTriangle({0.19, -9, 9}, {0.19, 9, 9}, {0.19, 0, -9}));
+  ASSERT_FALSE(contacts_.empty());
+  ExpectNormals({-1, 0, 0});
+}
+
 TEST_F(ContactFinderTest, LetsGoWhoeverWasPutDeepInside) {
   const auto house = MakeBox({-5, -5, -5}, {5, 5, 5});
   Put({0, 0, 0}, {0.003, 0, 0});
   FindInside(house);
   EXPECT_TRUE(contacts_.empty());
   Put({0, 0, -4.9});
+  FindInside(house);
+  EXPECT_TRUE(contacts_.empty());
+  Put({4.9, 0, 0});  // it looks out at the side
   FindInside(house);
   EXPECT_TRUE(contacts_.empty());
 
