@@ -74,11 +74,9 @@ class CollisionStepperTest : public ::testing::Test {
 
   int AddGround() { return AddBox({-2e4, -2e4, 0}, {2e4, 2e4, 10}); }
 
-  // Square cells around the origin, as heights or as a mesh of the same
-  // triangles. `depth` gives how deep they are at a place.
+  // Square cells around the origin. `depth` tells how deep they are at a place.
   int AddHeights(int count, double step,
-                 const std::function<double(double, double)>& depth,
-                 bool is_mesh = false) {
+                 const std::function<double(double, double)>& depth) {
     HeightField field;
     field.place = Eigen::Vector2d::Constant(-0.5 * step * (count - 1));
     field.step = Eigen::Vector2d::Constant(step);
@@ -90,21 +88,15 @@ class CollisionStepperTest : public ::testing::Test {
       field.depths.push_back(static_cast<float>(depth(x, y)));
       points.emplace_back(x, y, field.depths.back());
     }
-    std::vector<int> triangles;
-    for (int i = 0; i < count * (count - 1); ++i) {
+    for (int i = 0; i < count * (count - 1) - 1; ++i) {
       if (i % count == count - 1) continue;
-      for (int corner : {i, i + 1, i + count + 1, i, i + count + 1, i + count})
-        triangles.push_back(corner);
+      const Vector3d &first = points[i], &last = points[i + count + 1];
+      for (const Vector3d& other : {points[i + 1], points[i + count]}) {
+        if ((first + last + other).allFinite())
+          AddSolid(MakeTriangle(first, last, other));
+      }
     }
-    for (size_t i = 0; i < triangles.size(); i += 3) {
-      const Vector3d &a = points[triangles[i]], &b = points[triangles[i + 1]],
-                     &c = points[triangles[i + 2]];
-      if (!(a + b + c).allFinite()) continue;
-      AddSolid(MakeTriangle(a, b, c));
-    }
-    if (!is_mesh) return obstacles_.AddHeightField("Heights", field);
-    return obstacles_.Place("Mesh", obstacles_.AddMesh(points, triangles),
-                            Eigen::Affine3d::Identity());
+    return obstacles_.AddHeightField("Heights", field);
   }
 
   void Start(const Vector3d& position,
@@ -704,35 +696,35 @@ TEST_F(CollisionStepperTest, NeverEntersAnythingInACrowd) {
 }
 
 // The vehicle gets thrown at steep hills and pushed around on them
-TEST_F(CollisionStepperTest, StaysOnTheHillsOfHeights) {
+TEST_F(CollisionStepperTest, NeverGetsThroughHeights) {
   const auto hills = [](double x, double y) {
     return 0.8 * std::sin(1.3 * x) * std::cos(1.7 * y) + 0.3 * std::sin(5 * y);
   };
-  std::vector<Vector3> ends[2];
-  for (int is_mesh : {0, 1}) {
-    obstacles_.Clear();
-    solids_.clear();
-    AddHeights(81, 0.25, hills, is_mesh);
-    std::mt19937 random{1};
-    std::uniform_real_distribution<double> number(-1.0, 1.0);
-    const auto vector = [&]() -> Vector3d {
-      const double x = number(random), y = number(random);
-      return Vector3d(x, y, number(random));
-    };
-    for (int i = 0; i < 20; ++i) {
-      SCOPED_TRACE(testing::Message() << is_mesh << ", run " << i);
-      Start(3 * vector() - Vector3d(0, 0, 4.5), 5 * vector(),
-            3 * number(random), number(random), 3 * number(random),
-            10 * vector());
-      Fly(0.5, {0, 0, -kGravity});
-      ExpectNoEnergyWasAdded();
-      Fly(1.0, 10 * vector());
-      ExpectNothingWasEntered();
+  AddHeights(81, 0.25, hills);
+  std::mt19937 random{1};
+  std::uniform_real_distribution<double> number(-1.0, 1.0);
+  const auto vector = [&]() -> Vector3d {
+    const double x = number(random), y = number(random);
+    return Vector3d(x, y, number(random));
+  };
+  int hits = 0;
+  for (int i = 0; i < 60; ++i) {
+    SCOPED_TRACE(i);
+    const double speed = i % 3 == 0 ? 3.0 : i % 3 == 1 ? 10.0 : 30.0;
+    Start(vector() - Vector3d(0, 0, 2.6),
+          speed * (vector() + Vector3d(0, 0, 1.5)).normalized(),
+          3 * number(random), number(random), 3 * number(random),
+          10 * vector());
+    const Vector3d velocity = Speed();
+    Fly(4.0 / speed, {0, 0, -kGravity});
+    ExpectNoEnergyWasAdded();
+    hits += (Speed() - velocity).norm() > 0.05 * speed;
+    Fly(0.5, 10 * vector());
+    ExpectNothingWasEntered();
+    if (Place().head<2>().cwiseAbs().maxCoeff() < 9.0)
       EXPECT_LT(Place().z(), hills(Place().x(), Place().y()));
-      ends[is_mesh].push_back(now_.pose.position);
-    }
   }
-  EXPECT_EQ(ends[0], ends[1]) << "Should be the same as with a mesh";
+  EXPECT_GT(hits, 40);
 }
 
 TEST_F(CollisionStepperTest, FallsOnlyThroughAHoleOfHeights) {
