@@ -99,10 +99,10 @@ class FastPhysicsBody : public BasePhysicsBody {
 
   Robot sim_robot_;
 
-  bool is_grounded_;
-  Vector3 env_gravity_;
-  float env_air_density_;
-  Vector3 env_wind_velocity_;
+  bool is_grounded_ = false;
+  Vector3 env_gravity_ = Vector3::Zero();
+  float env_air_density_ = 0.0f;
+  Vector3 env_wind_velocity_ = Vector3::Zero();
   Vector3 ext_force_ = Vector3::Zero();
   std::vector<DragFace> drag_faces_;
   std::vector<std::reference_wrapper<const Link>> lift_drag_links_;

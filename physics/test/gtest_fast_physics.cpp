@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <memory>
+#include <new>
 #include <utility>
 #include <vector>
 
@@ -286,6 +288,19 @@ TEST(FastPhysicsBody, CalculateInertia) {
       EXPECT_FLOAT_EQ(inertia(2, 1), 0.0);
     }
   }
+}
+
+// Until it knows the environment, there is no gravity and no wind. Without
+// start values these would be whatever was in the memory before.
+TEST(FastPhysicsBody, BeginsWithoutAnEnvironment) {
+  using Body = projectairsim::TestFastPhysicsBody;
+  alignas(Body) unsigned char memory[sizeof(Body)];
+  std::fill(std::begin(memory), std::end(memory), 0x55);
+  auto body = new (memory) Body();
+  EXPECT_EQ(body->GetEnvGravity(), projectairsim::Vector3::Zero());
+  EXPECT_EQ(body->GetEnvAirDensity(), 0.0f);
+  EXPECT_EQ(body->GetEnvWindVelocity(), projectairsim::Vector3::Zero());
+  body->~Body();
 }
 
 TEST(FastPhysicsBody, MassIncludesAllLinks) {
