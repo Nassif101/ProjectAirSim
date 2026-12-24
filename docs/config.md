@@ -80,7 +80,7 @@ An example robot config looks like:
 ]
 ```
 
-When multiple files are specified, they are loaded in order and merged together, with later files overriding properties from earlier files. This allows you to build configurations from reusable components without duplicating entire configuration files.
+When multiple files are specified, they are loaded in order and merged together, with later files overriding properties from earlier files. Items in lists are matched by their `name` (links, actuators) or their `id` (joints, sensors), and an item without a match is added. So a small file with only the changed settings is enough, for example `{"sensors": [{"id": "GPS", "enabled": true}]}`. This allows you to build configurations from reusable components without duplicating entire configuration files.
 
 For more detailed info, see **[Robot Configuration Settings](config_robot.md)**.
 

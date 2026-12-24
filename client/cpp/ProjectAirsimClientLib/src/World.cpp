@@ -1694,8 +1694,9 @@ Status World::Impl::MakeAbsoluteSimConfigPath(
 }
 
 // Combines two configs in the same way as the Python client: objects are
-// combined, and so are items with the same name in lists. Other list items are
-// added, and any other value replaces the earlier one.
+// combined, and so are items in lists with the same name or, if they have none,
+// the same ID. Other list items are added, and any other value replaces the
+// earlier one.
 void World::Impl::MergeConfig(const json& json_from, json* pjson_into) {
   for (auto& [key, json_value] : json_from.items()) {
     json& json_target = (*pjson_into)[key];
@@ -1705,13 +1706,13 @@ void World::Impl::MergeConfig(const json& json_from, json* pjson_into) {
       MergeConfig(json_value, &json_target);
     } else if (json_value.is_array() && json_target.is_array()) {
       for (auto& json_item : json_value) {
-        auto it = std::find_if(
-            json_target.begin(), json_target.end(),
-            [&json_item](const json& json_other) {
-              return (json_item.is_object() && json_item.contains("name") &&
-                      json_other.is_object() && json_other.contains("name") &&
-                      (json_other["name"] == json_item["name"]));
-            });
+        const char* key = json_item.contains("name") ? "name" : "id";
+        auto it = std::find_if(json_target.begin(), json_target.end(),
+                               [&json_item, key](const json& json_other) {
+                                 return (json_item.contains(key) &&
+                                         json_other.contains(key) &&
+                                         (json_other[key] == json_item[key]));
+                               });
 
         if (it != json_target.end())
           MergeConfig(json_item, &*it);

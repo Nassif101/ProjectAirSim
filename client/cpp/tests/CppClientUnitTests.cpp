@@ -1736,7 +1736,7 @@ bool TestWorldCombinesConfigFiles() {
       {"name": "Prop"}
     ],
     "controller": {"id": "Simple", "settings": {"gains": [1, 2]}},
-    "sensors": [{"id": "IMU1"}]
+    "sensors": [{"id": "IMU1", "enabled": false}]
   })");
   write("camera.jsonc", R"({
     "links": [{"name": "Frame", "inertial": {"mass": 1.5}}, {"name": "Arm"}],
@@ -1744,7 +1744,8 @@ bool TestWorldCombinesConfigFiles() {
   })");
   write("control.jsonc", R"({
     "physics-type": "non-physics",
-    "controller": {"settings": {"gains": [3], "precise": true}, "port": 5}
+    "controller": {"settings": {"gains": [3], "precise": true}, "port": 5},
+    "sensors": [{"id": "IMU1", "enabled": true}]
   })");
   write("car.jsonc", R"({"links": [{"name": "Body"}], "script": {"loop": 1}})");
   write("route.jsonc", R"({"script": {"route": "North"}})");
@@ -1790,7 +1791,7 @@ bool TestWorldCombinesConfigFiles() {
       "port": 5,
       "settings": {"gains": [1, 2, 3], "precise": true}
     },
-    "sensors": [{"id": "IMU1"}, {"id": "Camera1"}]
+    "sensors": [{"id": "IMU1", "enabled": true}, {"id": "Camera1"}]
   })");
   const json expected_actor = json::parse(R"({
     "links": [{"name": "Body"}],

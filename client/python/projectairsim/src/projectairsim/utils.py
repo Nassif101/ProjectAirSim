@@ -569,20 +569,25 @@ def merge_dicts(d1, d2):
     return d1
 
 def merge_lists(l1, l2):
-    """Merges two lists of dictionaries, matching elements by the 'name' key if present"""
+    """Merges two lists, matching dictionaries by their 'name' or, if they have none, by their 'id'"""
     result = l1[:]
     for item2 in l2:
-        if isinstance(item2, dict) and "name" in item2:
-            # Try to find the corresponding item in l1 based on 'name'
-            matching_item = next((item1 for item1 in result if item1.get("name") == item2["name"]), None)
-            if matching_item:
-                # Merge the dictionaries
-                merge_dicts(matching_item, item2)
-            else:
-                # If no match, append the item from l2
-                result.append(item2)
+        matching_item = None
+        if isinstance(item2, dict):
+            key = "name" if "name" in item2 else "id"
+            matching_item = next(
+                (
+                    item1
+                    for item1 in result
+                    if key in item2
+                    and isinstance(item1, dict)
+                    and item1.get(key) == item2[key]
+                ),
+                None,
+            )
+        if matching_item:
+            merge_dicts(matching_item, item2)
         else:
-            # If it's not a dictionary or doesn't have a 'name', just append it
             result.append(item2)
     return result
 
