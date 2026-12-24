@@ -225,8 +225,17 @@ namespace UnityProjectAirSim.World
         private static bool CanBeHit(Entry entry)
         {
             return !entry.IsLeaving && !entry.Collider.isTrigger &&
-                   !Physics.GetIgnoreLayerCollision(RobotLayer, entry.Object.layer) &&
+                   IsForRobots(entry.Collider, entry.Object.layer) &&
                    entry.Collider.GetComponentInParent<UnityRobot>(true) == null;
+        }
+
+        // A collider can make exceptions from what the project says about its layer
+        private static bool IsForRobots(Collider collider, int layer)
+        {
+            const int robots = 1 << RobotLayer;
+            if ((collider.excludeLayers & robots) != 0) return false;
+            return (collider.includeLayers & robots) != 0 ||
+                   !Physics.GetIgnoreLayerCollision(RobotLayer, layer);
         }
 
         private static void Forget(Entry entry)
