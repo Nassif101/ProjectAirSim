@@ -24,6 +24,7 @@ const std::regex vector3_regex("^([^\\s]+)\\s+([^\\s]+)\\s+([^\\s]+)$");
 const std::regex vector4_regex(
     "^([^\\s]+)\\s+([^\\s]+)\\s+([^\\s]+)\\s+([^\\s]+)$");
 
+static std::array<std::string, 3> SplitVector3(const std::string& string);
 static Vector3 ParseVector3(const std::string& string);
 static Vector4 ParseVector4(const std::string& string);
 
@@ -104,14 +105,16 @@ Transform JsonUtils::GetTransform(const json& data_json, const std::string& key,
 
   Vector3 translation;
   if (HasKey(value, Constant::Config::geo_point)) {
-    // Convert lat/lon to NED
-    auto geo_point = GetVector3(value, Constant::Config::geo_point);
+    // Convert lat/lon to NED. In single precision, they would be off by up to
+    // half a metre.
+    const auto geo_point =
+        SplitVector3(GetString(value, Constant::Config::geo_point, "0 0 0"));
     auto geoConv = projectairsim::GeodeticConverter(home_geo_point.latitude,
                                                     home_geo_point.longitude,
                                                     home_geo_point.altitude);
     double n, e, d;
-    geoConv.geodetic2Ned(geo_point.x(), geo_point.y(), geo_point.z(), &n, &e,
-                         &d);
+    geoConv.geodetic2Ned(std::stod(geo_point[0]), std::stod(geo_point[1]),
+                         std::stof(geo_point[2]), &n, &e, &d);
     translation = Vector3(n, e, d);
   } else {
     translation = GetVector3(value, Constant::Config::translation);
@@ -150,17 +153,18 @@ bool JsonUtils::HasKey(const json& data_json, const std::string& key) {
   return data_json.count(key) == 1;
 }
 
-Vector3 ParseVector3(const std::string& string) {
+std::array<std::string, 3> SplitVector3(const std::string& string) {
   std::match_results<std::string::const_iterator> match_result;
   if (!std::regex_search(string, match_result, vector3_regex)) {
     throw Error("Invalid vector3");
   }
 
-  auto x = std::stof(match_result[1]);
-  auto y = std::stof(match_result[2]);
-  auto z = std::stof(match_result[3]);
+  return {match_result[1], match_result[2], match_result[3]};
+}
 
-  return {x, y, z};
+Vector3 ParseVector3(const std::string& string) {
+  const auto numbers = SplitVector3(string);
+  return {std::stof(numbers[0]), std::stof(numbers[1]), std::stof(numbers[2])};
 }
 
 Vector4 ParseVector4(const std::string& string) {
