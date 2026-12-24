@@ -1,9 +1,11 @@
 #include <ProjectAirsimClient/ProjectAirsimClient.h>
+
 #include <ProjectAirSimMessage/request_message.hpp>
 #include <ProjectAirSimMessage/response_message.hpp>
-
 #include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -13,9 +15,8 @@
 #include <thread>
 #include <vector>
 
-#include "msgpack.hpp"
-
 #include "FakeNNGI.h"
+#include "msgpack.hpp"
 #include "src/AsyncResultInternal.h"
 
 namespace asc = microsoft::projectairsim::client;
@@ -1716,6 +1717,99 @@ bool TestWorldAttachesThroughDiscoveryWithoutLoading() {
   env.client->Disconnect();
   return true;
 }
+// The parts of a robot or an actor can come from several files.
+bool TestWorldCombinesConfigFiles() {
+  TestEnvironment env;
+  if (!CreateWorld(&env)) return false;
+
+  const auto folder = std::filesystem::temp_directory_path() /
+                      "projectairsim_cpp_client_config_files";
+  std::filesystem::create_directories(folder);
+  auto write = [&folder](const std::string& name, const std::string& text) {
+    std::ofstream(folder / name) << text;
+  };
+  write("frame.jsonc", R"({
+    // The vehicle on its own
+    "physics-type": "fast-physics",
+    "links": [
+      {"name": "Frame", "inertial": {"mass": 1.0, "drag": 0.1}},
+      {"name": "Prop"}
+    ],
+    "controller": {"id": "Simple", "settings": {"gains": [1, 2]}},
+    "sensors": [{"id": "IMU1"}]
+  })");
+  write("camera.jsonc", R"({
+    "links": [{"name": "Frame", "inertial": {"mass": 1.5}}, {"name": "Arm"}],
+    "sensors": [{"id": "Camera1"}]
+  })");
+  write("control.jsonc", R"({
+    "physics-type": "non-physics",
+    "controller": {"settings": {"gains": [3], "precise": true}, "port": 5}
+  })");
+  write("car.jsonc", R"({"links": [{"name": "Body"}], "script": {"loop": 1}})");
+  write("route.jsonc", R"({"script": {"route": "North"}})");
+
+  // Loads a scene with this robot and returns what the client made of it
+  auto load = [&](const std::string& robot_config, json* scene) {
+    write("scene.jsonc", R"({
+      "id": "SceneUnit",
+      "actors": [
+        {"type": "robot", "name": "Drone1", "robot-config": )" +
+                             robot_config + R"(}],
+      "environment-actors": [
+        {"type": "env_actor", "name": "Car1",
+         "env-actor-config": ["car.jsonc", "route.jsonc"]}]
+    })");
+    // The client may cancel other requests before it asks for the scene
+    fake_nngi::PushServiceResponse(SuccessResponse(0, "SceneUnit"));
+    fake_nngi::PushServiceResponse(SuccessResponse(0, "SceneUnit"));
+    const asc::Status status = env.world->Initialize(
+        env.client, (folder / "scene.jsonc").string(), folder.string());
+    *scene = env.world->GetConfiguration();
+    return status;
+  };
+
+  json combined, single, missing;
+  const asc::Status combined_status =
+      load(R"(["frame.jsonc", "camera.jsonc", "control.jsonc"])", &combined);
+  const asc::Status single_status = load(R"("camera.jsonc")", &single);
+  const asc::Status missing_status =
+      load(R"(["frame.jsonc", "missing.jsonc"])", &missing);
+  std::filesystem::remove_all(folder);
+  env.client->Disconnect();
+
+  const json expected_robot = json::parse(R"({
+    "physics-type": "non-physics",
+    "links": [
+      {"name": "Frame", "inertial": {"mass": 1.5, "drag": 0.1}},
+      {"name": "Prop"},
+      {"name": "Arm"}
+    ],
+    "controller": {
+      "id": "Simple",
+      "port": 5,
+      "settings": {"gains": [1, 2, 3], "precise": true}
+    },
+    "sensors": [{"id": "IMU1"}, {"id": "Camera1"}]
+  })");
+  const json expected_actor = json::parse(R"({
+    "links": [{"name": "Body"}],
+    "script": {"loop": 1, "route": "North"}
+  })");
+  return Expect(combined_status == asc::Status::OK,
+                "World::Initialize should load a robot from several files") &&
+         Expect(combined["actors"][0]["robot-config"] == expected_robot,
+                "Later robot files should add to and change earlier ones") &&
+         Expect(combined["environment-actors"][0]["env-actor-config"] ==
+                    expected_actor,
+                "Later actor files should add to and change earlier ones") &&
+         Expect(single_status == asc::Status::OK &&
+                    single["actors"][0]["robot-config"]["links"].size() == 2,
+                "World::Initialize should load a robot from one file") &&
+         Expect(missing_status == asc::Status::NotFound,
+                "World::Initialize should notice a missing robot file");
+}
+
 bool TestStaticSensorActorAPIsUseExpectedServiceMethods() {
   TestEnvironment env;
   if (!CreateStaticSensorActor(&env)) return false;
@@ -1753,6 +1847,7 @@ int main() {
   failed += TestClientTopicAndLifecycleAPIsUseExpectedMessages() ? 0 : 1;
   failed += TestWorldAPIsUseExpectedServiceMethods() ? 0 : 1;
   failed += TestWorldAttachesThroughDiscoveryWithoutLoading() ? 0 : 1;
+  failed += TestWorldCombinesConfigFiles() ? 0 : 1;
   failed += TestDroneAPIsUseExpectedServiceMethods() ? 0 : 1;
   failed += TestRoverAPIsUseExpectedServiceMethods() ? 0 : 1;
   failed += TestWheeledVehicleAPIsUseExpectedServiceMethods() ? 0 : 1;
