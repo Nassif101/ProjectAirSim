@@ -1,6 +1,10 @@
 // Copyright (C) 2026 IAMAI CONSULTING CORP
 // MIT License. All rights reserved.
 
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
+
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -55,10 +59,10 @@ class Client {
   ~Client() { nng_close(socket_); }
 
   // Returns why the method failed, or nothing if it did not fail
-  std::string Ask(const std::string& method) {
+  std::string Ask(const std::string& method,
+                  const json& params = json::object()) {
     std::string request =
-        projectairsim::RequestMessage(1, method, json::object(), 1.0f)
-            .Serialize();
+        projectairsim::RequestMessage(1, method, params, 1.0f).Serialize();
     if (nng_send(socket_, request.data(), request.size(), 0) != 0)
       return "not sent";
     void* reply = nullptr;
@@ -176,3 +180,24 @@ TEST(ServiceManager, DoesNotWaitForTheRequestThatWaits) {
   EXPECT_TRUE(all_ended);
   services.Stop();
 }
+
+#ifndef _WIN32
+// A simulator runs for hours and gets up to a hundred requests per second.
+TEST(ServiceManager, ForgetsRequestsThatAreAnswered) {
+  const auto most_memory = [] {
+    rusage usage{};
+    getrusage(RUSAGE_SELF, &usage);
+    return usage.ru_maxrss;
+  };
+  auto services = MakeServices();
+  Register(services, "/ping", [] {});
+  services.Start();
+  Client client;
+  const json large = {{"text", std::string(1000000, 'a')}};
+  client.Ask("/ping", large);
+  const auto before = most_memory();
+  for (int i = 0; i < 300; ++i) client.Ask("/ping", large);
+  EXPECT_LT(most_memory(), 2 * before);
+  services.Stop();
+}
+#endif

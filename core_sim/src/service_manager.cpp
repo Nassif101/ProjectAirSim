@@ -539,6 +539,7 @@ void ServiceManager::Impl::RunJob(Job* job) {
         size_t request_len = nng_msg_len(request_nng_msg);
         request_buffer_str.resize(request_len);
         request_buffer_str.assign(request_buffer, request_len);
+        nng_msg_free(request_nng_msg);  // whoever receives it owns it
 
         if (request_len < 1)
           response = "Error: Got bad request message.";
