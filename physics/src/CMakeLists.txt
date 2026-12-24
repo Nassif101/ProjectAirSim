@@ -20,6 +20,7 @@ set(TARGET_NAME physics)
 add_library(
     ${TARGET_NAME}
     STATIC
+    contact_solver.cpp
     fast_physics.cpp
     unreal_physics.cpp
     physics_world.cpp

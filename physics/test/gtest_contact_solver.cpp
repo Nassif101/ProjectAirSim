@@ -1,0 +1,386 @@
+// Copyright (C) 2026 IAMAI CONSULTING CORP
+// MIT License. All rights reserved.
+
+#include <algorithm>
+#include <cmath>
+#include <random>
+#include <vector>
+
+#include "contact_solver.hpp"
+#include "gtest/gtest.h"
+
+namespace projectairsim = microsoft::projectairsim;
+
+using Matrix3 = Eigen::Matrix3d;
+using Rotation = Eigen::Quaterniond;
+using Vector = Eigen::Vector3d;
+
+// A body that flies freely or meets a flat obstacle with its corners
+class ContactSolver : public ::testing::Test {
+ protected:
+  void SetUp() override { SetBody(1.2, {0.012, 0.021, 0.034}); }
+
+  void SetBody(double mass, const Vector& inertia) {
+    mass_ = mass;
+    inertia_ = inertia.asDiagonal();
+  }
+
+  // Half of the length, width and height of the body
+  void SetSize(const Vector& half) {
+    corners_.clear();
+    for (double x : {-1.0, 1.0})
+      for (double y : {-1.0, 1.0})
+        for (double z : {-1.0, 1.0})
+          corners_.push_back(half.cwiseProduct(Vector(x, y, z)));
+  }
+
+  void Place(const Vector& position, const Rotation& attitude,
+             const Vector& speed, const Vector& turning) {
+    state_ = projectairsim::Kinematics();
+    state_.pose.position = position.cast<float>();
+    state_.pose.orientation = attitude.cast<float>();
+    state_.twist.linear = speed.cast<float>();
+    state_.twist.angular = turning.cast<float>();
+  }
+
+  // The step without obstacles, with a force in the directions of the world
+  projectairsim::Kinematics Free(const Vector& force) const {
+    const float half = 0.5f * static_cast<float>(kStep);
+    auto next = state_;
+    next.contact_accel.setZero();
+    next.accels.linear = (force / mass_).cast<float>();
+    next.twist.linear += half * (state_.accels.linear + next.accels.linear);
+    next.pose.position += static_cast<float>(kStep) *
+                          (state_.twist.linear + half * state_.accels.linear);
+    const Vector turn = Turning(state_) * kStep;
+    if (turn.norm() > 0) {
+      next.pose.orientation =
+          (Rotation(Eigen::AngleAxisd(turn.norm(), turn.normalized())) *
+           Attitude(state_))
+              .normalized()
+              .cast<float>();
+    }
+    return next;
+  }
+
+  bool Solve(std::vector<projectairsim::Contact>* contacts,
+             projectairsim::Kinematics* next) {
+    return projectairsim::SolveContacts(state_, static_cast<float>(1 / mass_),
+                                        inertia_.inverse().cast<float>(),
+                                        surface_, kStep, contacts, next);
+  }
+
+  // The corners that are closer to the obstacle than 5 cm
+  std::vector<projectairsim::Contact> Corners() const {
+    std::vector<projectairsim::Contact> contacts;
+    for (const auto& corner : corners_) {
+      projectairsim::Contact contact;
+      contact.arm = Attitude(state_) * corner;
+      contact.normal = normal_;
+      contact.gap = normal_.dot(Position(state_) + contact.arm - ground_);
+      contact.velocity = ground_speed_;
+      if (contact.gap < 0.05) contacts.push_back(contact);
+    }
+    return contacts;
+  }
+
+  double Gap() const {
+    double gap = 1e9;
+    for (const auto& corner : corners_)
+      gap = std::min(gap, normal_.dot(Position(state_) - ground_ +
+                                      Attitude(state_) * corner));
+    return gap;
+  }
+
+  void Fly(double seconds, const Vector& force) {
+    for (int i = 0; i < std::lround(seconds / kStep); ++i) {
+      auto next = Free(force);
+      auto contacts = Corners();
+      Solve(&contacts, &next);
+      const double jump = (Position(next) - Position(state_)).norm() -
+                          Speed(next).norm() * kStep;
+      state_ = next;
+      ground_ += ground_speed_ * kStep;
+      longest_jump_ = std::max(longest_jump_, jump);
+      deepest_ = std::max(deepest_, -Gap());
+    }
+  }
+
+  static Vector Position(const projectairsim::Kinematics& state) {
+    return state.pose.position.cast<double>();
+  }
+  static Rotation Attitude(const projectairsim::Kinematics& state) {
+    return state.pose.orientation.cast<double>().normalized();
+  }
+  static Vector Speed(const projectairsim::Kinematics& state) {
+    return state.twist.linear.cast<double>();
+  }
+  // In the directions of the world
+  static Vector Turning(const projectairsim::Kinematics& state) {
+    return Attitude(state) * state.twist.angular.cast<double>();
+  }
+  // Around the centre of gravity, in the directions of the world
+  Vector Spin(const projectairsim::Kinematics& state) const {
+    return Attitude(state) * (inertia_ * state.twist.angular.cast<double>());
+  }
+  double Energy(const projectairsim::Kinematics& state) const {
+    const Vector turning = state.twist.angular.cast<double>();
+    return 0.5 * mass_ * Speed(state).squaredNorm() +
+           0.5 * turning.dot(inertia_ * turning);
+  }
+  Vector Weight() const { return {0, 0, mass_ * kGravity}; }
+
+  // Of the place `arm` on the body
+  static Vector SpeedAt(const projectairsim::Kinematics& state,
+                        const Vector& arm) {
+    return Speed(state) + Turning(state).cross(arm);
+  }
+
+  static constexpr double kStep = 0.003;
+  static constexpr double kGravity = 9.81;
+
+  projectairsim::Kinematics state_;
+  double mass_ = 0;
+  Matrix3 inertia_;
+  std::vector<Vector> corners_;
+  Vector normal_ = -Vector::UnitZ();  // the ground, at a height of 0
+  Vector ground_ = Vector::Zero();    // a place on it
+  Vector ground_speed_ = Vector::Zero();
+  projectairsim::ContactSurface surface_;
+  double longest_jump_ = 0;  // what the speed does not explain in a step
+  double deepest_ = -1e9;
+};
+
+TEST_F(ContactSolver, LeavesAFreeStepAlone) {
+  SetSize({0.2, 0.2, 0.05});
+  const Rotation level = Rotation::Identity();
+  for (double height : {0.055, 0.08, 1.0}) {
+    SCOPED_TRACE(height);
+    Place({3, 2, -height}, level, {1, 0, 1}, {0.1, 0.2, 0.3});
+    auto next = Free(Weight());
+    const auto free = next;
+    auto contacts = Corners();
+    EXPECT_FALSE(Solve(&contacts, &next));
+    EXPECT_EQ(next.pose.position, free.pose.position);
+    EXPECT_EQ(next.pose.orientation.coeffs(), free.pose.orientation.coeffs());
+    EXPECT_EQ(next.twist.linear, free.twist.linear);
+    EXPECT_EQ(next.twist.angular, free.twist.angular);
+    EXPECT_EQ(next.accels.linear, free.accels.linear);
+    EXPECT_EQ(next.contact_accel, projectairsim::Vector3::Zero());
+  }
+}
+
+// What a hit does to the turning follows from two laws: the push changes the
+// momentum, and it has no lever around the place where it acts.
+TEST_F(ContactSolver, TurnsABodyThatIsHitOffItsCentre) {
+  const Rotation attitude(
+      Eigen::AngleAxisd(0.8, Vector(1, 2, -1).normalized()));
+  for (float friction : {0.0f, 0.4f, 5.0f}) {
+    SCOPED_TRACE(friction);
+    surface_.friction = friction;
+    Place({0, 0, -1}, attitude, {1, -2, 3}, {2, -1, 4});
+    projectairsim::Contact contact;
+    contact.arm = Vector(0.2, -0.1, 0.15);
+    contact.normal = Vector(0.3, -0.2, -1).normalized();
+    std::vector<projectairsim::Contact> contacts = {contact};
+    auto next = Free(Vector::Zero());
+    const auto free = next;
+    ASSERT_LT(SpeedAt(free, contact.arm).dot(contact.normal), -1);
+    EXPECT_TRUE(Solve(&contacts, &next));
+
+    const Vector push = contacts[0].impulse;
+    EXPECT_LT((mass_ * (Speed(next) - Speed(free)) - push).norm(), 1e-5);
+    // The body still has its attitude from the start when it is hit
+    const Vector change =
+        attitude *
+        (inertia_ * (next.twist.angular - free.twist.angular).cast<double>());
+    EXPECT_LT((change - contact.arm.cross(push)).norm(), 1e-5);
+
+    const double pressed = push.dot(contact.normal);
+    const double rubbed = (push - pressed * contact.normal).norm();
+    EXPECT_GT(pressed, 0);
+    EXPECT_LE(rubbed, friction * pressed + 1e-6);
+    const Vector after =
+        Speed(next) +
+        (attitude * next.twist.angular.cast<double>()).cross(contact.arm);
+    EXPECT_NEAR(after.dot(contact.normal), 0, 1e-5) << "Should stop there";
+    if (friction > 1) {
+      EXPECT_LT(after.norm(), 1e-5) << "Should not slide";
+    } else if (friction > 0) {
+      const Vector rub = push - pressed * contact.normal;
+      EXPECT_NEAR(rub.normalized().dot(after.normalized()), -1, 1e-5)
+          << "Friction should act against the slide";
+    }
+  }
+}
+
+TEST_F(ContactSolver, BouncesOffWhenItIsFast) {
+  SetSize({0.2, 0.2, 0.05});
+  surface_.restitution = 0.5f;
+  for (double speed : {0.1, 2.0}) {
+    SCOPED_TRACE(speed);
+    Place({0, 0, -0.05}, Rotation::Identity(), {0, 0, speed}, Vector::Zero());
+    Fly(kStep, Vector::Zero());
+    EXPECT_NEAR(Speed(state_).z(), speed > 1 ? -0.5 * speed : 0.0, 1e-5);
+  }
+}
+
+TEST_F(ContactSolver, DoesNotHoldABodyThatLeaves) {
+  SetSize({0.2, 0.2, 0.05});
+  surface_.friction = 1.0f;
+  surface_.restitution = 0.5f;
+  Place({0, 0, -0.03}, Rotation::Identity(), {1, 0, -3}, {0.1, 0, 0});
+  auto next = Free(Vector::Zero());
+  const auto free = next;
+  auto contacts = Corners();
+  Solve(&contacts, &next);
+  EXPECT_EQ(next.twist.linear, free.twist.linear);
+  EXPECT_EQ(next.twist.angular, free.twist.angular);
+}
+
+TEST_F(ContactSolver, ComesToRestOnTheGround) {
+  SetSize({0.2, 0.25, 0.05});
+  surface_.friction = 0.5f;
+  surface_.restitution = 0.1f;
+  Place({0, 0, -1},
+        Rotation(Eigen::AngleAxisd(0.4, Vector(1, 0.5, 0).normalized())),
+        {0.5, 0, 0}, {0.3, 0, 1});
+  Fly(4.0, Weight());
+  EXPECT_LT(deepest_, 0.002);
+  EXPECT_NEAR(Gap(), 0, 0.0011);
+  const auto rest = state_;
+  Fly(3.0, Weight());
+  EXPECT_EQ(state_.pose.position, rest.pose.position) << "Should not creep";
+  EXPECT_EQ(state_.pose.orientation.coeffs(), rest.pose.orientation.coeffs());
+  EXPECT_EQ(state_.twist.linear, projectairsim::Vector3::Zero());
+  EXPECT_EQ(state_.twist.angular, projectairsim::Vector3::Zero());
+}
+
+TEST_F(ContactSolver, SlidesLikeItsFrictionTells) {
+  SetSize({0.2, 0.2, 0.05});
+  surface_.friction = 0.5f;
+  // On flat ground until friction has stopped it
+  Place({0, 0, -0.05}, Rotation::Identity(), {1, 0, 0}, Vector::Zero());
+  Fly(1.0, Weight());
+  EXPECT_NEAR(Position(state_).x(), 1 / (2 * surface_.friction * kGravity),
+              0.003);
+  EXPECT_EQ(state_.twist.linear, projectairsim::Vector3::Zero());
+
+  // Down a slope only if that is steep enough: tan(26.6 degrees) is 0.5
+  for (double slope : {25.0, 28.0}) {
+    SCOPED_TRACE(slope);
+    const double angle = slope * M_PI / 180;
+    const Rotation tilt(Eigen::AngleAxisd(angle, Vector::UnitY()));
+    normal_ = tilt * -Vector::UnitZ();
+    Place(tilt * Vector(0, 0, -0.05), tilt, Vector::Zero(), Vector::Zero());
+    const Vector start = Position(state_);
+    Fly(1.0, Weight());
+    const double pull = kGravity * (std::sin(angle) - 0.5 * std::cos(angle));
+    EXPECT_NEAR((Position(state_) - start).norm(), std::max(0.0, 0.5 * pull),
+                0.003);
+  }
+}
+
+TEST_F(ContactSolver, LiftsOffWhenThrustExceedsTheWeight) {
+  SetSize({0.2, 0.2, 0.05});
+  surface_.friction = 0.5f;
+  Place({0, 0, -0.05}, Rotation::Identity(), Vector::Zero(), Vector::Zero());
+  Fly(1.0, Weight() * 0.0001);
+  EXPECT_NEAR(Position(state_).z(), -0.05, 1e-6);
+  Fly(3.0, -Weight() * 0.0001);
+  EXPECT_NEAR(Position(state_).z(), -0.05 - 0.5 * 0.0001 * kGravity * 9, 1e-4);
+}
+
+// The acceleration of the free step and what the obstacle adds to it
+TEST_F(ContactSolver, TellsHowTheSpeedReallyChanges) {
+  SetSize({0.2, 0.2, 0.05});
+  surface_.friction = 0.5f;
+  const auto check = [&](const Vector& force) {
+    const Vector before = Speed(state_);
+    Fly(kStep, force);
+    const Vector felt =
+        (state_.accels.linear + state_.contact_accel).cast<double>();
+    EXPECT_LT((felt - (Speed(state_) - before) / kStep).norm(), 1e-3);
+  };
+  Place({0, 0, -0.05}, Rotation::Identity(), {0, 0, 2}, Vector::Zero());
+  {
+    SCOPED_TRACE("Hits the ground");
+    check(Weight());
+    EXPECT_NEAR(state_.contact_accel.z(), -2 / kStep - kGravity, 0.01);
+  }
+  Fly(1.0, Weight());
+  EXPECT_EQ(state_.contact_accel, projectairsim::Vector3::Zero()) << "At rest";
+  EXPECT_EQ(state_.accels.linear, projectairsim::Vector3::Zero()) << "At rest";
+  EXPECT_EQ(state_.accels.angular, projectairsim::Vector3::Zero()) << "At rest";
+  {
+    SCOPED_TRACE("Something starts to push it over the ground");
+    const Vector push(mass_ * kGravity, 0, 0);
+    check(Weight() + push);
+    EXPECT_NEAR(state_.contact_accel.z(), -kGravity, 1e-3);
+    check(Weight() + push);
+    EXPECT_NEAR(state_.contact_accel.x(), -0.5 * kGravity, 1e-3);
+  }
+}
+
+TEST_F(ContactSolver, GetsOutGently) {
+  SetSize({0.2, 0.2, 0.05});
+  surface_.friction = 0.5f;
+  Place({0, 0, 0}, Rotation::Identity(), Vector::Zero(), Vector::Zero());
+  longest_jump_ = 0;
+  Fly(1.0, Weight());
+  EXPECT_NEAR(Gap(), 0, 0.0011);
+  EXPECT_LT(longest_jump_, 0.0031) << "Should not jump out";
+  EXPECT_EQ(state_.twist.linear, projectairsim::Vector3::Zero())
+      << "Should not be thrown out";
+}
+
+TEST_F(ContactSolver, MovesAlongWithAMovingObstacle) {
+  SetSize({0.2, 0.2, 0.05});
+  surface_.friction = 0.5f;
+  ground_speed_ = Vector(0.5, 0, -1);
+  Place({0, 0, -0.05}, Rotation::Identity(), Vector::Zero(), Vector::Zero());
+  Fly(1.0, Weight());
+  EXPECT_LT((Speed(state_) - ground_speed_).norm(), 1e-3);
+  EXPECT_LT(Turning(state_).norm(), 1e-3);
+  EXPECT_NEAR(Gap(), 0, 0.0011);
+}
+
+TEST_F(ContactSolver, NeverGivesEnergy) {
+  std::mt19937 random(5);
+  // From -1 to 1, the same on every computer
+  const auto any = [&] { return 2.0 * random() / random.max() - 1.0; };
+  const auto direction = [&] {
+    Vector v;
+    do {
+      const double x = any(), y = any(), z = any();
+      v = Vector(x, y, z);
+    } while (v.norm() > 1 || v.norm() < 0.1);
+    return Vector(v.normalized());
+  };
+  for (int i = 0; i < 3000; ++i) {
+    const double a = 0.6 + 0.4 * any(), b = 0.6 + 0.4 * any();
+    SetBody(std::pow(10.0, any()), {a, b, 0.3 * (a + b) + 0.3});
+    surface_.friction = static_cast<float>(1 + any());
+    const Vector place = direction(), axis = direction();
+    const Vector speed = 5 * direction(), turning = 5 * direction();
+    Place(place, Rotation(Eigen::AngleAxisd(3 * any(), axis)), speed, turning);
+    std::vector<projectairsim::Contact> contacts(1 + i % 5);
+    const Vector side = direction();
+    for (auto& contact : contacts) {
+      contact.arm = direction();
+      contact.normal = (side + 0.5 * direction()).normalized();
+    }
+    auto next = Free(Vector::Zero());
+    const double before = Energy(next);
+    Solve(&contacts, &next);
+    ASSERT_LE(Energy(next), before * (1 + 1e-5)) << "hit " << i;
+    for (const auto& contact : contacts) {
+      const double pressed = contact.impulse.dot(contact.normal);
+      const double rubbed = (contact.impulse - pressed * contact.normal).norm();
+      ASSERT_GE(pressed, -1e-9) << "Should never pull, hit " << i;
+      ASSERT_GE(SpeedAt(next, contact.arm).dot(contact.normal), -1e-3)
+          << "Should not go in, hit " << i;
+      ASSERT_LE(rubbed, surface_.friction * pressed + 1e-6) << "hit " << i;
+    }
+  }
+}

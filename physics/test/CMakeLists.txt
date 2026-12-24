@@ -22,6 +22,7 @@ add_executable(
     ${TARGET_NAME}
     EXCLUDE_FROM_ALL
     gtest_physics_world.cpp
+    gtest_contact_solver.cpp
     gtest_fast_physics.cpp
     gtest_unreal_physics.cpp
     gtest_matlab_physics.cpp
