@@ -630,6 +630,41 @@ TEST_F(CollisionStepperTest, NeverEntersAnythingInACrowd) {
   EXPECT_EQ(ends[0], ends[1]) << "Should be the same every time";
 }
 
+// The world moves its things whenever it draws, so at other steps in every run
+TEST_F(CollisionStepperTest, IsNotChangedByWhatMovesElsewhere) {
+  std::mt19937 random{4};
+  std::uniform_real_distribution<double> number(-1.0, 1.0);
+  AddGround();
+  for (int i = 0; i < 60; ++i) {
+    const Vector3d center(3 * number(random), 3 * number(random),
+                          -1 + number(random));
+    std::vector<Vector3d> points;
+    for (int k = 0; k < 6; ++k)
+      points.push_back(center + 0.5 * Vector3d(number(random), number(random),
+                                               number(random)));
+    Add(points, 0.0);
+  }
+  const int bird = obstacles_.Add("Bird", {{500, 0, -50}}, 1.0);
+
+  Kinematics undisturbed;
+  for (int steps_between : {0, 1, 7, 50}) {
+    SetVehicle({0.25, 0.25, 0.1}, 1.5);
+    Start({0, 0, -5}, {1, 0.5, 0}, 0.3, 0.2, 0.1, {3, 2, 1});
+    for (int i = 0; i < 1500; ++i) {
+      if (steps_between > 0 && i % steps_between == 0) {
+        Eigen::Affine3d place = Eigen::Affine3d::Identity();
+        place.translation().y() = i;
+        ASSERT_TRUE(obstacles_.Move(bird, place));
+      }
+      Step({3 * std::sin(0.01 * i), 3 * std::cos(0.013 * i), 0});
+    }
+    if (steps_between == 0) undisturbed = now_;
+    EXPECT_EQ(now_.pose.position, undisturbed.pose.position) << steps_between;
+    EXPECT_EQ(now_.twist.linear, undisturbed.twist.linear) << steps_between;
+    EXPECT_EQ(now_.twist.angular, undisturbed.twist.angular) << steps_between;
+  }
+}
+
 TEST_F(CollisionStepperTest, WorksForAllSizesAndSteps) {
   AddGround();
   AddBox({40, -90, -90}, {41, 90, 0});

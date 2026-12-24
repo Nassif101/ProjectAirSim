@@ -2,7 +2,9 @@
 // MIT License. All rights reserved.
 
 #include <atomic>
+#include <iterator>
 #include <limits>
+#include <map>
 #include <random>
 #include <thread>
 #include <vector>
@@ -222,6 +224,106 @@ TEST(Obstacles, RefusesWhatMakesNoSense) {
   EXPECT_LT(obstacles.Place("Unknown", -1, Eigen::Affine3d::Identity()), 0);
   EXPECT_TRUE(
       obstacles.Find({Vector3d(-9, -9, -9), Vector3d(9, 9, 9)}).empty());
+}
+
+TEST(Obstacles, CanMove) {
+  Obstacles obstacles;
+  const int mesh =
+      obstacles.AddMesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {0, 1, 2});
+  const Eigen::Affine3d origin = Eigen::Affine3d::Identity();
+  const int box = obstacles.Add("Box", BoxCorners({0, 0, 0}, {4, 2, 1}));
+  const int ball = obstacles.Add("Ball", {{0, 0, 0}}, 1.0, origin);
+  const int sail = obstacles.Place("Sail", mesh, origin);
+
+  // A quarter turn to the right brings the front to the right side
+  Eigen::Affine3d place = origin;
+  place.translate(Vector3d(100, 50, -10));
+  place.rotate(Eigen::AngleAxisd(0.5 * EIGEN_PI, Vector3d::UnitZ()));
+  for (int number : {box, ball, sail}) {
+    const int version = obstacles.GetVersion();
+    EXPECT_TRUE(obstacles.Move(number, place));
+    EXPECT_NE(obstacles.GetVersion(), version);
+  }
+  EXPECT_TRUE(
+      obstacles.Find({Vector3d(-9, -9, -9), Vector3d(9, 9, 9)}).empty());
+  const auto found =
+      obstacles.Find({Vector3d(90, 40, -20), Vector3d(110, 60, 0)});
+  ASSERT_EQ(Numbers(found), (std::vector<int>{box, ball, sail}));
+  EXPECT_NEAR(found[0].shape.FindLowest(Vector3d::UnitX()), 98, 1e-9);
+  EXPECT_NEAR(found[0].shape.FindHighest(Vector3d::UnitX()), 100, 1e-9);
+  EXPECT_NEAR(found[0].shape.FindHighest(Vector3d::UnitY()), 54, 1e-9);
+  EXPECT_NEAR(found[1].shape.points[0].x(), 100, 1e-9);
+  EXPECT_EQ(found[1].shape.radius, 1.0);
+  EXPECT_NEAR(found[2].shape.FindLowest(Vector3d::UnitX()), 99, 1e-9);
+  EXPECT_EQ(obstacles.GetName(box), "Box");
+
+  // It moves from where it was made, not from where it was
+  for (int i = 0; i < 3; ++i) EXPECT_TRUE(obstacles.Move(box, place));
+  EXPECT_NEAR(obstacles.Find({Vector3d(90, 40, -20), Vector3d(110, 60, 0)})[0]
+                  .shape.FindHighest(Vector3d::UnitY()),
+              54, 1e-9);
+}
+
+TEST(Obstacles, RefusesToMoveWhatMakesNoSense) {
+  Obstacles obstacles;
+  const int mesh =
+      obstacles.AddMesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {0, 1, 2});
+  const Eigen::Affine3d origin = Eigen::Affine3d::Identity();
+  const int box = obstacles.Add("Box", BoxCorners({0, 0, 0}, {1, 1, 1}));
+  const int sail = obstacles.Place("Sail", mesh, origin);
+  const int version = obstacles.GetVersion();
+
+  Eigen::Affine3d nowhere = origin, larger = origin, mirrored = origin;
+  nowhere.translation().x() = std::numeric_limits<double>::quiet_NaN();
+  larger.scale(2.0);
+  mirrored.scale(Vector3d(1, 1, -1));
+  EXPECT_FALSE(obstacles.Move(box, nowhere));
+  EXPECT_FALSE(obstacles.Move(sail, nowhere));
+  EXPECT_FALSE(obstacles.Move(mesh, origin));
+  EXPECT_FALSE(obstacles.Move(99, origin));
+  // The radius of a solid cannot be stretched
+  EXPECT_FALSE(obstacles.Move(box, larger));
+  EXPECT_FALSE(obstacles.Move(box, mirrored));
+  EXPECT_LT(obstacles.Add("Larger", {{0, 0, 0}}, 1.0, larger), 0);
+  EXPECT_EQ(obstacles.GetVersion(), version);
+
+  EXPECT_TRUE(obstacles.Move(sail, larger));
+  const auto found = obstacles.Find({Vector3d(-9, -9, -9), Vector3d(9, 9, 9)});
+  ASSERT_EQ(Numbers(found), (std::vector<int>{box, sail}));
+  EXPECT_NEAR(found[0].shape.FindHighest(Vector3d::UnitX()), 1, 1e-9);
+  EXPECT_NEAR(found[1].shape.FindHighest(Vector3d::UnitX()), 2, 1e-9);
+}
+
+TEST(Obstacles, FindsTheSameAfterManyChanges) {
+  std::mt19937 random{1};
+  Obstacles obstacles;
+  std::map<int, AlignedBox3d> made;   // where they were made
+  std::map<int, AlignedBox3d> boxes;  // where they are now
+  for (int i = 0; i < 6000; ++i) {
+    const int what = random() % 8;  // they get more at first, then fewer
+    if (made.empty() || what < (i < 4000 ? 3 : 1)) {
+      const AlignedBox3d box = RandomBox(&random, 10.0, 0.5);
+      const int number = obstacles.Add("Box", BoxCorners(box.min(), box.max()));
+      made[number] = boxes[number] = box;
+    } else {
+      const int number = std::next(made.begin(), random() % made.size())->first;
+      if (what < 4) {
+        obstacles.Remove(number);
+        made.erase(number);
+        boxes.erase(number);
+      } else {
+        Eigen::Affine3d place = Eigen::Affine3d::Identity();
+        place.translation() = RandomPoint(&random, 5.0);
+        ASSERT_TRUE(obstacles.Move(number, place));
+        boxes[number] = made[number].translated(place.translation());
+      }
+    }
+    const AlignedBox3d region = RandomBox(&random, 11.0, 2.0);
+    std::vector<int> all;
+    for (const auto& [other, box] : boxes)
+      if (region.intersects(box)) all.push_back(other);
+    if (i % 3 == 0) ASSERT_EQ(Numbers(obstacles.Find(region)), all);
+  }
 }
 
 // The game engine changes them while the simulator looks for contacts

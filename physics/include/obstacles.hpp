@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -31,10 +32,12 @@ struct ObstaclePiece {
 // world tells what there is. It may do so from another thread at any time.
 class Obstacles {
  public:
-  // Adds the solid around some points, made thicker by a radius. Returns its
-  // number, or -1 if that makes no sense.
+  // Adds the solid around some points, made thicker by a radius. The place can
+  // turn and shift it, but not stretch it. Returns its number, or -1 if that
+  // makes no sense.
   int Add(const std::string& name, const std::vector<Eigen::Vector3d>& points,
-          double radius = 0.0);
+          double radius = 0.0,
+          const Eigen::Affine3d& place = Eigen::Affine3d::Identity());
 
   // Adds triangles that `Place` can put into the world several times. They have
   // three numbers of points each. Returns the number of the mesh or -1.
@@ -43,6 +46,10 @@ class Obstacles {
 
   // Puts a mesh into the world. Returns the number of the obstacle or -1.
   int Place(const std::string& name, int mesh, const Eigen::Affine3d& place);
+
+  // Puts an obstacle somewhere else. It keeps its number. Returns false if it
+  // cannot be there and leaves it where it is.
+  bool Move(int obstacle, const Eigen::Affine3d& place);
 
   // A mesh goes together with the last obstacle that is made of it
   void Remove(int obstacle);
@@ -61,18 +68,24 @@ class Obstacles {
   struct Mesh {
     std::vector<Eigen::Vector3d> points;
     std::vector<int> triangles;
-    BoxTree tree;  // of the triangles
+    Eigen::AlignedBox3d box;  // around it
+    BoxTree tree;             // of the triangles
   };
 
   struct Obstacle {
     std::string name;
     Eigen::AlignedBox3d box;  // around it
-    ConvexShape shape;        // if it has no mesh
+    ConvexShape shape;        // if it has no mesh, seen from its place
     int mesh = -1;
-    Eigen::Affine3d place = Eigen::Affine3d::Identity();  // of the mesh
+    Eigen::Affine3d place = Eigen::Affine3d::Identity();
   };
 
+  bool SetPlace(const Eigen::Affine3d& place, Obstacle* obstacle) const;
+
   int Insert(const Obstacle& obstacle);
+
+  // The numbers of all whose boxes reach into the region
+  std::vector<int> FindNumbers(const Eigen::AlignedBox3d& region) const;
 
   void FindTriangles(int number, const Obstacle& obstacle,
                      const Eigen::AlignedBox3d& region,
@@ -84,10 +97,10 @@ class Obstacles {
   int next_number_ = 0;
   std::atomic<int> version_{0};
 
-  // Is made when somebody asks for the first time after a change
+  // Takes long to make, so this waits until many are new or have moved
   mutable BoxTree tree_;
-  mutable std::vector<int> tree_numbers_;  // which obstacles are in it
-  mutable int tree_version_ = 0;
+  mutable std::vector<int> tree_numbers_;  // which obstacles were put into it
+  mutable std::set<int> outside_;          // that are new or have moved since
 };
 
 }  // namespace projectairsim

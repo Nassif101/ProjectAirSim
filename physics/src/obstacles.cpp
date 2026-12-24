@@ -16,6 +16,7 @@ using Eigen::AlignedBox3d;
 using Eigen::Vector3d;
 
 constexpr double kHuge = 50.0;  // m
+constexpr size_t kFew = 32;     // obstacles that need no tree
 
 AlignedBox3d FindBox(const ConvexShape& shape) {
   AlignedBox3d box;
@@ -24,9 +25,20 @@ AlignedBox3d FindBox(const ConvexShape& shape) {
   return AlignedBox3d(box.min() - radius, box.max() + radius);
 }
 
+AlignedBox3d MoveBox(const AlignedBox3d& box, const Eigen::Affine3d& place) {
+  AlignedBox3d moved;
+  for (int i = 0; i < 8; ++i)
+    moved.extend(place * box.corner(static_cast<AlignedBox3d::CornerType>(i)));
+  return moved;
+}
+
 bool AreFinite(const std::vector<Vector3d>& points) {
   return std::all_of(points.begin(), points.end(),
                      [](const Vector3d& point) { return point.allFinite(); });
+}
+
+bool IsRotation(const Eigen::Matrix3d& matrix) {
+  return matrix.isUnitary(1e-3) && matrix.determinant() > 0.0;
 }
 
 // The corners of huge obstacles are so far away that contacts would lose the
@@ -43,14 +55,13 @@ ConvexShape TakePartNearby(const ConvexShape& shape,
 }  // namespace
 
 int Obstacles::Add(const std::string& name, const std::vector<Vector3d>& points,
-                   double radius) {
+                   double radius, const Eigen::Affine3d& place) {
   if (points.empty() || !AreFinite(points) || !(radius >= 0.0)) return -1;
   Obstacle obstacle;
   obstacle.name = name;
   obstacle.shape = MakeConvexShape(points, radius);
-  obstacle.box = FindBox(obstacle.shape);
   std::lock_guard<std::mutex> lock(mutex_);
-  return Insert(obstacle);
+  return SetPlace(place, &obstacle) ? Insert(obstacle) : -1;
 }
 
 int Obstacles::AddMesh(const std::vector<Vector3d>& points,
@@ -63,11 +74,14 @@ int Obstacles::AddMesh(const std::vector<Vector3d>& points,
       !AreFinite(points)) {
     return -1;
   }
+  AlignedBox3d all;
   std::vector<AlignedBox3d> boxes(triangles.size() / 3);
-  for (size_t i = 0; i < triangles.size(); ++i)
+  for (size_t i = 0; i < triangles.size(); ++i) {
+    all.extend(points[triangles[i]]);
     boxes[i / 3].extend(points[triangles[i]]);
-  auto mesh =
-      std::make_shared<const Mesh>(Mesh{points, triangles, BoxTree(boxes)});
+  }
+  auto mesh = std::make_shared<const Mesh>(
+      Mesh{points, triangles, all, BoxTree(boxes)});
   std::lock_guard<std::mutex> lock(mutex_);
   meshes_.emplace(next_number_, std::move(mesh));
   return next_number_++;
@@ -76,19 +90,42 @@ int Obstacles::AddMesh(const std::vector<Vector3d>& points,
 int Obstacles::Place(const std::string& name, int mesh,
                      const Eigen::Affine3d& place) {
   std::lock_guard<std::mutex> lock(mutex_);
-  const auto found = meshes_.find(mesh);
-  if (found == meshes_.end() || !place.matrix().allFinite()) return -1;
   Obstacle obstacle;
   obstacle.name = name;
   obstacle.mesh = mesh;
-  obstacle.place = place;
-  for (int point : found->second->triangles)
-    obstacle.box.extend(place * found->second->points[point]);
-  return Insert(obstacle);
+  return SetPlace(place, &obstacle) ? Insert(obstacle) : -1;
+}
+
+bool Obstacles::Move(int obstacle, const Eigen::Affine3d& place) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const auto found = obstacles_.find(obstacle);
+  if (found == obstacles_.end() || !SetPlace(place, &found->second))
+    return false;
+  outside_.insert(obstacle);
+  ++version_;
+  return true;
+}
+
+bool Obstacles::SetPlace(const Eigen::Affine3d& place,
+                         Obstacle* obstacle) const {
+  if (!place.matrix().allFinite()) return false;
+  const auto mesh = meshes_.find(obstacle->mesh);
+  if (mesh != meshes_.end()) {
+    obstacle->box = MoveBox(mesh->second->box, place);
+  } else {
+    if (obstacle->shape.points.empty() || !IsRotation(place.linear()))
+      return false;
+    ConvexShape moved;
+    MoveShape(obstacle->shape, place.linear(), place.translation(), &moved);
+    obstacle->box = FindBox(moved);
+  }
+  obstacle->place = place;
+  return true;
 }
 
 int Obstacles::Insert(const Obstacle& obstacle) {
   obstacles_.emplace(next_number_, obstacle);
+  outside_.insert(next_number_);
   ++version_;
   return next_number_++;
 }
@@ -99,6 +136,7 @@ void Obstacles::Remove(int obstacle) {
   if (found == obstacles_.end()) return;
   const int mesh = found->second.mesh;
   obstacles_.erase(found);
+  outside_.erase(obstacle);
   ++version_;
   const bool is_used =
       std::any_of(obstacles_.begin(), obstacles_.end(),
@@ -109,6 +147,7 @@ void Obstacles::Remove(int obstacle) {
 void Obstacles::Clear() {
   std::lock_guard<std::mutex> lock(mutex_);
   obstacles_.clear();
+  outside_.clear();
   meshes_.clear();
   ++version_;
 }
@@ -119,9 +158,8 @@ std::string Obstacles::GetName(int obstacle) const {
   return found == obstacles_.end() ? "" : found->second.name;
 }
 
-std::vector<ObstaclePiece> Obstacles::Find(const AlignedBox3d& region) const {
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (tree_version_ != version_) {
+std::vector<int> Obstacles::FindNumbers(const AlignedBox3d& region) const {
+  if (outside_.size() > kFew + obstacles_.size() / 16) {
     std::vector<AlignedBox3d> boxes;
     tree_numbers_.clear();
     for (const auto& [number, obstacle] : obstacles_) {
@@ -129,17 +167,33 @@ std::vector<ObstaclePiece> Obstacles::Find(const AlignedBox3d& region) const {
       boxes.push_back(obstacle.box);
     }
     tree_ = BoxTree(boxes);
-    tree_version_ = version_;
+    outside_.clear();
   }
 
-  std::vector<ObstaclePiece> found;
+  std::vector<int> numbers;
   for (int i : tree_.Find(region)) {
     const int number = tree_numbers_[i];
+    if (obstacles_.count(number) > 0 && outside_.count(number) == 0)
+      numbers.push_back(number);
+  }
+  for (int number : outside_)
+    if (region.intersects(obstacles_.at(number).box)) numbers.push_back(number);
+  std::sort(numbers.begin(), numbers.end());
+  return numbers;
+}
+
+std::vector<ObstaclePiece> Obstacles::Find(const AlignedBox3d& region) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  std::vector<ObstaclePiece> found;
+  for (int number : FindNumbers(region)) {
     const Obstacle& obstacle = obstacles_.at(number);
     if (obstacle.mesh >= 0) {
       FindTriangles(number, obstacle, region, &found);
     } else {
-      auto shape = TakePartNearby(obstacle.shape, region);
+      ConvexShape shape;
+      MoveShape(obstacle.shape, obstacle.place.linear(),
+                obstacle.place.translation(), &shape);
+      shape = TakePartNearby(shape, region);
       const bool is_ground = obstacle.box.sizes().head<2>().minCoeff() > kHuge;
       if (!shape.points.empty())
         found.push_back({number, 0, std::move(shape), is_ground});
