@@ -342,17 +342,17 @@ bool SolveContacts(const Kinematics& cur, float mass_inv,
   // Step 4 - Take the step
   Vector linear = scale.Linear(motion);
   Vector angular = scale.Angular(motion);
-  if (!obstacles_move && linear.norm() + reach * angular.norm() < kStill) {
+  const bool stands_still =
+      !obstacles_move && linear.norm() + reach * angular.norm() < kStill;
+  if (stands_still) {
     linear.setZero();
     angular.setZero();
-    next->accels = Accelerations::Zero();
   }
+  const Kinematics free_step = *next;
   next->twist.linear = linear.cast<float>();
   next->twist.angular = (rotation.transpose() * angular).cast<float>();
-  // The free flight takes the average of both accelerations
-  next->contact_accel =
-      ((linear - cur.twist.linear.cast<double>()) / dt).cast<float>() -
-      0.5f * (cur.accels.linear + next->accels.linear);
+  SetAccelsAfterContact(cur, free_step, inertia_inv, stands_still, dt_sec,
+                        next);
   next->pose.position = (cur.pose.position.cast<double>() +
                          (linear + scale.Linear(recovery)) * dt)
                             .cast<float>();
@@ -365,6 +365,29 @@ bool SolveContacts(const Kinematics& cur, float mass_inv,
                                  .cast<float>();
   }
   return true;
+}
+
+void SetAccelsAfterContact(const Kinematics& cur, const Kinematics& free,
+                           const Matrix3x3& inertia_inv, bool stands_still,
+                           TimeSec dt_sec, Kinematics* next) {
+  if (stands_still) {
+    next->accels = Accelerations::Zero();
+  } else {
+    next->accels = free.accels;
+    // A spin turns its own axis. That part belongs to the new spin now.
+    const Matrix3 inverse = inertia_inv.cast<double>();
+    const Matrix3 inertia = inverse.inverse();
+    const Vector before = free.twist.angular.cast<double>();
+    const Vector after = next->twist.angular.cast<double>();
+    next->accels.angular += (inverse * (before.cross(inertia * before) -
+                                        after.cross(inertia * after)))
+                                .cast<float>();
+  }
+  // The free flight takes the average of both accelerations
+  next->contact_accel =
+      ((next->twist.linear - cur.twist.linear).cast<double>() / dt_sec)
+          .cast<float>() -
+      0.5f * (cur.accels.linear + next->accels.linear);
 }
 
 }  // namespace projectairsim

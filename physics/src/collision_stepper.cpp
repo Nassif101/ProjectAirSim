@@ -73,11 +73,8 @@ bool CollisionStepper::Step(const Obstacles& obstacles,
   const bool stands_still = next->twist.linear.isZero(0.0f) &&
                             next->twist.angular.isZero(0.0f) &&
                             IsSamePose(cur.pose, next->pose);
-  next->accels = stands_still ? Accelerations::Zero() : free.accels;
-  next->contact_accel =
-      ((next->twist.linear - cur.twist.linear).cast<double>() / dt_sec)
-          .cast<float>() -
-      0.5f * (cur.accels.linear + next->accels.linear);
+  SetAccelsAfterContact(cur, free, body.GetInertiaInv(), stands_still, dt_sec,
+                        next);
   return true;
 }
 

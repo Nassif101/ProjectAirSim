@@ -219,6 +219,23 @@ TEST_F(CollisionStepperTest, LeavesAFreeFlightAsItIs) {
   }
 }
 
+// A body that spins turns its own axis, even without a torque
+TEST_F(CollisionStepperTest, TellsHowTheNewSpinTurns) {
+  AddGround();
+  const Vector3 inertia(0.012f, 0.021f, 0.034f);
+  body_.SetInertia(inertia.asDiagonal());
+  const auto accel = [&](const Vector3& spin) -> Vector3 {
+    return -spin.cross(inertia.cwiseProduct(spin)).cwiseQuotient(inertia);
+  };
+  Start({0, 0, -0.25}, {0, 0, 5}, 0.4, 0.3, 0.2, {2, -1, 4});
+  Kinematics next = now_;
+  next.pose.position += now_.twist.linear * 0.003f;
+  next.accels.angular = accel(now_.twist.angular);
+  ASSERT_TRUE(stepper_.Step(obstacles_, body_, now_, 0.003, &next));
+  ASSERT_GT((next.twist.angular - now_.twist.angular).norm(), 5.0f);
+  EXPECT_LT((next.accels.angular - accel(next.twist.angular)).norm(), 0.01f);
+}
+
 TEST_F(CollisionStepperTest, StopsAtAWallAndFliesAway) {
   AddBox({2, -50, -50}, {3, 50, 50});
   for (double speed : {0.5, 1.0, 3.0, 10.0, 30.0}) {

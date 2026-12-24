@@ -221,6 +221,27 @@ TEST_F(ContactSolver, TurnsABodyThatIsHitOffItsCentre) {
   }
 }
 
+// A body that spins turns its own axis, even without a torque
+TEST_F(ContactSolver, TellsHowTheNewSpinTurns) {
+  const Vector torque(0.1, -0.2, 0.05);
+  const auto accel = [&](const projectairsim::Kinematics& state) -> Vector {
+    const Vector spin = state.twist.angular.cast<double>();
+    return inertia_.inverse() * (torque - spin.cross(inertia_ * spin));
+  };
+  Place({0, 0, -1}, Rotation(Eigen::AngleAxisd(0.8, Vector::UnitY())),
+        {1, -2, 3}, {2, -1, 4});
+  projectairsim::Contact contact;
+  contact.arm = Vector(0.2, -0.1, 0.15);
+  contact.normal = -Vector::UnitZ();
+  std::vector<projectairsim::Contact> contacts = {contact};
+  auto next = Free(Vector::Zero());
+  next.accels.angular = accel(next).cast<float>();
+  const auto free = next;
+  ASSERT_TRUE(Solve(&contacts, &next));
+  ASSERT_GT((accel(next) - accel(free)).norm(), 5.0);
+  EXPECT_LT((next.accels.angular.cast<double>() - accel(next)).norm(), 1e-3);
+}
+
 TEST_F(ContactSolver, BouncesOffWhenItIsFast) {
   SetSize({0.2, 0.2, 0.05});
   surface_.restitution = 0.5f;
