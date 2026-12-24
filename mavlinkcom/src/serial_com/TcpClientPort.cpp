@@ -28,6 +28,7 @@ using namespace mavlink_utils;
 typedef int socklen_t;
 static bool socket_initialized_ = false;
 inline int GetSocketError() { return WSAGetLastError(); }
+#define MSG_NOSIGNAL 0  // Windows has no SIGPIPE
 #else
 
 // posix
@@ -235,7 +236,10 @@ class TcpClientPort::TcpSocketImpl {
 
   // write to the serial port
   int write(const uint8_t* ptr, int count) {
-    int hr = send(sock, reinterpret_cast<const char*>(ptr), count, 0);
+    // If the other side is gone, this has to fail instead of ending the whole
+    // program with SIGPIPE.
+    int hr =
+        send(sock, reinterpret_cast<const char*>(ptr), count, MSG_NOSIGNAL);
     if (hr == SOCKET_ERROR) {
       hr = checkerror();
       auto msg = Utils::stringf(

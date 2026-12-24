@@ -27,6 +27,32 @@ TEST(MavLinkSemaphore, StopsWaitingWhenTheTimeIsUp) {
   EXPECT_FALSE(waiting.get());
 }
 
+// PX4 can be stopped at any time. We only notice when we send something, and
+// this must not end the whole simulator, as writing to a broken pipe does.
+TEST(MavLinkConnection, ReportsThatTheOtherSideIsGone) {
+  constexpr int kPort = 14596;
+  auto px4 = std::async(std::launch::async, [] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    return MavLinkConnection::connectTcp("px4", "127.0.0.1", "127.0.0.1",
+                                         kPort);
+  });
+  const auto us = std::make_shared<MavLinkConnection>();
+  us->acceptTcp("us", "127.0.0.1", kPort);
+  px4.get()->close();
+
+  bool noticed = false;
+  for (int i = 0; i < 1000 && !noticed; ++i) {
+    try {
+      us->sendMessage(mavlinkcom::MavLinkHeartbeat());
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    } catch (const std::exception&) {
+      noticed = true;
+    }
+  }
+  EXPECT_TRUE(noticed);
+  us->close();
+}
+
 // PX4 in the simulator: we listen on a port, PX4 speaks first, and our commands
 // have to find their way back to it.
 TEST(MavLinkConnection, AnswersWhoeverSpokeFirst) {
@@ -78,7 +104,9 @@ class FakePx4 {
       got_reading_.post();
     });
   }
-  ~FakePx4() {
+  ~FakePx4() { Stop(); }
+
+  void Stop() {
     sensors_->close();
     control_->close();
   }
@@ -148,4 +176,41 @@ TEST(MavLinkApi, SendsNoMoreThanPx4CanStore) {
       (2000.0f / 32768);
   EXPECT_LT(turning, 32768.0f);
   EXPECT_GE(turning, 32736.0f);
+}
+
+// Whoever works on PX4 starts it again and again while the scene stays loaded.
+TEST(MavLinkApi, ServesAPx4ThatWasStartedAgain) {
+  auto clock = std::make_shared<ManualClock>();
+  projectairsim::SimClock::Get(clock);
+  auto robot = projectairsim::Scene::MakePathTestRobot(
+      "{}", "quadrotor-x", 0.055f, 1, 0, 0,
+      R"([{"id": "IMU", "type": "imu", "enabled": true,
+           "parent-link": "body"}])",
+      FakePx4::kSettings);
+  RobotFrames frames(robot);
+  robot.BeginUpdate();
+  projectairsim::MavLinkApi api(robot, &frames);
+  api.BeginUpdate();
+  const auto step = [&] {
+    clock->now += 3000000;
+    api.Update();
+  };
+  for (const char* start : {"first start", "second start"}) {
+    FakePx4 px4;
+    bool arrived = false;
+    for (int i = 0; i < 100 && !arrived; ++i) {
+      px4.SendHeartbeat();
+      step();
+      arrived = px4.WaitForReading(50);
+    }
+    EXPECT_TRUE(arrived) << start;
+    px4.Stop();
+    // Sending the next readings fails, then the simulator listens again.
+    for (int i = 0; i < 100; ++i) {
+      step();
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+  api.EndUpdate();
+  robot.EndUpdate();
 }
