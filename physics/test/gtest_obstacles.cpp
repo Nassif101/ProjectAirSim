@@ -390,7 +390,8 @@ TEST(Obstacles, CanChangeWhileSomebodyReads) {
     }
   });
   size_t most = 0;
-  for (int i = 0; i < 3000; ++i) {
+  // The other thread may need some time to start
+  for (int i = 0; i < 3000 || (most == 0 && i < 100000000); ++i) {
     const auto near = obstacles.Find({Vector3d(0, 0, 0), Vector3d(1, 1, 1)});
     most = std::max(most, near.size());
     for (const auto& piece : near) {
