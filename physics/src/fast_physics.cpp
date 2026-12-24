@@ -43,12 +43,14 @@ Vector3 CalcNextAngularVelocity(const Kinematics& cur_kin,
   const Vector3 ave_velocity = velocity + cur_kin.accels.angular * half_sec;
   const Vector3 without_spin = ave_velocity + inertia_inv * torque * half_sec;
 
+  // At least one correction, because a slight wobble is less than the tolerance
   Vector3 next = without_spin;
-  for (int i = 0; i < 5; ++i) {
+  for (int i = 0; i < 6; ++i) {
     const Vector3 momentum = inertia * next;
     const Vector3 error =
         next + inertia_inv * next.cross(momentum) * half_sec - without_spin;
-    if (error.squaredNorm() <= 1e-10f * next.squaredNorm()) return next;
+    if (i > 0 && error.squaredNorm() <= 1e-10f * next.squaredNorm())
+      return next;
 
     const Matrix3x3 slope =
         Matrix3x3::Identity() +
@@ -58,8 +60,8 @@ Vector3 CalcNextAngularVelocity(const Kinematics& cur_kin,
     next -= slope.inverse() * error;
   }
 
-  // The body turns too far in one step to solve this. So only make sure that it
-  // keeps its angular momentum.
+  // The body turns too far in one step to solve this. So only turn its angular
+  // momentum along, which keeps it well enough.
   const AngleAxis turn(ave_velocity.norm() * dt_sec, ave_velocity.normalized());
   return inertia_inv *
          (turn.inverse() * Vector3(inertia * velocity) + torque * dt_sec);
@@ -681,20 +683,20 @@ Kinematics FastPhysicsModel::CalcNextKinematicsNoCollision(
     // Apply change in angle to previous orientation
     kin_no_collision.pose.orientation = cur_kin.pose.orientation * angle_dt_q;
 
-    if (PhysicsUtils::HasNan(kin_no_collision.pose.position) ||
-        PhysicsUtils::HasNan(kin_no_collision.pose.orientation) ||
-        PhysicsUtils::HasNan(kin_no_collision.twist.linear) ||
-        PhysicsUtils::HasNan(kin_no_collision.twist.angular) ||
-        PhysicsUtils::HasNan(kin_no_collision.accels.linear) ||
-        PhysicsUtils::HasNan(kin_no_collision.accels.angular)) {
-      throw Error("NaN in kinematics.");
-    }
-
     // Re-normalize quaternion to avoid accumulating error
     kin_no_collision.pose.orientation.normalize();
   } else {
     // No change in orientation because angular velocity is zero
     kin_no_collision.pose.orientation = cur_kin.pose.orientation;
+  }
+
+  if (PhysicsUtils::HasNan(kin_no_collision.pose.position) ||
+      PhysicsUtils::HasNan(kin_no_collision.pose.orientation) ||
+      PhysicsUtils::HasNan(kin_no_collision.twist.linear) ||
+      PhysicsUtils::HasNan(kin_no_collision.twist.angular) ||
+      PhysicsUtils::HasNan(kin_no_collision.accels.linear) ||
+      PhysicsUtils::HasNan(kin_no_collision.accels.angular)) {
+    throw Error("NaN in kinematics.");
   }
 
   return kin_no_collision;

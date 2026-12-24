@@ -13,6 +13,7 @@
 
 #include "core_sim/actor.hpp"
 #include "core_sim/actor/robot.hpp"
+#include "core_sim/error.hpp"
 #include "core_sim/simulator.hpp"
 #include "core_sim/transforms/transform_utils.hpp"
 #include "fast_physics.hpp"
@@ -1079,8 +1080,7 @@ class FreeSpin : public ::testing::Test {
 
   void Spin(float speed, float dt_sec, float seconds) {
     kinematics_ = projectairsim::Kinematics();
-    kinematics_.twist.angular =
-        projectairsim::Vector3(1, -2, 2).normalized() * speed;
+    kinematics_.twist.angular = start_.normalized() * speed;
     // It has been turning before
     kinematics_.accels.angular =
         -inertia_.inverse() *
@@ -1113,6 +1113,7 @@ class FreeSpin : public ::testing::Test {
       std::make_shared<projectairsim::TestFastPhysicsBody>();
   projectairsim::FastPhysicsModel model_;
   projectairsim::Kinematics kinematics_;
+  projectairsim::Vector3 start_ = {1, -2, 2};  // axis of the spin
   projectairsim::Vector3 start_momentum_;
   float start_energy_ = 0.0f;
 };
@@ -1125,6 +1126,28 @@ TEST_F(FreeSpin, KeepsItsEnergyAndDirection) {
     EXPECT_NEAR((Momentum() - start_momentum_).norm() / start_momentum_.norm(),
                 0.0f, 0.02f);
   }
+}
+
+// A slight wobble goes round as fast as the mechanics of a free body tell
+TEST_F(FreeSpin, WobblesAsFastAsItShould) {
+  const projectairsim::Vector3 inertia = inertia_.diagonal();
+  const float yaw = 3.0f, wobble = 0.001f, seconds = 10.0f;
+  for (float dt_sec : {0.001f, 0.003f}) {
+    SCOPED_TRACE(dt_sec);
+    start_ = projectairsim::Vector3(wobble, 0, yaw);
+    Spin(start_.norm(), dt_sec, seconds);
+    const float rate = yaw * std::sqrt((inertia.z() - inertia.x()) *
+                                       (inertia.z() - inertia.y()) /
+                                       (inertia.x() * inertia.y()));
+    EXPECT_NEAR(kinematics_.twist.angular.x(),
+                wobble * std::cos(rate * seconds), 0.05f * wobble);
+  }
+}
+
+// Then nobody can tell how a torque turns it
+TEST_F(FreeSpin, NeedsAnInertia) {
+  body_->SetInertia(projectairsim::Vector3(0.0f, 0.017f, 0.032f).asDiagonal());
+  EXPECT_THROW(Spin(0.0f, 0.003f, 0.01f), projectairsim::Error);
 }
 
 // Such speeds make no sense, but they should not end the simulation either
