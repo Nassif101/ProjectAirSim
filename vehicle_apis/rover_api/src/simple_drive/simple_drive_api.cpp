@@ -251,6 +251,11 @@ bool SimpleDriveApi::Disarm(void) {
 
 bool SimpleDriveApi::CanArm(void) const { return true; }
 
+bool SimpleDriveApi::GetEstimatedKinematics(Kinematics* kinematics) const {
+  *kinematics = GetKinematicsEstimated();
+  return pvehicle_state_estimator_ != nullptr;
+}
+
 Kinematics SimpleDriveApi::GetKinematicsEstimated(void) const {
   if (pvehicle_state_estimator_ == nullptr) {
     return Kinematics::Zero();

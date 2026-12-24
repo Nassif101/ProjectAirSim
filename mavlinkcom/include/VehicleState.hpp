@@ -66,7 +66,7 @@ typedef struct _VehicleState {
         pos;  // in NEU (north, east, up) coordinates (positive Z goes upwards).
     Vector3 lin_vel;
     Vector3 acc;
-    uint64_t updated_on;
+    uint64_t updated_on = 0;
   } local_est;
 
   struct MocapState {

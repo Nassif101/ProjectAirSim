@@ -1469,8 +1469,10 @@ void Drone::Impl::SetRobotInfoTopics(void) {
   // than
   //  hard coding it.
 
-  const char* c_sz_robot_info_name[3] = {
+  const char* c_sz_robot_info_name[] = {
       "actual_pose",
+      "actual_kinematics",
+      "estimated_kinematics",
       "collision_info",
       "rotor_info",
   };

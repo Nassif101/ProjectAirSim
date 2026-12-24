@@ -52,6 +52,7 @@ class MavLinkApi : public VTOLFWApiBase {
   void EndUpdate() override;
   void Reset() override;
   void SetKinematics(const Kinematics* kinematics) override;
+  bool GetEstimatedKinematics(Kinematics* kinematics) const override;
   void Update() override;
   int GetControlSignalIndex(const std::string& actuator_id) override;
   void GetControlSignalSnapshot(std::vector<float>& control_signals) override;

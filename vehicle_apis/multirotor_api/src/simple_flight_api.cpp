@@ -485,6 +485,11 @@ void SimpleFlightApi::SetControllerGains(uint8_t controller_type,
   }
 }
 
+bool SimpleFlightApi::GetEstimatedKinematics(Kinematics* kinematics) const {
+  *kinematics = GetKinematicsEstimated();
+  return true;
+}
+
 Kinematics SimpleFlightApi::GetKinematicsEstimated() const {
   return AirSimSimpleFlightCommon::ToKinematicsState3r(
       firmware_->OffboardApi().GetStateEstimator().GetKinematicsEstimated());
