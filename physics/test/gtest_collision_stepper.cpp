@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <random>
 #include <set>
@@ -72,6 +73,39 @@ class CollisionStepperTest : public ::testing::Test {
   }
 
   int AddGround() { return AddBox({-2e4, -2e4, 0}, {2e4, 2e4, 10}); }
+
+  // Square cells around the origin, as heights or as a mesh of the same
+  // triangles. `depth` gives how deep they are at a place.
+  int AddHeights(int count, double step,
+                 const std::function<double(double, double)>& depth,
+                 bool is_mesh = false) {
+    HeightField field;
+    field.place = Eigen::Vector2d::Constant(-0.5 * step * (count - 1));
+    field.step = Eigen::Vector2d::Constant(step);
+    field.count_x = field.count_y = count;
+    std::vector<Vector3d> points;
+    for (int i = 0; i < count * count; ++i) {
+      const double x = field.place.x() + step * (i / count);
+      const double y = field.place.y() + step * (i % count);
+      field.depths.push_back(static_cast<float>(depth(x, y)));
+      points.emplace_back(x, y, field.depths.back());
+    }
+    std::vector<int> triangles;
+    for (int i = 0; i < count * (count - 1); ++i) {
+      if (i % count == count - 1) continue;
+      for (int corner : {i, i + 1, i + count + 1, i, i + count + 1, i + count})
+        triangles.push_back(corner);
+    }
+    for (size_t i = 0; i < triangles.size(); i += 3) {
+      const Vector3d &a = points[triangles[i]], &b = points[triangles[i + 1]],
+                     &c = points[triangles[i + 2]];
+      if (!(a + b + c).allFinite()) continue;
+      AddSolid(MakeTriangle(a, b, c));
+    }
+    if (!is_mesh) return obstacles_.AddHeightField("Heights", field);
+    return obstacles_.Place("Mesh", obstacles_.AddMesh(points, triangles),
+                            Eigen::Affine3d::Identity());
+  }
 
   void Start(const Vector3d& position,
              const Vector3d& velocity = Vector3d::Zero(), double roll = 0.0,
@@ -144,15 +178,19 @@ class CollisionStepperTest : public ::testing::Test {
     const Eigen::Matrix3d inertia = body_.GetInertia().cast<double>();
     return -inertia.inverse() * spin.cross(inertia * spin);
   }
-  // Between the vehicle and the nearest obstacle, 0 if it is in one
+  // Between the vehicle and the nearest obstacle, 0 if it is in one. Very large
+  // if nothing is near.
   double Room() {
     ConvexShape placed;
     MoveShape(
         shape_,
         now_.pose.orientation.cast<double>().normalized().toRotationMatrix(),
         Place(), &placed);
-    const Eigen::AlignedBox3d around(Place() - Vector3d::Constant(15),
-                                     Place() + Vector3d::Constant(15));
+    double reach = 0.5;
+    for (const auto& point : shape_.points)
+      reach = std::max(reach, 0.5 + point.norm());
+    const Eigen::AlignedBox3d around(Place() - Vector3d::Constant(reach),
+                                     Place() + Vector3d::Constant(reach));
     double least = 1e9;
     for (auto& solid : solids_) {
       if (!solid.box.intersects(around)) continue;
@@ -376,6 +414,39 @@ TEST_F(CollisionStepperTest, RestsOnASlopeUntilItIsTooSteep) {
   }
 }
 
+TEST_F(CollisionStepperTest, StandsOnASlopeOfHeights) {
+  for (double step : {0.25, 1.0}) {
+    for (double heading : {0.0, 0.6, 2.4}) {
+      for (double slope : {0.0, 0.3, 0.49, 0.51}) {
+        SCOPED_TRACE(testing::Message() << "cells of " << step << " m, "
+                                        << slope << " down to " << heading);
+        obstacles_.Clear();
+        solids_.clear();
+        const Vector3d down(std::cos(heading), std::sin(heading), 0);
+        const int ground = AddHeights(41, step, [&](double x, double y) {
+          return slope * down.dot(Vector3d(x, y, 0));
+        });
+        const double steepness = std::atan(slope);
+        Start({0.0, 0.0, -0.101 / std::cos(steepness)}, Vector3d::Zero(), 0.0,
+              -steepness, heading);
+        Fly(2.0);
+        ExpectNothingWasEntered();
+        if (slope < 0.5) {
+          EXPECT_TRUE(StandsStill());
+          EXPECT_LT(Place().norm(), 0.2);
+          ASSERT_EQ(stepper_.GetTouches().size(), 1u);
+          EXPECT_EQ(stepper_.GetTouches()[0].obstacle, ground);
+        } else {
+          EXPECT_NEAR(
+              Speed().norm(),
+              2 * kGravity * (std::sin(steepness) - 0.5 * std::cos(steepness)),
+              0.01);
+        }
+      }
+    }
+  }
+}
+
 // It may stand slightly higher than usual, for example because it leans on
 // something. That must not make it fall and stop all the time.
 TEST_F(CollisionStepperTest, StandsStillAtAnyHeightOfTheSkin) {
@@ -399,10 +470,12 @@ TEST_F(CollisionStepperTest, SlidesOverTilesWithoutAStumble) {
   body_.SetFriction(0.0f);
   std::mt19937 random{1};
   std::uniform_real_distribution<double> number(0.0, 1.0);
-  for (int kind = 0; kind < 4; ++kind) {
+  for (int kind = 0; kind < 6; ++kind) {
     obstacles_.Clear();
     solids_.clear();
-    for (int x = -3; x < 9; ++x)
+    if (kind == 4) AddHeights(21, 1.0, [](double, double) { return 0.0; });
+    if (kind == 5) AddHeights(81, 0.25, [](double, double) { return 0.0; });
+    for (int x = -3; x < 9 && kind < 4; ++x)
       for (int y = -3; y < 9; ++y) {
         // equal ones, ones of different thickness, overlapping ones, triangles
         const double more = kind == 2 ? 0.1 * number(random) : 0.0;
@@ -628,6 +701,77 @@ TEST_F(CollisionStepperTest, NeverEntersAnythingInACrowd) {
   }
   EXPECT_GT(flights, 40);
   EXPECT_EQ(ends[0], ends[1]) << "Should be the same every time";
+}
+
+// The vehicle gets thrown at steep hills and pushed around on them
+TEST_F(CollisionStepperTest, StaysOnTheHillsOfHeights) {
+  const auto hills = [](double x, double y) {
+    return 0.8 * std::sin(1.3 * x) * std::cos(1.7 * y) + 0.3 * std::sin(5 * y);
+  };
+  std::vector<Vector3> ends[2];
+  for (int is_mesh : {0, 1}) {
+    obstacles_.Clear();
+    solids_.clear();
+    AddHeights(81, 0.25, hills, is_mesh);
+    std::mt19937 random{1};
+    std::uniform_real_distribution<double> number(-1.0, 1.0);
+    const auto vector = [&]() -> Vector3d {
+      const double x = number(random), y = number(random);
+      return Vector3d(x, y, number(random));
+    };
+    for (int i = 0; i < 20; ++i) {
+      SCOPED_TRACE(testing::Message() << is_mesh << ", run " << i);
+      Start(3 * vector() - Vector3d(0, 0, 4.5), 5 * vector(),
+            3 * number(random), number(random), 3 * number(random),
+            10 * vector());
+      Fly(0.5, {0, 0, -kGravity});
+      ExpectNoEnergyWasAdded();
+      Fly(1.0, 10 * vector());
+      ExpectNothingWasEntered();
+      EXPECT_LT(Place().z(), hills(Place().x(), Place().y()));
+      ends[is_mesh].push_back(now_.pose.position);
+    }
+  }
+  EXPECT_EQ(ends[0], ends[1]) << "Should be the same as with a mesh";
+}
+
+TEST_F(CollisionStepperTest, FallsOnlyThroughAHoleOfHeights) {
+  // The four cells around the height that is missing
+  AddHeights(21, 0.5, [](double x, double y) {
+    return x == 1.0 && y == 1.0 ? NAN : 0.0;
+  });
+  Start({1, 1, -1});
+  Fly(2.0);
+  EXPECT_GT(Place().z(), 5.0);
+  for (double x : {0.2, 0.4, 1.6, 1.8}) {
+    Start({x, 1, -1});
+    Fly(2.0);
+    EXPECT_TRUE(StandsStill());
+    EXPECT_NEAR(Place().z(), -0.1 - kSkin, 1e-3);
+  }
+  ExpectNothingWasEntered();
+}
+
+// For example because a scene says that it starts at a height of 0
+TEST_F(CollisionStepperTest, IsLiftedOutOfHeights) {
+  for (double slope : {0.0, 0.3, 1.0}) {
+    obstacles_.Clear();
+    solids_.clear();
+    body_.SetFriction(1.5f);
+    AddHeights(11, 1.0, [&](double x, double) { return slope * x; });
+    for (double depth : {-0.05, 0.0, 0.05, 0.09}) {
+      for (double x : {0.1, 0.5, 3.1}) {
+        SCOPED_TRACE(testing::Message()
+                     << slope << " steep, " << depth << " m deep at " << x);
+        Start({x, 0.2, slope * x + depth});
+        Fly(3.0);
+        EXPECT_TRUE(StandsStill());
+        EXPECT_GT(Room(), 1e-5);
+        EXPECT_LT(Place().z(), slope * Place().x()) << "Should be on top";
+        EXPECT_LT(std::abs(Place().x() - x), 0.5);
+      }
+    }
+  }
 }
 
 TEST_F(CollisionStepperTest, WorksForAllSizesAndSteps) {

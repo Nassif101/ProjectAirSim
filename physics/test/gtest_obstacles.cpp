@@ -1,8 +1,12 @@
 // Copyright (C) 2026 IAMAI CONSULTING CORP
 // MIT License. All rights reserved.
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <functional>
 #include <limits>
+#include <numeric>
 #include <random>
 #include <thread>
 #include <vector>
@@ -42,6 +46,53 @@ std::vector<int> Numbers(const std::vector<ObstaclePiece>& pieces) {
   std::vector<int> numbers;
   for (const auto& piece : pieces) numbers.push_back(piece.obstacle);
   return numbers;
+}
+
+// Hills with some heights that are missing and some cells that are holes
+HeightField MakeHills(std::mt19937* random, int count_x, int count_y) {
+  std::uniform_real_distribution<float> number(0.0f, 1.0f);
+  HeightField field;
+  field.place = Eigen::Vector2d(-3.25, 7.125);
+  field.step = Eigen::Vector2d(0.75, 0.25);  // no digits get lost
+  field.count_x = count_x;
+  field.count_y = count_y;
+  for (int i = 0; i < count_x * count_y; ++i) {
+    field.depths.push_back(number(*random) < 0.02f ? NAN : number(*random));
+  }
+  for (int i = 0; i < (count_x - 1) * (count_y - 1); ++i)
+    field.holes.push_back(number(*random) < 0.05f);
+  return field;
+}
+
+Vector3d GetPlace(const HeightField& field, int x, int y) {
+  return Vector3d(field.place.x() + x * field.step.x(),
+                  field.place.y() + y * field.step.y(),
+                  field.depths[x * field.count_y + y]);
+}
+
+bool IsHole(const HeightField& field, int x, int y) {
+  return (!field.holes.empty() && field.holes[x * (field.count_y - 1) + y]) ||
+         std::isnan(field.depths[x * field.count_y + y]) ||
+         std::isnan(field.depths[x * field.count_y + y + 1]) ||
+         std::isnan(field.depths[(x + 1) * field.count_y + y]) ||
+         std::isnan(field.depths[(x + 1) * field.count_y + y + 1]);
+}
+
+// Some of them end exactly where cells do
+std::vector<AlignedBox3d> MakeRegions(std::mt19937* random,
+                                      const HeightField& field) {
+  std::vector<AlignedBox3d> regions;
+  Vector3d center = GetPlace(field, field.count_x / 2, field.count_y / 2);
+  center.z() = 0.5;
+  for (int i = 0; i < 300; ++i) {
+    AlignedBox3d region = RandomBox(random, i % 2 ? 1.0 : 12.0, 1.5);
+    region.translate(center);
+    if (i % 3 == 0) region.min().head<2>() = GetPlace(field, 9, 8).head<2>();
+    if (i % 5 == 0) region.max().head<2>() = GetPlace(field, 11, 9).head<2>();
+    if (i % 7 == 0) region.max().z() = region.min().z();
+    if (!region.isEmpty()) regions.push_back(region);
+  }
+  return regions;
 }
 
 }  // namespace
@@ -182,6 +233,120 @@ TEST(Obstacles, PlacesAMeshSeveralTimes) {
   EXPECT_GT(count, 500);
 }
 
+// A height field has the same triangles as a mesh, but without a list of them
+TEST(Obstacles, HaveTheSameTrianglesForHeightsAsForAMesh) {
+  std::mt19937 random{1};
+  const HeightField field = MakeHills(&random, 40, 60);
+  std::vector<Vector3d> points;
+  std::vector<int> triangles, parts;
+  for (int x = 0; x < 39; ++x)
+    for (int y = 0; y < 59; ++y) {
+      if (IsHole(field, x, y)) continue;
+      const int first = static_cast<int>(points.size());
+      points.push_back(GetPlace(field, x, y));
+      points.push_back(GetPlace(field, x, y + 1));
+      points.push_back(GetPlace(field, x + 1, y + 1));
+      points.push_back(GetPlace(field, x + 1, y));
+      for (int corner : {0, 1, 2, 0, 2, 3}) triangles.push_back(first + corner);
+      for (int k : {0, 1}) parts.push_back(2 * (59 * x + y) + k);
+    }
+  Obstacles heights, meshes;
+  const int number = heights.AddHeightField("Hills", field);
+  ASSERT_GE(number, 0);
+  meshes.Place("Hills", meshes.AddMesh(points, triangles),
+               Eigen::Affine3d::Identity());
+
+  const auto regions = MakeRegions(&random, field);
+  size_t count = 0;
+  for (const AlignedBox3d& region : regions) {
+    const auto found = heights.Find(region), same = meshes.Find(region);
+    ASSERT_EQ(found.size(), same.size());
+    for (size_t i = 0; i < found.size(); ++i) {
+      EXPECT_EQ(found[i].obstacle, number);
+      EXPECT_EQ(found[i].part, parts[same[i].part]);
+      EXPECT_EQ(found[i].shape.points, same[i].shape.points);
+      EXPECT_EQ(found[i].shape.faces.size(), 2u);
+      EXPECT_LT(found[i].shape.faces[0].normal.z(), 0.0) << "Should be the top";
+    }
+    count += found.size();
+  }
+  EXPECT_GT(count, 1000u);
+
+  // The answer does not depend on what somebody has asked before
+  std::vector<std::vector<int>> answers[2];
+  for (auto& answer : answers) {
+    answer.resize(regions.size());
+    std::vector<int> order(regions.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::shuffle(order.begin(), order.end(), random);
+    for (int i : order)
+      for (const auto& piece : heights.Find(regions[i]))
+        answer[i].push_back(piece.part);
+  }
+  EXPECT_EQ(answers[0], answers[1]);
+}
+
+// Also at the borders of cells whose places need more digits than there are
+TEST(Obstacles, FindTheSameHeightsAsLookingAtAll) {
+  std::mt19937 random{1};
+  std::uniform_real_distribution<double> number(0.1, 2.0);
+  for (int i = 0; i < 10; ++i) {
+    HeightField field = MakeHills(&random, 40, 60);
+    field.place = Eigen::Vector2d(1e4 * number(random), -1e3 * number(random));
+    field.step = Eigen::Vector2d(number(random), number(random));
+    Obstacles obstacles;
+    obstacles.AddHeightField("Hills", field);
+    const Vector3d far = Vector3d::Constant(1e6);
+    const auto all = obstacles.Find({-far, far});
+    for (const AlignedBox3d& region : MakeRegions(&random, field)) {
+      std::vector<int> parts, expected;
+      for (const auto& piece : obstacles.Find(region))
+        parts.push_back(piece.part);
+      for (const auto& piece : all) {
+        AlignedBox3d box;
+        for (const Vector3d& corner : piece.shape.points) box.extend(corner);
+        if (region.intersects(box)) expected.push_back(piece.part);
+      }
+      ASSERT_EQ(parts, expected);
+    }
+  }
+}
+
+TEST(Obstacles, HaveHolesInTheGround) {
+  HeightField field;
+  field.count_x = field.count_y = 5;
+  field.depths.assign(25, 2.0f);
+  Obstacles obstacles;
+  const AlignedBox3d all(Vector3d(-9, -9, -9), Vector3d(9, 9, 9));
+  const int whole = obstacles.AddHeightField("Whole", field);
+  EXPECT_EQ(obstacles.Find(all).size(), 32u);
+  obstacles.Remove(whole);
+
+  // One height that is not known leaves out the four cells around it
+  field.depths[2 * 5 + 1] = std::numeric_limits<float>::quiet_NaN();
+  const int unknown = obstacles.AddHeightField("Unknown", field);
+  EXPECT_EQ(obstacles.Find(all).size(), 24u);
+  const auto is_ground_at = [&](double x, double y) {
+    return !obstacles.Find({Vector3d(x, y, -9), Vector3d(x, y, 9)}).empty();
+  };
+  EXPECT_FALSE(is_ground_at(1.5, 0.5));
+  EXPECT_FALSE(is_ground_at(2.5, 1.5));
+  EXPECT_TRUE(is_ground_at(0.5, 0.5));
+  EXPECT_TRUE(is_ground_at(2.5, 2.5));
+  obstacles.Remove(unknown);
+
+  // A single cell can be a hole too
+  field.depths.assign(25, 2.0f);
+  field.holes.assign(16, false);
+  field.holes[3 * 4 + 1] = true;
+  obstacles.AddHeightField("Hole", field);
+  EXPECT_EQ(obstacles.Find(all).size(), 30u);
+  EXPECT_FALSE(is_ground_at(3.5, 1.5));
+  EXPECT_TRUE(is_ground_at(3.5, 0.5));
+  EXPECT_TRUE(is_ground_at(3.5, 2.5));
+  EXPECT_TRUE(is_ground_at(2.5, 1.5));
+}
+
 // So that their corners don't take away the digits that a contact needs
 TEST(Obstacles, ReturnsOnlyThePartNearbyOfHugeOnes) {
   Obstacles obstacles;
@@ -209,6 +374,28 @@ TEST(Obstacles, ReturnsOnlyThePartNearbyOfHugeOnes) {
   EXPECT_NEAR(near[1].shape.FindHighest(Vector3d::UnitZ()), -2, 1e-9);
 }
 
+// Also with cells that are huge
+TEST(Obstacles, KnowThatHeightsAreTheGround) {
+  HeightField field;
+  field.count_x = field.count_y = 11;
+  field.depths.assign(121, -3.0f);
+  for (double step : {1.0, 10.0, 1e4}) {
+    SCOPED_TRACE(step);
+    Obstacles obstacles;
+    field.step = Eigen::Vector2d(step, step);
+    obstacles.AddHeightField("Ground", field);
+    const Vector3d center(5.2 * step, 5.3 * step, -3), half(2, 2, 2);
+    const auto near = obstacles.Find({center - half, center + half});
+    ASSERT_FALSE(near.empty());
+    for (const auto& piece : near) {
+      EXPECT_TRUE(piece.is_ground);
+      EXPECT_EQ(piece.shape.FindHighest(Vector3d::UnitZ()), -3.0);
+      const auto far = piece.shape.FindHighest(Vector3d::UnitX());
+      EXPECT_LT(far, center.x() + 50.0) << "Should be only the part nearby";
+    }
+  }
+}
+
 TEST(Obstacles, RefusesWhatMakesNoSense) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   Obstacles obstacles;
@@ -224,24 +411,101 @@ TEST(Obstacles, RefusesWhatMakesNoSense) {
       obstacles.Find({Vector3d(-9, -9, -9), Vector3d(9, 9, 9)}).empty());
 }
 
+TEST(Obstacles, RefuseHeightsThatMakeNoSense) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double infinity = std::numeric_limits<double>::infinity();
+  HeightField good;
+  good.count_x = 3;
+  good.count_y = 2;
+  good.depths.assign(6, 1.0f);
+  Obstacles obstacles;
+  int version = obstacles.GetVersion();
+  const auto is_refused = [&](const std::function<void(HeightField*)>& spoil) {
+    HeightField field = good;
+    spoil(&field);
+    return obstacles.AddHeightField("Heights", field) == -1 &&
+           obstacles.GetVersion() == version;
+  };
+  for (int count : {-3, 0, 1, 4}) {
+    EXPECT_TRUE(is_refused([&](HeightField* f) { f->count_x = count; }));
+    EXPECT_TRUE(is_refused([&](HeightField* f) { f->count_y = count; }));
+  }
+  // So many that a multiplication would overflow
+  EXPECT_TRUE(is_refused([&](HeightField* f) {
+    f->count_x = f->count_y = 1 << 16;
+    f->depths.clear();
+  }));
+  EXPECT_TRUE(
+      is_refused([&](HeightField* f) { f->count_x = f->count_y = -2; }));
+  for (double step : {0.0, -1.0, nan, infinity}) {
+    EXPECT_TRUE(is_refused([&](HeightField* f) { f->step.x() = step; }));
+    EXPECT_TRUE(is_refused([&](HeightField* f) { f->step.y() = step; }));
+  }
+  EXPECT_TRUE(is_refused([&](HeightField* f) { f->place.y() = nan; }));
+  EXPECT_TRUE(is_refused([&](HeightField* f) { f->place.x() = -infinity; }));
+  EXPECT_TRUE(is_refused([&](HeightField* f) { f->depths[4] = -INFINITY; }));
+  EXPECT_TRUE(is_refused([&](HeightField* f) { f->depths.pop_back(); }));
+  EXPECT_TRUE(is_refused([&](HeightField* f) { f->holes.assign(3, false); }));
+
+  // This makes sense, even if nothing is there
+  const AlignedBox3d all(Vector3d(-9, -9, -9), Vector3d(9, 9, 9));
+  const int number = obstacles.AddHeightField("Heights", good);
+  EXPECT_GE(number, 0);
+  EXPECT_NE(obstacles.GetVersion(), version);
+  EXPECT_EQ(obstacles.GetName(number), "Heights");
+  EXPECT_EQ(obstacles.Find(all).size(), 4u);
+  obstacles.Clear();
+  EXPECT_TRUE(obstacles.Find(all).empty());
+  good.depths.assign(6, NAN);
+  for (int i = 0; i < 9; ++i)
+    EXPECT_GE(obstacles.AddHeightField("Nothing", good), 0);
+  EXPECT_TRUE(obstacles.Find(all).empty());
+  obstacles.Add("Ball", {{5, 0, 0}}, 1.0);
+  EXPECT_EQ(obstacles.Find(all).size(), 1u);
+}
+
+// The place of a vehicle can be nonsense too
+TEST(Obstacles, FindHeightsInAnyRegion) {
+  HeightField field;
+  field.count_x = field.count_y = 3;
+  field.depths.assign(9, 0.0f);
+  Obstacles obstacles;
+  obstacles.AddHeightField("Heights", field);
+  const auto count = [&](double low, double high) {
+    return obstacles.Find({Vector3d::Constant(low), Vector3d::Constant(high)})
+        .size();
+  };
+  EXPECT_EQ(count(-1e300, 1e300), 8u);
+  EXPECT_EQ(count(-INFINITY, INFINITY), 8u);
+  EXPECT_EQ(count(NAN, NAN), 0u);
+  EXPECT_EQ(count(1.0, -1.0), 0u);
+  EXPECT_EQ(count(-1e300, -1.0), 0u);
+}
+
 // The game engine changes them while the simulator looks for contacts
 TEST(Obstacles, CanChangeWhileSomebodyReads) {
   Obstacles obstacles;
   const int mesh =
       obstacles.AddMesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {0, 1, 2});
+  HeightField field;
+  field.count_x = field.count_y = 2;
+  field.depths.assign(4, 0.5f);
   std::atomic<bool> stop{false};
   std::thread engine([&]() {
     std::vector<int> numbers;
     for (int i = 0; !stop; ++i) {
       numbers.push_back(
-          i % 2 ? obstacles.Add("Box", BoxCorners({0, 0, 0}, {1, 1, 1}))
-                : obstacles.Place("Mesh", mesh, Eigen::Affine3d::Identity()));
+          i % 3 == 0 ? obstacles.Add("Box", BoxCorners({0, 0, 0}, {1, 1, 1}))
+          : i % 3 == 1
+              ? obstacles.AddHeightField("Heights", field)
+              : obstacles.Place("Mesh", mesh, Eigen::Affine3d::Identity()));
       if (numbers.size() > 50) {
         for (int number : numbers) obstacles.Remove(number);
         numbers.clear();
       }
     }
   });
+  while (obstacles.GetVersion() == 0) std::this_thread::yield();
   size_t most = 0;
   for (int i = 0; i < 3000; ++i) {
     const auto near = obstacles.Find({Vector3d(0, 0, 0), Vector3d(1, 1, 1)});
@@ -254,7 +518,7 @@ TEST(Obstacles, CanChangeWhileSomebodyReads) {
   stop = true;
   engine.join();
   EXPECT_GT(most, 0u);
-  EXPECT_LE(most, 51u);
+  EXPECT_LE(most, 51u + 17u) << "Heights have two triangles";
 }
 
 }  // namespace projectairsim
