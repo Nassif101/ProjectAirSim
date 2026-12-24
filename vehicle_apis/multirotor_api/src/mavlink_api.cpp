@@ -937,8 +937,8 @@ void MavLinkApi::CommandAngleRatesThrottle(float roll_rate, float pitch_rate,
 
 void MavLinkApi::CommandHeading(float heading, float speed, float vz) {
   CheckValidVehicle();
-  auto vx = sin(heading) * speed;
-  auto vy = cos(heading) * speed;
+  auto vx = cos(heading) * speed;
+  auto vy = sin(heading) * speed;
   mav_vehicle_->moveByLocalVelocity(vx, vy, vz, true, heading);
 }
 

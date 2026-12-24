@@ -2,6 +2,7 @@
 // MIT License. All rights reserved.
 
 #include <chrono>
+#include <cmath>
 #include <future>
 #include <memory>
 #include <stdexcept>
@@ -87,6 +88,17 @@ class FakePx4 {
   FakePx4() {
     control_ = MavLinkConnection::connectRemoteUdp("px4", "127.0.0.1",
                                                    "127.0.0.1", 14597);
+    control_->subscribe([this](std::shared_ptr<MavLinkConnection>,
+                               const mavlinkcom::MavLinkMessage& message) {
+      using mavlinkcom::MavLinkSetPositionTargetLocalNed;
+      if (message.msgid != MavLinkSetPositionTargetLocalNed::kMessageId) return;
+      MavLinkSetPositionTargetLocalNed target;
+      target.decode(message);
+      // Other messages only keep the drone where it is.
+      if (target.vx == 0.0f && target.vy == 0.0f) return;
+      asked = target;
+      got_command_.post();
+    });
     // The simulator may not listen yet.
     for (int i = 0; i < 100 && !sensors_; ++i) {
       try {
@@ -123,12 +135,18 @@ class FakePx4 {
     return got_reading_.timed_wait(milliseconds);
   }
 
+  bool WaitForCommand(int milliseconds) {
+    return got_command_.timed_wait(milliseconds);
+  }
+
   mavlinkcom::MavLinkHilSensor reading;
+  mavlinkcom::MavLinkSetPositionTargetLocalNed asked;
 
  private:
   std::shared_ptr<MavLinkConnection> sensors_;
   std::shared_ptr<MavLinkConnection> control_;
   Semaphore got_reading_;
+  Semaphore got_command_;
 };
 
 // PX4 stores the readings of the motion sensor as 16-bit numbers, which end at
@@ -210,6 +228,47 @@ TEST(MavLinkApi, ServesAPx4ThatWasStartedAgain) {
       step();
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
+  }
+  api.EndUpdate();
+  robot.EndUpdate();
+}
+
+// A heading of 0 means north and 90 degrees means east.
+TEST(MavLinkApi, FliesInTheDirectionOfTheHeading) {
+  struct Api : projectairsim::MavLinkApi {
+    using MavLinkApi::CommandHeading;
+    using MavLinkApi::MavLinkApi;
+  };
+  auto clock = std::make_shared<ManualClock>();
+  projectairsim::SimClock::Get(clock);
+  auto robot = projectairsim::Scene::MakePathTestRobot(
+      "{}", "quadrotor-x", 0.055f, 1, 0, 0,
+      R"([{"id": "IMU", "type": "imu", "enabled": true,
+           "parent-link": "body"}])",
+      FakePx4::kSettings);
+  RobotFrames frames(robot);
+  robot.BeginUpdate();
+  Api api(robot, &frames);
+  api.BeginUpdate();
+  FakePx4 px4;
+  bool arrived = false;
+  for (int i = 0; i < 100 && !arrived; ++i) {
+    px4.SendHeartbeat();
+    clock->now += 3000000;
+    api.Update();
+    arrived = px4.WaitForReading(50);
+  }
+  ASSERT_TRUE(arrived);
+  api.RequestControl(0);
+
+  for (float degrees : {0.0f, 90.0f, 135.0f, -90.0f}) {
+    SCOPED_TRACE(degrees);
+    const float heading = projectairsim::TransformUtils::ToRadians(degrees);
+    api.CommandHeading(heading, 10.0f, 0.0f);
+    ASSERT_TRUE(px4.WaitForCommand(5000));
+    EXPECT_NEAR(px4.asked.vx, 10.0f * std::cos(heading), 1e-4f) << "north";
+    EXPECT_NEAR(px4.asked.vy, 10.0f * std::sin(heading), 1e-4f) << "east";
+    EXPECT_NEAR(px4.asked.yaw, heading, 1e-4f);
   }
   api.EndUpdate();
   robot.EndUpdate();
