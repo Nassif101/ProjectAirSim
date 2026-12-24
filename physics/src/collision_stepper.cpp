@@ -44,12 +44,16 @@ AlignedBox3d GetBox(const ConvexShape& shape) {
   return AlignedBox3d(box.min() - radius, box.max() + radius);
 }
 
-// The part of its angular acceleration that comes from a torque. The rest is
-// there because a body that spins turns its own axis.
-Vector3 GetTurnFromTorque(const BasePhysicsBody& body, const Kinematics& kin) {
+// The part of its angular acceleration that is there because a body that spins
+// turns its own axis
+Vector3 GetTurnFromSpin(const BasePhysicsBody& body, const Kinematics& kin) {
   const Vector3& spin = kin.twist.angular;
-  return kin.accels.angular +
-         body.GetInertiaInv() * spin.cross(body.GetInertia() * spin);
+  return -(body.GetInertiaInv() * spin.cross(body.GetInertia() * spin));
+}
+
+// The rest of it, that comes from a torque
+Vector3 GetTurnFromTorque(const BasePhysicsBody& body, const Kinematics& kin) {
+  return kin.accels.angular - GetTurnFromSpin(body, kin);
 }
 
 // How the spin changes during this time without a torque. The mean of the spins
@@ -153,9 +157,9 @@ bool CollisionStepper::Advance(const Obstacles& obstacles,
   // edge. So this takes it in two halves.
   const TimeSec half_sec = 0.5f * dt_sec;
   const Vector3 more_speed = 0.5f * (free.twist.linear - cur.twist.linear);
+  const Vector3 turn_at_end = GetTurnFromTorque(body, free);
   const Vector3 more_spin =
-      0.5f * half_sec *
-      (GetTurnFromTorque(body, cur) + GetTurnFromTorque(body, free));
+      0.5f * half_sec * (GetTurnFromTorque(body, cur) + turn_at_end);
   Kinematics start = cur;
   bool is_any_hit = false;
   for (int i = 0; i < 2; ++i) {
@@ -164,6 +168,8 @@ bool CollisionStepper::Advance(const Obstacles& obstacles,
     next->twist.linear += more_speed;
     next->twist.angular +=
         more_spin + GetOwnTurn(body, start.twist.angular, half_sec);
+    // A hit in the first half changes the spin, and this belongs to the new one
+    next->accels.angular = turn_at_end + GetTurnFromSpin(body, *next);
     next->pose.position += next->twist.linear * half_sec;
     const float angle = next->twist.angular.norm() * half_sec;
     if (angle > 0.0f) {

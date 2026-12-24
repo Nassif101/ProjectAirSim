@@ -73,6 +73,24 @@ class CollisionStepperTest : public ::testing::Test {
 
   int AddGround() { return AddBox({-2e4, -2e4, 0}, {2e4, 2e4, 10}); }
 
+  // Two walls that meet at a height of 0 and lean to the outside
+  void AddGroove(double lean) {
+    obstacles_.Clear();
+    solids_.clear();
+    for (double side : {-1.0, 1.0}) {
+      const Vector3d up(side * std::sin(lean), 0, -std::cos(lean));
+      const Vector3d out(side * std::cos(lean), 0, std::sin(lean));
+      std::vector<Vector3d> points;
+      for (double height : {-1.0, 4.0}) {
+        for (double depth : {0.0, 1.0}) {
+          for (double along : {-4.0, 4.0})
+            points.push_back(height * up + depth * out + Vector3d(0, along, 0));
+        }
+      }
+      Add(points, 0.0);
+    }
+  }
+
   void Start(const Vector3d& position,
              const Vector3d& velocity = Vector3d::Zero(), double roll = 0.0,
              double pitch = 0.0, double yaw = 0.0,
@@ -116,11 +134,16 @@ class CollisionStepperTest : public ::testing::Test {
     const float dt = static_cast<float>(step_sec_);
     Kinematics next = now_;
     next.accels.linear = (push + Vector3d(0, 0, kGravity)).cast<float>();
-    // The mean of both spins keeps the energy
-    const Vector3d spin = now_.twist.angular.cast<double>();
-    Vector3d next_spin = spin;
-    for (int i = 0; i < 40; ++i)
-      next_spin = spin + step_sec_ * TurnsItself(0.5 * (spin + next_spin));
+    // The mean of both spins keeps the energy, in parts that turn only a little
+    Vector3d next_spin = now_.twist.angular.cast<double>();
+    const int parts = 1 + static_cast<int>(4.0 * next_spin.norm() * step_sec_);
+    for (int part = 0; part < parts; ++part) {
+      const Vector3d spin = next_spin;
+      for (int i = 0; i < 40; ++i) {
+        next_spin =
+            spin + step_sec_ / parts * TurnsItself(0.5 * (spin + next_spin));
+      }
+    }
     next.twist.angular = next_spin.cast<float>();
     next.accels.angular = TurnsItself(next_spin).cast<float>();
     next.contact_accel = Vector3::Zero();
@@ -545,14 +568,43 @@ TEST_F(CollisionStepperTest, DoesNotSpeedUpAPoleThatSpins) {
   body_.SetInertia(Vector3(0.00083f, 1.5f, 1.5f).asDiagonal());
   std::mt19937 random(4);
   const auto any = [&] { return 2.0 * random() / random.max() - 1.0; };
-  for (int i = 0; i < 100; ++i) {
-    SCOPED_TRACE(i);
-    const double roll = 3 * any(), pitch = any();
-    const Vector3d spin(200 * any(), 8 * any(), 8 * any());
-    Start({0, 0, -1.6}, {0, 0, 4}, roll, pitch, 0.0, spin);
-    Fly(1.5);
-    ExpectNothingWasEntered();
-    ExpectNoEnergyWasAdded();
+  for (double step : {0.003, 0.01, 0.02}) {
+    step_sec_ = step;
+    for (int i = 0; i < 100; ++i) {
+      SCOPED_TRACE(step);
+      SCOPED_TRACE(i);
+      const double roll = 3 * any(), pitch = any();
+      const Vector3d spin(200 * any(), 8 * any(), 8 * any());
+      Start({0, 0, -1.6}, {0, 0, 4}, roll, pitch, 0.0, spin);
+      Fly(1.5);
+      ExpectNothingWasEntered();
+      ExpectNoEnergyWasAdded();
+    }
+  }
+}
+
+TEST_F(CollisionStepperTest, DoesNotSpeedUpAPoleInAGroove) {
+  // It hits both walls so often that its steps are halved again and again
+  SetVehicle({0.3, 0.005, 0.005}, 0.1);
+  body_.SetInertia(Vector3(1.7e-6f, 0.003f, 0.003f).asDiagonal());
+  std::mt19937 random(7);
+  const auto any = [&] { return 2.0 * random() / random.max() - 1.0; };
+  for (double step : {0.003, 0.01, 0.02}) {
+    step_sec_ = step;
+    for (int i = 0; i < 100; ++i) {
+      SCOPED_TRACE(step);
+      SCOPED_TRACE(i);
+      AddGroove(0.35 + 0.15 * any());
+      body_.SetRestitution(static_cast<float>(0.5 + 0.45 * any()));
+      body_.SetFriction(i % 2 == 0 ? 0.0f : 0.5f);
+      const Vector3d velocity(any(), any(), 1 + any());
+      const double roll = 3 * any(), pitch = any(), yaw = 3 * any();
+      const Vector3d spin(any(), any(), any());
+      Start({0, 0, -2}, velocity, roll, pitch, yaw, 20 * spin);
+      Fly(1.5);
+      ExpectNothingWasEntered();
+      ExpectNoEnergyWasAdded();
+    }
   }
 }
 
