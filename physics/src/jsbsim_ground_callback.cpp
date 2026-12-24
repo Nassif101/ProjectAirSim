@@ -89,16 +89,12 @@ double JSBSimTerrainGroundCallback::GetAGLevel(
 }
 
 JSBSimObstacleGroundCallback::JSBSimObstacleGroundCallback(
-    const Obstacles* obstacles, const Eigen::Vector3d& origin,
-    const GeoPoint& origin_geo_point, double home_altitude,
-    double deepest_wheel)
+    const Obstacles* obstacles, const GeoPoint& home, double deepest_wheel)
     : JSBSim::FGDefaultGroundCallback(kWgs84SemiMajorFt, kWgs84SemiMinorFt),
       obstacles_(obstacles),
-      origin_(origin),
       geodetic_converter_(std::make_unique<GeodeticConverter>(
-          origin_geo_point.latitude, origin_geo_point.longitude,
-          origin_geo_point.altitude)),
-      home_altitude_(home_altitude),
+          home.latitude, home.longitude, home.altitude)),
+      home_altitude_(home.altitude),
       deepest_wheel_(deepest_wheel) {}
 
 double JSBSimObstacleGroundCallback::GetAGLevel(
@@ -113,7 +109,6 @@ double JSBSimObstacleGroundCallback::GetAGLevel(
   geodetic_converter_->geodetic2Ned(place.GetGeodLatitudeDeg(),
                                     place.GetLongitudeDeg(), altitude, &ned.x(),
                                     &ned.y(), &ned.z());
-  ned += origin_;
 
   Ground ground;
   const bool has_ground = obstacles_->FindGround(

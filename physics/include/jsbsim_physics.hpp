@@ -106,7 +106,6 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   Vector3 GetModelCoordinates();
   void SetJSBSimAltitudeGrounded(float delta_altitude);
 
-  Vector3d home_geopoint_ned_;
   Vector3d home_geopoint_;
   std::shared_ptr<JSBSim::FGFDMExec> model_;
   double jsbsim_dt_sec_ = kDefaultJSBSimDtSec;

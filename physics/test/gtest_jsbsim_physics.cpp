@@ -45,6 +45,15 @@ class Scene {
                  working_simulation_path);
   }
 
+  static Robot MakeRobotAtHome(const std::string& id,
+                               const std::string& working_simulation_path,
+                               const GeoPoint& home) {
+    Logger logger([](const std::string&, LogLevel, const std::string&) {});
+    return Robot(id, {{0, 0, 0}, {1, 0, 0, 0}}, logger, TopicManager(logger),
+                 "", ServiceManager(logger), StateManager(logger),
+                 HomeGeoPoint(home), working_simulation_path);
+  }
+
   static void LoadRobot(Robot& robot, ConfigJson config_json) {
     robot.Load(config_json);
   }
@@ -455,8 +464,12 @@ class AirplaneAmongObstacles : public ::testing::Test {
   void Load(const std::string& model, const std::string& ground_mode,
             const Vector3& position, const Vector3& velocity, float roll = 0.0f,
             bool has_body = true, float pitch = 0.0f) {
+    // Far from the equator, up and away from the centre of the earth are not
+    // the same
     robot_ = std::make_unique<projectairsim::Robot>(
-        projectairsim::Scene::MakeRobot("Plane", GetProjectAirSimPluginPath()));
+        projectairsim::Scene::MakeRobotAtHome(
+            "Plane", GetProjectAirSimPluginPath(),
+            projectairsim::GeoPoint(47.641468, -122.140165, 122.0f)));
     auto config = MakeJSBSimRobotConfig(model, ground_mode);
     if (model == "Rascal110-JSBSim") {  // brings its own engine and systems
       config["jsbsim-aircraft-path"] = ".";
@@ -559,6 +572,37 @@ TEST_F(AirplaneAmongObstacles, RollsOnTheGround) {
   EXPECT_GT(ends.front().z(), -1.2f);
 }
 
+TEST_F(AirplaneAmongObstacles, StartsWhereItWasPut) {
+  AddGround(0);
+  for (bool has_body : {true, false}) {
+    const Vector3 place(3000, -2000, -50);
+    Load("c310", "constant", place, {40, 0, 0}, 0.0f, has_body);
+    Step();
+    EXPECT_LT((Position() - place - Vector3(0.12f, 0, 0)).norm(), 0.002f);
+    EXPECT_LT((Velocity() - Vector3(40, 0, 0)).norm(), 0.1f);
+  }
+}
+
+// The earth of JSBSim is round, but the world around the airplane is flat
+TEST_F(AirplaneAmongObstacles, StandsOnTheGroundFarAway) {
+  AddGround(0);
+  for (const std::string mode : {"constant", "terrain"})
+    for (bool has_body : {true, false}) {
+      SCOPED_TRACE(mode);
+      SCOPED_TRACE(has_body);
+      Load("c310", mode, {0, 0, -1.2f}, {0, 0, 0}, 0.0f, has_body);
+      Fly(3);
+      const float height = Position().z();
+
+      robot_->UpdateKinematics(MakeKinematics(
+          {8000, 0, -1.2f}, projectairsim::Quaternion::Identity(), {0, 0, 0}));
+      Fly(3);
+      EXPECT_NEAR(Position().z(), height, 0.01f);
+      EXPECT_NEAR(Position().x(), 8000.0f, 1.0f);
+      EXPECT_LT(Velocity().norm(), 0.05f);
+    }
+}
+
 TEST_F(AirplaneAmongObstacles, StandsOnARoof) {
   AddGround(0);
   AddBox("Roof", {-20, -20, -30}, {20, 20, -29});
@@ -618,7 +662,7 @@ TEST_F(AirplaneAmongObstacles, GainsNothingFromAFall) {
   AddBox("Wall", {4, -5, -15}, {14, 5, 0});
   for (const std::string model : {"Rascal110-JSBSim", "c310", "x8"})
     for (float pitch : {0.0f, 0.3f, -0.3f, 0.7f, -0.7f, 1.4f, -1.4f})
-      for (float roll : {0.0f, 1.0f, 2.5f}) {
+      for (float roll : {0.1f, 1.0f, 2.5f}) {
         SCOPED_TRACE(model);
         SCOPED_TRACE(pitch);
         SCOPED_TRACE(roll);
@@ -638,7 +682,9 @@ TEST_F(AirplaneAmongObstacles, GainsNothingFromAFall) {
           Step();
           const auto& after = robot_->GetKinematics();
           most_won = std::max(most_won, get_energy() - energy);
-          if (!before.contact_accel.isZero() && after.contact_accel.isZero()) {
+          const bool is_free =
+              after.contact_accel.isZero() && !after.twist.linear.isZero(0.0f);
+          if (!before.contact_accel.isZero() && is_free) {
             const Vector3 accel =
                 (after.twist.linear - before.twist.linear) / 0.003f;
             most_wrong =

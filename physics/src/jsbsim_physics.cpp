@@ -107,15 +107,9 @@ void JSBSimPhysicsBody::InitializeJSBSimPhysicsBody(
   jsbsim_dt_sec_ = sim_robot_.GetJSBSimDtSec();
   model_->Setdt(jsbsim_dt_sec_);
 
-  // get difference betweeen JSBSim's initial geopoint position and home geopoint position
-  const auto& world_geopoint = sim_robot_.GetEnvironment().home_geo_point.geo_point;
-  const auto& model_geopoint = sim_robot_.GetEnvironment().env_info.geo_point;
-  home_geopoint_ = Vector3d(model_geopoint.latitude, model_geopoint.longitude,
-                            model_geopoint.altitude);
-  //Get distance between home geopoint and JSBSim's initial geopoint
-  GeodeticConverter converter(world_geopoint.latitude, world_geopoint.longitude,
-                              world_geopoint.altitude); 
-  converter.geodetic2Ned(home_geopoint_[0], home_geopoint_[1], home_geopoint_[2], &home_geopoint_ned_[0], &home_geopoint_ned_[1], &home_geopoint_ned_[2]);
+  // It has the same home as the rest of the scene
+  const auto& home = sim_robot_.GetEnvironment().home_geo_point.geo_point;
+  home_geopoint_ = Vector3d(home.latitude, home.longitude, home.altitude);
 }
 
 void JSBSimPhysicsBody::EnsureJSBSimInitialized() {
@@ -182,9 +176,7 @@ void JSBSimPhysicsBody::InitializeJSBSim(){
     std::unique_ptr<JSBSim::FGGroundCallback> wheel_ground;
     if (ground_mode == JSBSimGroundMode::kTerrain && KnowsGround()) {
       wheel_ground = std::make_unique<JSBSimObstacleGroundCallback>(
-          ground_, home_geopoint_ned_,
-          GeoPoint(home_geopoint_[0], home_geopoint_[1], home_geopoint_[2]),
-          home_geo_point.altitude, GetDeepestWheel());
+          ground_, home_geo_point, GetDeepestWheel());
     } else if (ground_mode == JSBSimGroundMode::kTerrain) {
       wheel_ground = std::make_unique<JSBSimTerrainGroundCallback>(
           terrain_elevation_cb, home_geo_point);
@@ -205,6 +197,10 @@ void JSBSimPhysicsBody::InitializeJSBSim(){
     contacts_.SetObstacles(&contacts_.GetObstacles(), GetCorners());
 
   jsbsim_initialized_ = true;
+
+  // The initial conditions above are where the GPS says that it is. That can be
+  // some metres away far from home.
+  SyncJSBSimStateToKinematics(sim_robot_.GetKinematics());
 }
 
 bool JSBSimPhysicsBody::SetObstacles(
@@ -312,24 +308,14 @@ void JSBSimPhysicsBody::SyncJSBSimStateToKinematics(
 
   auto* propagate = model_->GetPropagate();
 
-  const double model_north_m =
-      static_cast<double>(kinematics.pose.position.x()) -
-      home_geopoint_ned_[0];
-  const double model_east_m =
-      static_cast<double>(kinematics.pose.position.y()) -
-      home_geopoint_ned_[1];
-  const double model_down_m =
-      static_cast<double>(kinematics.pose.position.z()) -
-      home_geopoint_ned_[2];
-
   GeodeticConverter converter(home_geopoint_[0], home_geopoint_[1],
                               home_geopoint_[2]);
   double latitude_deg = 0.0;
   double longitude_deg = 0.0;
   float altitude_m = 0.0f;
-  converter.ned2Geodetic(model_north_m, model_east_m,
-                         static_cast<float>(model_down_m), &latitude_deg,
-                         &longitude_deg, &altitude_m);
+  const Vector3& position = kinematics.pose.position;
+  converter.ned2Geodetic(position.x(), position.y(), position.z(),
+                         &latitude_deg, &longitude_deg, &altitude_m);
 
   if (!std::isfinite(latitude_deg) || !std::isfinite(longitude_deg) ||
       !std::isfinite(altitude_m)) {
@@ -572,9 +558,12 @@ Vector3 JSBSimPhysicsBody::GetModelPosition() {
   double n = 0.0;
   double e = 0.0;
   double d = 0.0;
+  // The altitude above sea level is a little higher, because JSBSim measures it
+  // towards the centre of the earth
   converter.geodetic2Ned(propagate->GetLocation().GetGeodLatitudeDeg(),
                          propagate->GetLocation().GetLongitudeDeg(),
-                         static_cast<float>(propagate->GetAltitudeASLmeters()),
+                         static_cast<float>(propagate->GetGeodeticAltitude() *
+                                            MathUtils::feets_to_meters),
                          &n, &e, &d);
 
   return Vector3(n, e, d);
@@ -637,10 +626,6 @@ Vector3 JSBSimPhysicsBody::GetModelAngularAcceleration() {
 Kinematics JSBSimPhysicsBody::GetKinematicsFromModel() {
   Kinematics kinematics;
   kinematics.pose.position = GetModelPosition();
-  //add initial x,y position to the model's relative position
-  kinematics.pose.position[0] += home_geopoint_ned_[0];
-  kinematics.pose.position[1] += home_geopoint_ned_[1];
-  kinematics.pose.position[2] += home_geopoint_ned_[2];
   kinematics.pose.orientation = GetModelOrientation();
   kinematics.twist.linear = GetModelLinearVelocity();
   kinematics.twist.angular = GetModelAngularVelocity();

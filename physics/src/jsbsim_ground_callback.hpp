@@ -57,11 +57,8 @@ class JSBSimTerrainGroundCallback final : public JSBSim::FGDefaultGroundCallback
 class JSBSimObstacleGroundCallback final
     : public JSBSim::FGDefaultGroundCallback {
  public:
-  // `origin` is the place in the scene that has these coordinates
-  JSBSimObstacleGroundCallback(const Obstacles* obstacles,
-                               const Eigen::Vector3d& origin,
-                               const GeoPoint& origin_geo_point,
-                               double home_altitude, double deepest_wheel);
+  JSBSimObstacleGroundCallback(const Obstacles* obstacles, const GeoPoint& home,
+                               double deepest_wheel);
 
   double GetAGLevel(double t, const JSBSim::FGLocation& location,
                     JSBSim::FGLocation& contact,
@@ -70,7 +67,6 @@ class JSBSimObstacleGroundCallback final
 
  private:
   const Obstacles* obstacles_;
-  Eigen::Vector3d origin_;
   std::unique_ptr<GeodeticConverter> geodetic_converter_;
   double home_altitude_;
   double deepest_wheel_;
