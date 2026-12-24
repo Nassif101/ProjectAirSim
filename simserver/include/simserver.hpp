@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include "core_sim/simulator.hpp"
@@ -97,6 +98,7 @@ class SimServer {
   std::function<void()> start_external_scene_callback_;
   std::function<void()> stop_external_scene_callback_;
   std::function<void()> unload_external_scene_callback_;
+  std::mutex reload_lock_;
 };
 
 }  // namespace projectairsim

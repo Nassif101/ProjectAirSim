@@ -6,6 +6,7 @@
 #ifndef CORE_SIM_INCLUDE_CORE_SIM_SERVICE_MANAGER_HPP_
 #define CORE_SIM_INCLUDE_CORE_SIM_SERVICE_MANAGER_HPP_
 
+#include <chrono>
 #include <memory>
 
 #include "core_sim/client_authorization.hpp"
@@ -33,6 +34,16 @@ class ServiceManager {
   void UnregisterMethod(const ServiceMethod& method);
 
   void UnregisterAllMethods();
+
+  // From now on every request is refused, because what the methods use is about
+  // to go or is still being made.
+  void StopAnswering();
+
+  // Waits for the end of the requests that are running, except for one that
+  // calls this itself. Returns false if it takes longer than the limit.
+  bool WaitForRequests(std::chrono::milliseconds limit);
+
+  void StartAnswering();
 
   void Start();
 

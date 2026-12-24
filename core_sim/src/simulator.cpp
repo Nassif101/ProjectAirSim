@@ -364,6 +364,8 @@ void Simulator::Loader::LoadDefaultScene(const json& config_json) {
 }
 
 void Simulator::Loader::LoadSceneWithJSON(const std::string& json_data) {
+  impl_.service_manager_.StopAnswering();  // until the scene has started
+
   if (json_data.length() == 0) {
     impl_.scene_config_ = impl_.default_scene_config_;
     impl_.logger_.LogVerbose(impl_.name_, "Loading Default Scene");

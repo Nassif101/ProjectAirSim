@@ -540,6 +540,8 @@ json Camera::Impl::GetImages(std::vector<int> image_type_ids) {
   //                    "when GetImages request was received at simtime=%ld.",
   //                    id_.c_str(), t_now);
   while (GetCapturedImagesTimestamp() < t_now) {
+    if (!IsUpdating()) throw Error("The scene was stopped.");
+
     // Check for timeout condition
     auto t_dur = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - t_start);

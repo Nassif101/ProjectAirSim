@@ -8,6 +8,7 @@ End-to-end tests for ProjectAirSim Services, request-response APIs
 import asyncio
 from datetime import datetime
 import math
+import threading
 import time
 
 from pynng import NNGException
@@ -2511,6 +2512,49 @@ def test_attach_to_a_scene_that_another_program_loaded(client):
         World(client, "scene_test_lidar_drone.jsonc", attach=True)
     with pytest.raises(ValueError, match="scene"):
         World(client, "", attach=True)
+
+
+@pytest.mark.runtime
+def test_other_programs_may_ask_while_a_scene_loads(client):
+    """They must be refused, because the drones that they ask for do not exist yet."""
+    scene = "scene_test_drone.jsonc"
+    scene_path = World(client, scene).parent_topic
+    is_over = threading.Event()
+    answers = []
+    refusals = []
+
+    def ask(method):
+        other_client = ProjectAirSimClient()
+        other_client.connect_services()
+        while not is_over.is_set():
+            try:
+                other_client.request(
+                    {"method": scene_path + method, "params": {}, "version": 1.0}
+                )
+                answers.append(method)
+            except RuntimeError as err:
+                refusals.append(str(err))
+        other_client.disconnect()
+
+    methods = [
+        "/GetSimTime",
+        "/robots/Drone1/GetEstimatedKinematics",
+        "/robots/Drone1/GetGroundTruthKinematics",
+        "/robots/Drone1/GetLandedState",
+    ]
+    others = [threading.Thread(target=ask, args=[method]) for method in methods]
+    for other in others:
+        other.start()
+    try:
+        for _ in range(15):
+            World(client, scene)
+    finally:
+        is_over.set()
+        for other in others:
+            other.join()
+    assert set(answers) == set(methods)
+    assert refusals
+    assert [refusal for refusal in refusals if "Try again" not in refusal] == []
 
 
 # def test_debug_image_integrity(drone):

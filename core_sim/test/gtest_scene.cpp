@@ -547,3 +547,43 @@ TEST(Scene, RepliesOnlyOnceTheLastStepIsFinished) {
   services.Stop();
   projectairsim::Simulator::StopScene(scene);
 }
+
+TEST(Scene, EndsTheRunningRequestsWhenItStops) {
+  // What a request uses goes away together with the scene.
+  const int port = 18988;
+  projectairsim::ServiceManager services(
+      projectairsim::Simulator::MakeLogger());
+  services.Load({{"ip", "127.0.0.1"}, {"port", port}});
+  json config = R"({
+    "id": "long",
+    "clock": {"type": "steppable", "step-ns": 3000000,
+              "real-time-update-rate": 3000000, "pause-on-start": true}
+  })"_json;
+  auto scene = projectairsim::Simulator::MakeScene(services);
+  projectairsim::Simulator::LoadScene(scene, config);
+  projectairsim::Simulator::StartScene(scene);
+  services.Start();
+
+  nng_socket socket = NNG_SOCKET_INITIALIZER;
+  ASSERT_EQ(nng_req0_open(&socket), 0);
+  nng_socket_set_ms(socket, NNG_OPT_RECVTIMEO, 5000);
+  const auto url = "tcp://127.0.0.1:" + std::to_string(port);
+  ASSERT_EQ(nng_dial(socket, url.c_str(), nullptr, 0), 0);
+  const json an_hour = {{"delta_time", 3600000000000},
+                        {"wait_until_complete", true}};
+  std::string request = projectairsim::RequestMessage(
+                            1, "/long/ContinueForSimTime", an_hour, 1.0f)
+                            .Serialize();
+  ASSERT_EQ(nng_send(socket, request.data(), request.size(), 0), 0);
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+  projectairsim::Simulator::StopScene(scene);
+  EXPECT_TRUE(services.WaitForRequests(std::chrono::milliseconds(0)));
+
+  void* reply = nullptr;
+  size_t size = 0;
+  EXPECT_EQ(nng_recv(socket, &reply, &size, NNG_FLAG_ALLOC), 0);
+  if (reply != nullptr) nng_free(reply, size);
+  nng_close(socket);
+  services.Stop();
+}
