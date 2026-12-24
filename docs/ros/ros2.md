@@ -13,8 +13,9 @@ payloads as typed ROS2 messages, and exposes command services/actions.
 
 ## Requirements
 
-The bridge has been built and tested with ROS2 Humble and Jazzy. The commands
-on this page are for Humble; with Jazzy, use `jazzy` in place of `humble`.
+The bridge was made for ROS2 Humble. Its latest version has been built and
+tested with Jazzy. The commands on this page are for Humble; with Jazzy, use
+`jazzy` in place of `humble`.
 Source your ROS2 installation before building or running the node:
 
 ```bash
