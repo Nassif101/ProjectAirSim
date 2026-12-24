@@ -74,6 +74,7 @@ To present a client authorization token, call the [`set_authorization_token()`](
 ### Connection API
 
 - [`connect()`]()
+- [`connect_services()`]() - Connects for requests only. Use this if another program, such as the ROS bridge, already receives the topics, because the simulator sends them to one program only.
 - [`disconnect()`]()
 
 ### Authorization API
@@ -96,6 +97,7 @@ To present a client authorization token, call the [`set_authorization_token()`](
 ### World Object
 
 - [`World(client, scene_config, delay_after_load_sec, sim_config_path)`]()
+- `World(client, scene_config, attach=True)` - Uses the scene if it is already running, instead of loading it again.
 
 ### Scene Control API
 

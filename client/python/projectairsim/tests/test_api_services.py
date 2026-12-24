@@ -2496,6 +2496,52 @@ def test_get_surface_elevation_at_point(client):
         raise Exception(str(err))
 
 
+@pytest.mark.runtime
+def test_next_to_a_program_that_receives_topics(client):
+    """Only one program can receive topics, for example the ROS bridge. Others can
+    still control the drones with a connection for requests only."""
+    scene = "scene_test_drone.jsonc"
+    world = World(client, scene, 1)
+    drone = Drone(client, world, "Drone1")
+    poses = []
+    client.subscribe(drone.robot_info["actual_pose"], lambda _, pose: poses.append(pose))
+
+    second_client = ProjectAirSimClient()
+    second_client.connect_services()
+    try:
+        before = world.get_sim_time()
+        same_world = World(second_client, scene, attach=True)
+        assert same_world.get_sim_time() >= before, "Attaching must not load the scene"
+        same_drone = Drone(second_client, same_world, "Drone1")
+        assert same_drone.enable_api_control()
+        assert drone.is_api_control_enabled()
+        poses.clear()
+        time.sleep(0.5)
+        assert poses, "The first program must still receive topics"
+        with pytest.raises(RuntimeError, match="connect"):
+            second_client.subscribe(drone.robot_info["actual_pose"], print)
+
+        before = world.get_sim_time()
+        World(second_client, scene)
+        assert world.get_sim_time() < before, "Loading must start the scene again"
+    finally:
+        second_client.disconnect()
+
+
+@pytest.mark.runtime
+def test_attach_to_a_scene_that_another_program_loaded(client):
+    loaded = World(client, "scene_test_drone.jsonc", 1)
+    before = loaded.get_sim_time()
+    client.topics = {}
+    world = World(client, "scene_test_drone.jsonc", attach=True)
+    assert world.parent_topic == loaded.parent_topic
+    assert world.home_geo_point == loaded.home_geo_point
+    assert world.get_sim_time() >= before
+    assert f"{world.parent_topic}/robots/Drone1/actual_pose" in client.topics
+    with pytest.raises(RuntimeError, match="SceneLidarDrone"):
+        World(client, "scene_test_lidar_drone.jsonc", attach=True)
+
+
 # def test_debug_image_integrity(drone):
 #     """
 #     This debug test is for checking image data integrity for the client API

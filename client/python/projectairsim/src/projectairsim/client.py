@@ -85,6 +85,7 @@ class ProjectAirSimClient:
 
         Use this when another process, such as the ROS bridge, owns the native
         single-consumer topic connection but this client still needs control APIs.
+        Create a World with attach=True to use the scene that is already running.
         """
         projectairsim_log().info(
             f"Connecting to simulation services at {self.address}"
@@ -146,6 +147,11 @@ class ProjectAirSimClient:
             topic (str): the name of the topic
             callback (callable): function to call when data is received
         """
+        if self.socket_topics is None:
+            raise RuntimeError(
+                "This client cannot receive topics. Use connect() instead of "
+                "connect_services(), if no other program receives them."
+            )
         # Lazily start the recv thread on first subscribe call
         if self.recv_topic_thread is None:
             self.socket_topics.recv_timeout = 100  # ms — bounded block for clean shutdown
