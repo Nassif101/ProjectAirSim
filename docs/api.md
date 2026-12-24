@@ -101,7 +101,7 @@ To present a client authorization token, call the [`set_authorization_token()`](
 
 ### Scene Control API
 
-- [`load_scene(scene_config, delay_after_load_sec)`]()
+- [`load_scene(scene_config, delay_after_load_sec)`]() - Replaces the running scene. Until the new one runs, all requests from other programs fail with "Try again when the scene is running."
 - [`set_time_of_day(status, datetime, is_dst, clock_speed, update_interval, move_sun)`]()
 - [`set_sun_angle_from_date_time(datetime, is_dst)`]() - Uses the date and time to set the position of the sun in the sky
 - [`set_sunlight_intensity(intensity)`]() - Sets the sun light intensity in the scene. Default is 2.75. Range of intensity is 0-75000. However, beyond 10 it's too bright to observe objects in the scene.
