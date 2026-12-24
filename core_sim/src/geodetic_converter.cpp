@@ -153,6 +153,7 @@ void GeodeticConverter::geodetic2Ned(const double latitude,
   double x, y, z;
   geodetic2Ecef(latitude, longitude, altitude, &x, &y, &z);
   ecef2Ned(x, y, z, north, east, down);
+  *down = home_altitude_ - altitude;  // Like in ned2Geodetic()
 }
 
 void GeodeticConverter::ned2Geodetic(const double north, const double east,
@@ -163,9 +164,8 @@ void GeodeticConverter::ned2Geodetic(const double north, const double east,
   ned2Ecef(north, east, down, &x, &y, &z);
   ecef2Geodetic(x, y, z, latitude, longitude, altitude);
 
-  // TODO: above returns wrong altitude if down was positive. This is because
-  // sqrt return value would be -ve but normal sqrt only return +ve. For now
-  // we just override it.
+  // The earth curves away below the position, but the world of the simulator is
+  // flat. So a height is the same everywhere.
   *altitude = home_altitude_ - down;
 }
 
