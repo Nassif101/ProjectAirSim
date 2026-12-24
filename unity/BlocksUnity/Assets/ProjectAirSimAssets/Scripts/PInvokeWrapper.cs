@@ -58,7 +58,8 @@ namespace UnityProjectAirSim
 
         [DllImport(DLL_NAME)]
         public static extern Int32 AddObstacle(string name, InteropVector3[] points,
-                                               Int32 pointCount, float radius);
+                                               Int32 pointCount, float radius,
+                                               InteropVector3[] columns);
 
         [DllImport(DLL_NAME)]
         public static extern Int32 AddObstacleMesh(
@@ -68,6 +69,10 @@ namespace UnityProjectAirSim
         [DllImport(DLL_NAME)]
         public static extern Int32 PlaceObstacleMesh(string name, Int32 mesh,
                                                      InteropVector3[] columns);
+
+        [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool MoveObstacle(Int32 number, InteropVector3[] columns);
 
         [DllImport(DLL_NAME)]
         public static extern void RemoveObstacle(Int32 number);

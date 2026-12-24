@@ -67,11 +67,13 @@ extern "C" EXPORT void SetRobotHasCollided(int actor_index, bool has_collided);
 // coordinates. All obstacles are gone when a scene is unloaded.
 extern "C" EXPORT void ClearObstacles();
 
-// Adds the solid around some points, made thicker by a radius. Returns its
-// number, or -1 if that makes no sense.
+// Adds the solid around some points, made thicker by a radius. `columns` are
+// its three axes and its origin in the scene, which cannot stretch it. Returns
+// its number, or -1 if that makes no sense.
 extern "C" EXPORT int AddObstacle(const char* name,
                                   const UnityInterop::InteropVector3* points,
-                                  int point_count, float radius);
+                                  int point_count, float radius,
+                                  const UnityInterop::InteropVector3* columns);
 
 // Adds triangles that PlaceObstacleMesh can put into the scene several times.
 // Returns the number of the mesh or -1.
@@ -83,6 +85,10 @@ extern "C" EXPORT int AddObstacleMesh(
 // Returns the number of the obstacle or -1.
 extern "C" EXPORT int PlaceObstacleMesh(
     const char* name, int mesh, const UnityInterop::InteropVector3* columns);
+
+// Puts an obstacle somewhere else. Returns false if it cannot be there.
+extern "C" EXPORT bool MoveObstacle(
+    int number, const UnityInterop::InteropVector3* columns);
 
 extern "C" EXPORT void RemoveObstacle(int number);
 
