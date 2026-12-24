@@ -89,6 +89,7 @@ class Obstacles {
     std::vector<int> triangles;
     Eigen::AlignedBox3d box;  // around it
     BoxTree tree;             // of the triangles
+    int users = 0;            // obstacles that are made of it
   };
 
   struct Obstacle {
@@ -98,6 +99,7 @@ class Obstacles {
     int mesh = -1;
     std::shared_ptr<const HeightField> field;  // if it has heights
     Eigen::Affine3d place = Eigen::Affine3d::Identity();
+    bool is_ground = false;
   };
 
   bool SetPlace(const Eigen::Affine3d& place, Obstacle* obstacle) const;
@@ -119,7 +121,7 @@ class Obstacles {
 
   mutable std::mutex mutex_;  // for everything below
   std::map<int, Obstacle> obstacles_;
-  std::map<int, std::shared_ptr<const Mesh>> meshes_;
+  std::map<int, Mesh> meshes_;
   int next_number_ = 0;
   std::atomic<int> version_{0};
 

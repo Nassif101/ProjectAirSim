@@ -18,8 +18,9 @@ namespace {
 using Eigen::AlignedBox3d;
 using Eigen::Vector3d;
 
-constexpr double kHuge = 50.0;  // m
-constexpr size_t kFew = 32;     // obstacles that need no tree
+constexpr double kHuge = 50.0;     // m
+constexpr double kFarthest = 1e9;  // m, nobody needs anything there
+constexpr size_t kFew = 32;        // obstacles that need no tree
 
 AlignedBox3d FindBox(const ConvexShape& shape) {
   AlignedBox3d box;
@@ -33,6 +34,28 @@ AlignedBox3d MoveBox(const AlignedBox3d& box, const Eigen::Affine3d& place) {
   for (int i = 0; i < 8; ++i)
     moved.extend(place * box.corner(static_cast<AlignedBox3d::CornerType>(i)));
   return moved;
+}
+
+bool IsPossible(const AlignedBox3d& box) {
+  return (box.min().array() > -kFarthest).all() &&
+         (box.max().array() < kFarthest).all();
+}
+
+// Its smallest width when seen from above
+double FindWidth(const ConvexShape& shape) {
+  double width = std::numeric_limits<double>::infinity();
+  for (const ConvexShape::Face& face : shape.faces) {
+    for (int i = 0; i < face.count; ++i) {
+      const int a = shape.corners[face.first + i];
+      const int b = shape.corners[face.first + (i + 1) % face.count];
+      const Vector3d edge = shape.points[b] - shape.points[a];
+      const Vector3d across = Vector3d(-edge.y(), edge.x(), 0.0).normalized();
+      if (across.isZero()) continue;
+      width =
+          std::min(width, shape.FindHighest(across) - shape.FindLowest(across));
+    }
+  }
+  return (shape.faces.empty() ? 0.0 : width) + 2.0 * shape.radius;
 }
 
 bool AreFinite(const std::vector<Vector3d>& points) {
@@ -95,8 +118,7 @@ int Obstacles::AddMesh(const std::vector<Vector3d>& points,
     all.extend(points[triangles[i]]);
     boxes[i / 3].extend(points[triangles[i]]);
   }
-  auto mesh = std::make_shared<const Mesh>(
-      Mesh{points, triangles, all, BoxTree(boxes)});
+  Mesh mesh{points, triangles, all, BoxTree(boxes)};
   std::lock_guard<std::mutex> lock(mutex_);
   meshes_.emplace(next_number_, std::move(mesh));
   return next_number_++;
@@ -108,7 +130,9 @@ int Obstacles::Place(const std::string& name, int mesh,
   Obstacle obstacle;
   obstacle.name = name;
   obstacle.mesh = mesh;
-  return SetPlace(place, &obstacle) ? Insert(obstacle) : -1;
+  if (!SetPlace(place, &obstacle)) return -1;
+  ++meshes_.at(mesh).users;
+  return Insert(obstacle);
 }
 
 bool Obstacles::Move(int obstacle, const Eigen::Affine3d& place) {
@@ -124,17 +148,24 @@ bool Obstacles::Move(int obstacle, const Eigen::Affine3d& place) {
 bool Obstacles::SetPlace(const Eigen::Affine3d& place,
                          Obstacle* obstacle) const {
   if (!place.matrix().allFinite()) return false;
+  AlignedBox3d box;
+  bool is_ground = false;
   const auto mesh = meshes_.find(obstacle->mesh);
   if (mesh != meshes_.end()) {
-    obstacle->box = MoveBox(mesh->second->box, place);
+    box = MoveBox(mesh->second.box, place);
   } else {
     if (obstacle->shape.points.empty() || !IsRotation(place.linear()))
       return false;
     ConvexShape moved;
     MoveShape(obstacle->shape, place.linear(), place.translation(), &moved);
-    obstacle->box = FindBox(moved);
+    box = FindBox(moved);
+    is_ground =
+        box.sizes().head<2>().minCoeff() > kHuge && FindWidth(moved) > kHuge;
   }
+  if (!IsPossible(box)) return false;
   obstacle->place = place;
+  obstacle->box = box;
+  obstacle->is_ground = is_ground;
   return true;
 }
 
@@ -142,13 +173,11 @@ int Obstacles::AddHeightField(const std::string& name, HeightField field) {
   if (field.count_x < 2 || field.count_y < 2) return -1;
   const int64_t cells = int64_t{field.count_x - 1} * (field.count_y - 1);
   const int64_t heights = int64_t{field.count_x} * field.count_y;
-  const Eigen::Vector2d end = GetPlace(field, field.count_x, field.count_y);
   if (2 * cells > std::numeric_limits<int>::max() ||
       static_cast<int64_t>(field.depths.size()) != heights ||
       (!field.holes.empty() &&
        static_cast<int64_t>(field.holes.size()) != cells) ||
-      !(field.step.array() > 0.0).all() || !field.place.allFinite() ||
-      !end.allFinite()) {
+      !(field.step.array() > 0.0).all()) {
     return -1;
   }
   float highest = std::numeric_limits<float>::infinity(), lowest = -highest;
@@ -164,6 +193,8 @@ int Obstacles::AddHeightField(const std::string& name, HeightField field) {
   obstacle.box.min() << field.place, highest;
   obstacle.box.max() << GetPlace(field, field.count_x - 1, field.count_y - 1),
       lowest;
+  if (!IsPossible(obstacle.box)) return -1;
+  obstacle.is_ground = true;
   obstacle.field = std::make_shared<const HeightField>(std::move(field));
   std::lock_guard<std::mutex> lock(mutex_);
   return Insert(obstacle);
@@ -184,10 +215,8 @@ void Obstacles::Remove(int obstacle) {
   obstacles_.erase(found);
   outside_.erase(obstacle);
   ++version_;
-  const bool is_used =
-      std::any_of(obstacles_.begin(), obstacles_.end(),
-                  [&](const auto& other) { return other.second.mesh == mesh; });
-  if (!is_used) meshes_.erase(mesh);
+  const auto used = meshes_.find(mesh);
+  if (used != meshes_.end() && --used->second.users == 0) meshes_.erase(used);
 }
 
 void Obstacles::Clear() {
@@ -255,9 +284,8 @@ std::vector<ObstaclePiece> Obstacles::Find(const AlignedBox3d& region) const {
       MoveShape(obstacle.shape, obstacle.place.linear(),
                 obstacle.place.translation(), &shape);
       shape = TakePartNearby(shape, region);
-      const bool is_ground = obstacle.box.sizes().head<2>().minCoeff() > kHuge;
       if (!shape.points.empty())
-        found.push_back({number, 0, std::move(shape), is_ground});
+        found.push_back({number, 0, std::move(shape), obstacle.is_ground});
     }
   }
   return found;
@@ -266,7 +294,7 @@ std::vector<ObstaclePiece> Obstacles::Find(const AlignedBox3d& region) const {
 void Obstacles::FindTriangles(int number, const Obstacle& obstacle,
                               const AlignedBox3d& region,
                               std::vector<ObstaclePiece>* found) const {
-  const Mesh& mesh = *meshes_.at(obstacle.mesh);
+  const Mesh& mesh = meshes_.at(obstacle.mesh);
 
   // The region, seen from the mesh. Without a thickness it has no inside, so
   // then this looks at all triangles.

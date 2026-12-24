@@ -182,6 +182,27 @@ TEST(Obstacles, CanBeRemoved) {
   EXPECT_TRUE(obstacles.Find(all).empty());
 }
 
+TEST(Obstacles, KeepAMeshUntilItsLastUserGoes) {
+  Obstacles obstacles;
+  const AlignedBox3d all(Vector3d(-9, -9, -9), Vector3d(9, 9, 9));
+  const auto place = Eigen::Affine3d::Identity();
+  const int mesh =
+      obstacles.AddMesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {0, 1, 2});
+  const int first = obstacles.Place("First", mesh, place);
+  const int second = obstacles.Place("Second", mesh, place);
+  Eigen::Affine3d nowhere = place;
+  nowhere.translation().x() = NAN;
+  EXPECT_LT(obstacles.Place("Nowhere", mesh, nowhere), 0);
+  obstacles.Remove(first);
+  obstacles.Remove(first);
+  EXPECT_EQ(Numbers(obstacles.Find(all)), std::vector<int>{second});
+  const int third = obstacles.Place("Third", mesh, place);
+  obstacles.Remove(second);
+  EXPECT_EQ(Numbers(obstacles.Find(all)), std::vector<int>{third});
+  obstacles.Remove(third);
+  EXPECT_LT(obstacles.Place("Fourth", mesh, place), 0);
+}
+
 TEST(Obstacles, PlacesAMeshSeveralTimes) {
   std::mt19937 random{1};
   std::vector<Vector3d> points;
@@ -404,12 +425,46 @@ TEST(Obstacles, KnowThatHeightsAreTheGround) {
   }
 }
 
+// The ground lifts whoever is inside, but nobody wants to be put on a wall
+TEST(Obstacles, KnowWhatIsTheGround) {
+  struct Thing {
+    std::string name;
+    std::vector<Vector3d> points;
+    double radius;
+    bool is_ground;
+  };
+  Eigen::Affine3d turned = Eigen::Affine3d::Identity();
+  turned.rotate(Eigen::AngleAxisd(0.7, Vector3d::UnitZ()));
+  Eigen::Affine3d leaning = turned;
+  leaning.rotate(Eigen::AngleAxisd(0.3, Vector3d::UnitX()));
+  for (const Thing& thing :
+       {Thing{"Field", BoxCorners({-30, -30, 0}, {30, 30, 1}), 0.0, true},
+        Thing{"Street", BoxCorners({-500, -4, 0}, {500, 4, 1}), 0.0, false},
+        Thing{"Wall", BoxCorners({-200, -0.2, -9}, {200, 0.2, 9}), 0.0, false},
+        Thing{"Power line", {{-100, 0, 0}, {100, 0, 0}}, 0.02, false},
+        Thing{"Tower", {{0, 0, -300}, {0, 0, 300}}, 5.0, false},
+        Thing{"Dome", {{0, 0, 0}}, 30.0, true},
+        Thing{"Rock", {{0, 0, 0}}, 5.0, false}}) {
+    for (const auto& place : {Eigen::Affine3d::Identity(), turned, leaning}) {
+      SCOPED_TRACE(testing::Message() << thing.name << "\n" << place.linear());
+      Obstacles obstacles;
+      obstacles.Add(thing.name, thing.points, thing.radius, place);
+      const auto near =
+          obstacles.Find({Vector3d(-1, -1, -1), Vector3d(1, 1, 1)});
+      ASSERT_EQ(near.size(), 1u);
+      EXPECT_EQ(near[0].is_ground, thing.is_ground);
+    }
+  }
+}
+
 TEST(Obstacles, RefusesWhatMakesNoSense) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   Obstacles obstacles;
   EXPECT_LT(obstacles.Add("Nothing", {}), 0);
   EXPECT_LT(obstacles.Add("Nowhere", {{0, nan, 0}}, 1.0), 0);
   EXPECT_LT(obstacles.Add("Negative", {{0, 0, 0}}, -1.0), 0);
+  EXPECT_LT(obstacles.Add("Endless", {{0, 0, 0}}, INFINITY), 0);
+  EXPECT_LT(obstacles.Add("Too large", {{0, 0, 0}}, 1e300), 0);
   EXPECT_LT(obstacles.AddMesh({{0, 0, 0}, {1, 0, 0}}, {0, 1, 2}), 0);
   EXPECT_LT(obstacles.AddMesh({{0, 0, 0}, {1, 0, 0}, {0, nan, 0}}, {0, 1, 2}),
             0);
@@ -445,7 +500,7 @@ TEST(Obstacles, RefuseHeightsThatMakeNoSense) {
   }));
   EXPECT_TRUE(
       is_refused([&](HeightField* f) { f->count_x = f->count_y = -2; }));
-  for (double step : {0.0, -1.0, nan, infinity}) {
+  for (double step : {0.0, -1.0, nan, infinity, 1e300}) {
     EXPECT_TRUE(is_refused([&](HeightField* f) { f->step.x() = step; }));
     EXPECT_TRUE(is_refused([&](HeightField* f) { f->step.y() = step; }));
   }
