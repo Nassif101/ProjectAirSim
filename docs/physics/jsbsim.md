@@ -135,8 +135,8 @@ JSBSim robots support two ground height modes through the robot config field
 
 | Mode | Behavior |
 | ---- | -------- |
-| `constant` | Default. Uses the terrain/floor height at the initial robot position as one fixed ground height for the whole simulation. Falls back to the scene `home-geo-point.altitude` if no terrain sample is available. |
-| `terrain` | Samples the Unreal terrain/floor height during the simulation. |
+| `constant` | Default. Uses the terrain/floor height at the initial robot position as one fixed ground height for the whole simulation. So the wheels roll on a flat ground, whatever is really there. Falls back to the scene `home-geo-point.altitude` if no terrain sample is available. |
+| `terrain` | Asks for the terrain/floor height under every wheel during the simulation. In Unity and in the Project AirSim Runtime also for its slope. |
 
 ### Terrain Callback Usage
 
@@ -152,13 +152,33 @@ After initialization, the callback installed into JSBSim depends on
 | Mode | JSBSim callback | Runtime usage |
 | ---- | --------------- | ------------- |
 | `constant` | `JSBSimConstantGroundCallback` | The Project AirSim terrain callback is sampled once at initialization. During the simulation, JSBSim receives the same fixed terrain elevation for every `GetAGLevel()` query. Unreal terrain is not queried again for JSBSim ground height. |
-| `terrain` | `JSBSimTerrainGroundCallback` | JSBSim calls back during `GetAGLevel()` queries. The callback converts JSBSim latitude/longitude to Project AirSim NED coordinates, samples the scene terrain elevation at that location, and updates JSBSim's terrain elevation before JSBSim computes AGL/contact data. If the sample is invalid, the last valid value is reused, then the home altitude fallback is used. |
+| `terrain` in Unreal | `JSBSimTerrainGroundCallback` | JSBSim calls back during `GetAGLevel()` queries. The callback converts JSBSim latitude/longitude to Project AirSim NED coordinates, samples the scene terrain elevation at that location, and updates JSBSim's terrain elevation before JSBSim computes AGL/contact data. If the sample is invalid, the last valid value is reused, then the home altitude fallback is used. |
+| `terrain` in Unity and in the runtime | `JSBSimObstacleGroundCallback` | Looks for the ground among the obstacles that the simulator knows, at the exact place of each wheel. JSBSim gets its height and its slope. Where nothing is below, the home altitude is used. |
 
 These callbacks feed JSBSim's internal ground-height calculations, including
-height-above-ground and contact-related state. Project AirSim's own collision
-response path, such as `NeedsCollisionResponse()` and
-`CalcNextKinematicsWithCollision()`, is separate from the JSBSim terrain
-callback.
+height-above-ground and contact-related state.
+
+## Collisions
+
+JSBSim only knows the ground, and only for the wheels and the other contact
+points of its model. Everything else is the task of Project AirSim. How it does
+that depends on where the simulation runs.
+
+**In Unity and in the Project AirSim Runtime** the simulator looks for contacts
+itself in every step, [as for drones](fast-physics.md#collisions):
+
+- As long as the airplane stands or rolls on its wheels, they carry it with the
+  springs, dampers and brakes of the JSBSim model.
+- The rest of the airplane is solid: the model that you see, the body box of the
+  robot configuration, the wing and the contact points of the JSBSim model that
+  are not wheels. It stops at walls and lies on the ground after a crash.
+- An airplane that is tilted by more than 60 degrees against the ground does not
+  stand on its wheels any more. Then they are as solid as the rest.
+- An airplane without wheels, such as the Skywalker X8, lands on its body.
+
+**In Unreal** the host reports what the mesh of the airplane has hit. Project
+AirSim then changes its speed in the next step, apart from hits with the ground
+from above, which it leaves to JSBSim.
 
 ## Timestep
 
@@ -179,11 +199,8 @@ If `jsbsim-dt` is omitted, Project AirSim uses `1/120` s
 ## Known Issues
 
 1. **Flat ground surface (no mesh following)**
-   - In `constant` ground mode, the simulated ground is flat at the terrain/floor height sampled at the initial robot position. Different parts of the vehicle cannot rest at different heights on sloped terrain. There is no mesh-following behavior after initialization.
+   - In `constant` ground mode, the simulated ground is flat at the terrain/floor height sampled at the initial robot position. The wheels cannot rest at different heights on sloped terrain. There is no mesh-following behavior after initialization. Use `terrain` if the ground is not flat.
    - In `terrain` ground mode, JSBSim samples terrain height at several contact points and has the capacity to respond to irregular ground surfaces.
-
-2. **Ground penetration during sustained ground movement**
-   - If a JSBSim vehicle continuously advances on the ground, it slowly sinks over time until it fully penetrates the terrain surface.
 
 ## Reference
 

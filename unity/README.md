@@ -76,12 +76,17 @@ they bounce and slide is in the robot file, not in a Physics Material.
   and vehicles pass through a larger one. An error in the log names both.
 - **Layers:** Robots are in the layer `Default`. Colliders in a layer that does
   not collide with it do not stop them (*Project Settings > Physics > Layer
-  Collision Matrix*). The *Layer Overrides* of a collider count too.
+  Collision Matrix*). The *Layer Overrides* of a collider and of its Rigidbody
+  count too.
 - **Triggers:** They do not stop vehicles, but `OnTriggerEnter` and
   `OnTriggerExit` are called as usual, for example for a gate or a landing zone.
   Unity only looks 50 times per second, whatever the speed of the simulation is,
   so a fast robot can jump over a thin trigger. A robot whose model Unity does
   not have has no collider there, so no trigger notices it.
+- **Collisions in your scripts:** Unity does not call `OnCollisionEnter` when a
+  robot touches one of your objects, because the simulator keeps the robot out
+  of it. Put a trigger around the object, or use the collision reports that the
+  client gets.
 - **Changes:** Your scripts can make, remove, move and switch colliders at any
   time. What you remove, move or switch is noticed in the next few frames. New
   colliders and changes of the size, the layer or *Is Trigger* are noticed after
@@ -98,7 +103,8 @@ Vehicles stand on a Unity `Terrain` and hit it like any other object. The
 simulator gets its heights when a scene is loaded and keeps 4 bytes for each,
 which is 67 MB for the largest one with 4097 x 4097. Its holes are holes for
 vehicles too. Unity never turns or scales a terrain, whatever its object says,
-and the simulator doesn't either.
+and the simulator doesn't either. So don't turn the object of a terrain. Only the
+colliders of its trees would turn with it.
 
 Trees that are painted on a terrain count if *Enable Tree Colliders* is on in its
 Terrain Collider and if their prefabs have box, sphere or capsule colliders.
