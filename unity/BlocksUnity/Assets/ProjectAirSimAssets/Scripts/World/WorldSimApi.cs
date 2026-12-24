@@ -92,22 +92,39 @@ namespace UnityProjectAirSim.World
             InteropPose pose, InteropVector3 scale)
         {
             GameThreadDispatcher.RunCommandOnGameThread(
-                () => SpawnObject(name, assetPath, pose, scale),
+                () =>
+                {
+                    var wanted = name;
+                    for (int i = 1; _instance._spawnedObjects.ContainsKey(name); ++i)
+                    {
+                        name = $"{wanted}_{i}";
+                    }
+                    SpawnObject(name, assetPath, pose, scale);
+                },
                 waitForCompletion: true);
-            return name; // TODO: check for name collisions + generate unique name(?)
+            return name;
         }
 
         public static bool DestroyObject(string name)
         {
-            if (!_instance._spawnedObjects.ContainsKey(name))
+            bool found = false;
+            GameThreadDispatcher.RunCommandOnGameThread(
+                () =>
+                {
+                    found = _instance._spawnedObjects.Remove(name, out var obj);
+                    if (found)
+                    {
+                        Obstacles.Remove(obj);
+                        Destroy(obj);
+                    }
+                },
+                waitForCompletion: true);
+
+            if (!found)
             {
                 Debug.LogWarning($"Can't destroy [{name}]. It either doesn't exist or it wasn't spawned by client.");
-                return false;
             }
-
-            GameThreadDispatcher.RunCommandOnGameThread(
-                () => Destroy(_instance._spawnedObjects[name]), waitForCompletion: true);
-            return true;
+            return found;
         }
 
         private static void SpawnObject(string name, string assetPath,
@@ -150,6 +167,7 @@ namespace UnityProjectAirSim.World
             newObj.transform.position = UnityTransform.NEDToUnityEUN(pose.position);
             newObj.transform.rotation = UnityTransform.NEDToUnityEUN(pose.orientation);
             newObj.transform.localScale = new Vector3(scale.y, scale.z, scale.x);
+            Obstacles.Add(newObj);
         }
 
 
@@ -245,6 +263,9 @@ namespace UnityProjectAirSim.World
             {
                 foreach (var spawnedObj in _instance._spawnedObjects)
                 {
+                    // It still exists until the end of the frame, so make sure
+                    // that it is no obstacle in the next scene
+                    spawnedObj.Value.SetActive(false);
                     Destroy(spawnedObj.Value);
                 }
                 _instance._spawnedObjects.Clear();

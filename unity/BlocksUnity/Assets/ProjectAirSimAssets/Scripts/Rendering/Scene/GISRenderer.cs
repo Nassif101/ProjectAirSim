@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 using System.Threading.Tasks;
 using UnityGLTF;
+using UnityProjectAirSim.World;
 
 namespace UnityProjectAirSim.Rendering.Scene
 {
@@ -146,6 +147,7 @@ namespace UnityProjectAirSim.Rendering.Scene
                     if (tileObj.GetComponent<KhronosGLTFComponent>().isLoadingComplete)
                     {
                         _renderedTiles.Remove(tileKey);
+                        Obstacles.Remove(tileObj);
                         Destroy(tileObj);
                     }
                 }
@@ -161,6 +163,7 @@ namespace UnityProjectAirSim.Rendering.Scene
             foreach (var tileKey in _renderedTiles.Keys)
             {
                 var tileObj = _renderedTiles[tileKey];
+                tileObj.SetActive(false);  // no obstacle in the next scene
                 Destroy(tileObj);
             }
             _renderedTiles.Clear();

@@ -69,7 +69,11 @@ namespace UnityProjectAirSim.Robot
             collider.convex = true;
             collider.sharedMesh = mesh;
             collider.enabled = collisionConfig.IsEnabled;
+        }
 
+        /// <summary>Lets Unity look for collisions of this link.</summary>
+        public void ReportCollisions()
+        {
             // A RigidBody must also be attached to get collision detections from the
             // collider
             var rigidBody = gameObject.AddComponent<Rigidbody>();

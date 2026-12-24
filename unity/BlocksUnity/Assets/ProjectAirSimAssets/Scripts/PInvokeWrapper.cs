@@ -54,6 +54,31 @@ namespace UnityProjectAirSim
             Int32 actorIndex, InteropCollisionInfo collisionInfo);
 
         [DllImport(DLL_NAME)]
+        public static extern void ClearObstacles();
+
+        [DllImport(DLL_NAME)]
+        public static extern Int32 AddObstacle(string name, InteropVector3[] points,
+                                               Int32 pointCount, float radius);
+
+        [DllImport(DLL_NAME)]
+        public static extern Int32 AddObstacleMesh(
+            InteropVector3[] points, Int32 pointCount, Int32[] triangles,
+            Int32 triangleCount);
+
+        [DllImport(DLL_NAME)]
+        public static extern Int32 PlaceObstacleMesh(string name, Int32 mesh,
+                                                     InteropVector3[] columns);
+
+        [DllImport(DLL_NAME)]
+        public static extern void RemoveObstacle(Int32 number);
+
+        [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool SetRobotBody(Int32 actorIndex,
+                                               InteropVector3[] points,
+                                               Int32 pointCount);
+
+        [DllImport(DLL_NAME)]
         public static extern void SetRobotKinematicsCallback(
             Int32 actorIndex, IntPtr setUnityRobotKinematicsPtr);
 

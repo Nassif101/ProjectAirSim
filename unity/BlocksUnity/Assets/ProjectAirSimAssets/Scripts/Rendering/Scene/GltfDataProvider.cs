@@ -11,6 +11,7 @@ using UnityGLTF.Loader;
 using UnityEngine;
 using Unity.Jobs;
 using Unity.Collections;
+using UnityProjectAirSim.World;
 
 namespace UnityProjectAirSim.Rendering.Scene
 {
@@ -131,6 +132,7 @@ namespace UnityProjectAirSim.Rendering.Scene
             var meshConvexCollider = gameObj.AddComponent<MeshCollider>();
             meshConvexCollider.sharedMesh = meshFilter.mesh;
             meshConvexCollider.convex = true;
+            Obstacles.Add(gameObj);
         }
 
         private struct TransformVerticiesJob : IJobParallelFor

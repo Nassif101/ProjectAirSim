@@ -61,6 +61,8 @@ namespace UnityProjectAirSim
                 }
             }
 
+            Obstacles.SendAll();
+
             CaptureSchedule.Start();
 
             // Initialize segmentation object IDs

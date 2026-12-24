@@ -63,6 +63,36 @@ extern "C" EXPORT void SetActuatedTransformCallback(
 
 extern "C" EXPORT void SetRobotHasCollided(int actor_index, bool has_collided);
 
+// The following functions tell what robots can hit. Points are in global NED
+// coordinates. All obstacles are gone when a scene is unloaded.
+extern "C" EXPORT void ClearObstacles();
+
+// Adds the solid around some points, made thicker by a radius. Returns its
+// number, or -1 if that makes no sense.
+extern "C" EXPORT int AddObstacle(const char* name,
+                                  const UnityInterop::InteropVector3* points,
+                                  int point_count, float radius);
+
+// Adds triangles that PlaceObstacleMesh can put into the scene several times.
+// Returns the number of the mesh or -1.
+extern "C" EXPORT int AddObstacleMesh(
+    const UnityInterop::InteropVector3* points, int point_count,
+    const int* triangles, int triangle_count);
+
+// `columns` are the three axes and the origin of the mesh in the scene.
+// Returns the number of the obstacle or -1.
+extern "C" EXPORT int PlaceObstacleMesh(
+    const char* name, int mesh, const UnityInterop::InteropVector3* columns);
+
+extern "C" EXPORT void RemoveObstacle(int number);
+
+// Gives a robot the shape of the solid around these points, seen from its
+// origin. Returns false if the robot does not look for obstacles itself. Then
+// InvokeCollisionDetection has to tell what it touches.
+extern "C" EXPORT bool SetRobotBody(int actor_index,
+                                    const UnityInterop::InteropVector3* points,
+                                    int point_count);
+
 extern "C" EXPORT void PublishImages(
     int actor_index, int sensor_index,
     UnityInterop::InteropImageMessage* interop_image_messages);

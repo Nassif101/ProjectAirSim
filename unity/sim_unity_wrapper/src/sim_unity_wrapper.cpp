@@ -16,6 +16,7 @@
 #include "core_sim/sensors/camera.hpp"
 #include "core_sim/service_method.hpp"
 #include "nng/nng.h"
+#include "physics_world.hpp"
 #include "tile_manager.hpp"
 
 namespace projectairsim = microsoft::projectairsim;
@@ -239,6 +240,65 @@ void SetRobotHasCollided(int actor_index, bool has_collided) {
   } else {
     // TODO Log warning
   }
+}
+
+namespace {
+
+projectairsim::Obstacles* GetObstacles() {
+  return simserver ? &simserver->GetPhysicsWorld()->GetObstacles() : nullptr;
+}
+
+std::vector<Eigen::Vector3d> ToVectors(
+    const UnityInterop::InteropVector3* points, int count) {
+  std::vector<Eigen::Vector3d> vectors;
+  for (int i = 0; points != nullptr && i < count; ++i)
+    vectors.emplace_back(points[i].x, points[i].y, points[i].z);
+  return vectors;
+}
+
+}  // namespace
+
+void ClearObstacles() {
+  if (auto* obstacles = GetObstacles()) obstacles->Clear();
+}
+
+int AddObstacle(const char* name, const UnityInterop::InteropVector3* points,
+                int point_count, float radius) {
+  auto* obstacles = GetObstacles();
+  if (obstacles == nullptr) return -1;
+  return obstacles->Add(name, ToVectors(points, point_count), radius);
+}
+
+int AddObstacleMesh(const UnityInterop::InteropVector3* points, int point_count,
+                    const int* triangles, int triangle_count) {
+  auto* obstacles = GetObstacles();
+  if (obstacles == nullptr || triangles == nullptr) return -1;
+  return obstacles->AddMesh(
+      ToVectors(points, point_count),
+      std::vector<int>(triangles, triangles + 3 * triangle_count));
+}
+
+int PlaceObstacleMesh(const char* name, int mesh,
+                      const UnityInterop::InteropVector3* columns) {
+  auto* obstacles = GetObstacles();
+  if (obstacles == nullptr || columns == nullptr) return -1;
+  const auto axes = ToVectors(columns, 4);
+  Eigen::Affine3d place;
+  place.linear() << axes[0], axes[1], axes[2];
+  place.translation() = axes[3];
+  return obstacles->Place(name, mesh, place);
+}
+
+void RemoveObstacle(int number) {
+  if (auto* obstacles = GetObstacles()) obstacles->Remove(number);
+}
+
+bool SetRobotBody(int actor_index, const UnityInterop::InteropVector3* points,
+                  int point_count) {
+  projectairsim::Robot robot;
+  return GetRobotByActorIndex(actor_index, robot) &&
+         simserver->GetPhysicsWorld()->SetRobotBody(
+             robot.GetID(), ToVectors(points, point_count));
 }
 
 bool GetCameraByIndex(int actor_index, int sensor_index,
