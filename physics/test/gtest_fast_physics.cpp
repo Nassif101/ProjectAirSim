@@ -488,19 +488,17 @@ TEST(FastPhysicsBody, KnowsItsSize) {
   auto& robot = dynamic_cast<projectairsim::Robot&>(
       simulator.GetScene().GetActors()[0].get());
   projectairsim::FastPhysicsBody body(robot);
-  Eigen::AlignedBox3f size;
-  float lowest_propeller = -1.0f;
-  for (const auto& corner : body.InitializeCorners(robot.GetLinks())) {
+  Eigen::AlignedBox3d size;
+  double lowest_propeller = -1.0;
+  for (const auto& corner : body.GetCorners({})) {
     size.extend(corner);
-    if (corner.head<2>().norm() > 0.2f)
+    if (corner.head<2>().norm() > 0.2)
       lowest_propeller = std::max(lowest_propeller, corner.z());
   }
-  const float reach = 0.253f + 0.5f * 0.2286f;  // to the tip of a propeller
-  EXPECT_LT((size.max() - projectairsim::Vector3(reach, reach, 0.02f)).norm(),
-            1e-5f);
-  EXPECT_LT((size.min() + projectairsim::Vector3(reach, reach, 0.02f)).norm(),
-            1e-5f);
-  EXPECT_NEAR(lowest_propeller, -0.01f, 1e-5f);
+  const double reach = 0.253 + 0.5 * 0.2286;  // to the tip of a propeller
+  EXPECT_LT((size.max() - Eigen::Vector3d(reach, reach, 0.02)).norm(), 1e-5);
+  EXPECT_LT((size.min() + Eigen::Vector3d(reach, reach, 0.02)).norm(), 1e-5);
+  EXPECT_NEAR(lowest_propeller, -0.01, 1e-5);
 }
 
 TEST(FastPhysicsBody, IsStillGrounded) {

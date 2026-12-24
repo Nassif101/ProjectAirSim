@@ -43,8 +43,10 @@ class FastPhysicsBody : public BasePhysicsBody {
   std::vector<std::reference_wrapper<const Link>> InitializeLiftDragLinks(
       const std::vector<Link>& links);
 
-  // The corners of the body, seen from its centre of gravity
-  std::vector<Vector3> InitializeCorners(const std::vector<Link>& links);
+  // What sticks out: the body, which these points describe, or a simple box if
+  // there are none, and the propellers
+  std::vector<Eigen::Vector3d> GetCorners(
+      const std::vector<Eigen::Vector3d>& points) const;
 
   void ReadRobotData();
   void WriteRobotData(const Kinematics& kinematics,
@@ -55,9 +57,10 @@ class FastPhysicsBody : public BasePhysicsBody {
   bool NeedsCollisionResponse(const Kinematics& next_kin);
 
   // Makes the body look itself for what is in its way. It gets the shape of the
-  // solid around these points, or a simple one if there are none. Otherwise
-  // somebody else has to report its contacts. That is always so for robots
-  // with wheels: then this returns false.
+  // solid around these points and its propellers, or around a simple box and
+  // its propellers if there are no points. Otherwise somebody else has to
+  // report its contacts. That is always so for robots with wheels: then this
+  // returns false.
   bool SetObstacles(const Obstacles* obstacles,
                     const std::vector<Eigen::Vector3d>& points);
   bool FindsObstacles() const { return stepper_.HasShape(); }

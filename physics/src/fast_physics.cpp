@@ -263,16 +263,21 @@ FastPhysicsBody::InitializeLiftDragLinks(const std::vector<Link>& links) {
   return lift_drag_links;
 }
 
-// The configuration does not describe the shape of the vehicle. So this takes
-// the box that its drag is calculated with and adds the discs of its propellers.
-std::vector<Vector3> FastPhysicsBody::InitializeCorners(
-    const std::vector<Link>& links) {
-  std::vector<Vector3> corners;
-  const Vector3 half_box = links[0].GetInertial().GetBodyBox() / 2;
-  for (float x : {-1.0f, 1.0f})
-    for (float y : {-1.0f, 1.0f})
-      for (float z : {-1.0f, 1.0f})
-        corners.push_back(half_box.cwiseProduct(Vector3(x, y, z)));
+// Its body are the given points. If there are none, it is the box that the drag
+// is calculated with, because the configuration does not describe the shape.
+// The discs of the propellers always belong to the vehicle.
+std::vector<Eigen::Vector3d> FastPhysicsBody::GetCorners(
+    const std::vector<Eigen::Vector3d>& points) const {
+  std::vector<Eigen::Vector3d> corners = points;
+  if (corners.empty()) {
+    const Vector3 half_box =
+        sim_robot_.GetLinks()[0].GetInertial().GetBodyBox() / 2;
+    for (float x : {-1.0f, 1.0f})
+      for (float y : {-1.0f, 1.0f})
+        for (float z : {-1.0f, 1.0f})
+          corners.push_back(
+              half_box.cwiseProduct(Vector3(x, y, z)).cast<double>());
+  }
 
   constexpr int kPlacesPerPropeller = 8;
   for (const Actuator& actuator : sim_robot_.GetActuators()) {
@@ -289,7 +294,7 @@ std::vector<Vector3> FastPhysicsBody::InitializeCorners(
       pose.position = tilt * (0.5f * settings.propeller_diameter * blade);
       const auto& refframe = static_cast<const TransformTree::RefFrame&>(rotor);
       refframe.GetTransformTree()->Convert(pose, refframe, *this, &pose);
-      corners.push_back(pose.position);
+      corners.push_back(pose.position.cast<double>());
     }
   }
   return corners;
@@ -378,13 +383,8 @@ bool FastPhysicsBody::NeedsCollisionResponse(const Kinematics& next_kin) {
 bool FastPhysicsBody::SetObstacles(const Obstacles* obstacles,
                                    const std::vector<Eigen::Vector3d>& points) {
   if (sim_robot_.HasWheels()) return false;
-  std::vector<Eigen::Vector3d> corners = points;
-  if (corners.empty()) {
-    for (const Vector3& corner : InitializeCorners(sim_robot_.GetLinks()))
-      corners.push_back(corner.cast<double>());
-  }
   obstacles_ = obstacles;
-  stepper_.SetShape(MakeConvexShape(corners));
+  stepper_.SetShape(MakeConvexShape(GetCorners(points)));
   return true;
 }
 

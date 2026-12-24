@@ -179,10 +179,12 @@ class RobotAmongObstacles : public ::testing::Test {
     }
   }
 
-  void Put(const projectairsim::Vector3& position) {
+  void Put(const projectairsim::Vector3& position,
+           const projectairsim::Quaternion& orientation =
+               projectairsim::Quaternion::Identity()) {
     projectairsim::Kinematics kinematics;
     kinematics.pose.position = position;
-    kinematics.pose.orientation = projectairsim::Quaternion::Identity();
+    kinematics.pose.orientation = orientation;
     kinematics.twist = projectairsim::Kinematics().twist;
     robot_->UpdateKinematics(kinematics);
   }
@@ -247,6 +249,49 @@ TEST_F(RobotAmongObstacles, HasTheSizeOfItsBodyIfNobodyTellsItsShape) {
   Put({0, 0, -0.3f});
   Fly(2.0);
   EXPECT_NEAR(Height(), 0.5 * 0.04 + 0.001, 5e-4);
+}
+
+// On its side it is the propellers that touch the ground first
+TEST_F(RobotAmongObstacles, HasPropellersWhateverItsShape) {
+  constexpr double kHalfWidth = 0.253 + 0.2286 / 2;
+  world_.GetObstacles().Add("Floor", Box({-9, -9, 0}, {9, 9, 1}));
+  for (const auto& points : {std::vector<Vector3d>(),
+                             Box({-0.09, -0.055, -0.02}, {0.09, 0.055, 0.1})}) {
+    SCOPED_TRACE(points.size());
+    ASSERT_TRUE(world_.SetRobotBody("Drone1", points));
+    Put({0, 0, -1},
+        projectairsim::Quaternion(Eigen::AngleAxisf(
+            static_cast<float>(M_PI / 2), projectairsim::Vector3::UnitX())));
+    Fly(0.25);
+    ASSERT_FALSE(robot_->GetCollisionInfo().has_collided);
+    for (int i = 0; i < 100 && !robot_->GetCollisionInfo().has_collided; ++i)
+      Fly(0.003);
+    EXPECT_NEAR(-robot_->GetCollisionInfo().position.z(), kHalfWidth, 0.015);
+  }
+}
+
+TEST_F(RobotAmongObstacles, StaysOnTheGroundWhereverItIsPut) {
+  world_.GetObstacles().Add("Floor", Box({-99, -99, 0}, {99, 99, 10}));
+  ASSERT_TRUE(world_.SetRobotBody("Drone1",
+                                  Box({-0.2, -0.2, -0.05}, {0.2, 0.2, 0.05})));
+  Put({0, 0, -0.5f});
+  Fly(2.0);
+  const float height = -robot_->GetKinematics().pose.position.z();
+  ASSERT_NEAR(height, 0.051, 5e-4);
+  for (float step : {0.0f, 0.05f, 1.0f})
+    for (double pause : {0.003, 0.02, 0.5}) {
+      SCOPED_TRACE(step);
+      SCOPED_TRACE(pause);
+      for (int i = 1; i <= 20; ++i) {
+        Put({i * step, 0, -height});
+        Fly(pause);
+        ASSERT_NEAR(Height(), height, 1e-4) << i;
+        ASSERT_NEAR(robot_->GetKinematics().pose.position.x(), i * step, 1e-4);
+      }
+      Fly(0.5);
+      EXPECT_NEAR(Height(), height, 1e-4);
+      EXPECT_TRUE(robot_->GetKinematics().twist.linear.isZero(0.0f));
+    }
 }
 
 TEST_F(RobotAmongObstacles, IsHeldAfterAStartOnTheGround) {

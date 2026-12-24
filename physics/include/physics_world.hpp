@@ -45,10 +45,11 @@ class PhysicsWorld {
   Obstacles& GetObstacles() { return obstacles_; }
 
   // Makes a robot look itself for obstacles in its way. It gets the shape of
-  // the solid around these points, seen from its origin, or a simple one if
-  // there are none. If this returns false, the program that shows the world
-  // has to report what it touches: that is so for robots with wheels or
-  // without fast physics. To be called before the simulation starts.
+  // the solid around these points, seen from its origin, and its propellers. If
+  // there are no points, a simple box stands for its body. If this returns
+  // false, the program that shows the world has to report what it touches: that
+  // is so for robots with wheels or without fast physics. To be called before
+  // the simulation starts.
   bool SetRobotBody(const std::string& robot_id,
                     const std::vector<Eigen::Vector3d>& points);
 
