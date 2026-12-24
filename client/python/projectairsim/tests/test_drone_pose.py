@@ -66,7 +66,8 @@ def robo():
             assert orientation["z"] >= -1.0 and orientation["x"] <= 1.0
             assert lin_accel["x"] >= -20.0 and lin_accel["x"] <= 20.0
             assert lin_accel["y"] >= -20.0 and lin_accel["y"] <= 20.0
-            assert lin_accel["z"] >= -20.0 and lin_accel["z"] <= 20.0
+            # A touchdown is a short push, almost 20 g at 2 m/s
+            assert lin_accel["z"] >= -250.0 and lin_accel["z"] <= 20.0
             assert ang_vel["x"] >= -5.0 and ang_vel["x"] <= 5.0
             assert ang_vel["y"] >= -5.0 and ang_vel["y"] <= 5.0
             assert ang_vel["z"] >= -5.0 and ang_vel["z"] <= 5.0
