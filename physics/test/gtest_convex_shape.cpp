@@ -225,6 +225,38 @@ TEST(ConvexShape, CutsRandomSolidsRight) {
   }
 }
 
+// A flat one has no inside, so its part must not go on beyond its edges
+TEST(ConvexShape, CutsFlatOnesAtTheirEdges) {
+  RandomShapes random;
+  const Eigen::AlignedBox3d box(Vector3d(-0.6, -0.5, -0.4),
+                                Vector3d(0.3, 0.7, 0.9));
+  const auto distance = [](const Vector3d& point, const ConvexShape& shape) {
+    Separation separation;
+    const bool is_apart = FindSeparation(MakeConvexShape({point}), shape,
+                                         Vector3d::UnitZ(), &separation);
+    return is_apart ? separation.gap : 0.0;
+  };
+  int count = 0;
+  for (int i = 0; i < 300; ++i) {
+    const auto corners = random.Points(3, 1.0);
+    const auto triangle = MakeTriangle(corners[0], corners[1], corners[2]);
+    const auto part = CutShape(triangle, box);
+    for (const Vector3d& point : part.points) {
+      EXPECT_LT(distance(point, triangle), 1e-9);
+      EXPECT_LT(box.exteriorDistance(point), 1e-9);
+      ++count;
+    }
+    for (Vector3d weights : random.Points(30, 1.0)) {
+      weights = weights.cwiseAbs() / weights.cwiseAbs().sum();
+      const Vector3d point = weights[0] * corners[0] + weights[1] * corners[1] +
+                             weights[2] * corners[2];
+      if (box.contains(point) && !part.points.empty())
+        EXPECT_LT(distance(point, part), 0.002);
+    }
+  }
+  EXPECT_GT(count, 500);
+}
+
 TEST(ConvexShape, FindsTheNearestPlaces) {
   const auto box = MakeConvexShape(BoxCorners({0, 0, 0}, {1, 1, 1}));
   const auto other = MakeConvexShape(BoxCorners({1.5, 0.2, 0.3}, {2, 3, 4}));

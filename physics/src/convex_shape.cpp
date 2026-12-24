@@ -367,7 +367,8 @@ ConvexShape CutShape(const ConvexShape& shape, const Eigen::AlignedBox3d& box) {
     side = Clip(std::move(side), inside_box);
     points.insert(points.end(), side.begin(), side.end());
   }
-  for (int axis = 0; axis < 3; ++axis) {
+  const bool is_flat = shape.faces.size() == 2;  // nothing can be inside it
+  for (int axis = 0; axis < 3 && !is_flat; ++axis) {
     const int u = (axis + 1) % 3, v = (axis + 2) % 3;
     for (const Vector3d& end : {low, high}) {
       std::vector<Vector3d> side(4, end);
