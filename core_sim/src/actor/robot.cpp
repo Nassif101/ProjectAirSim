@@ -1028,16 +1028,18 @@ void Robot::Impl::OnBeginUpdate() {
     topic_manager_.RegisterTopic(topic_ref.get());
   }
 
-  topic_manager_.RegisterTopic(actual_kinematics_topic_,
-                               [this](const Topic&, bool is_subscribed) {
-                                 actual_kinematics_is_subscribed_ =
-                                     is_subscribed;
-                               });
-  topic_manager_.RegisterTopic(estimated_kinematics_topic_,
-                               [this](const Topic&, bool is_subscribed) {
-                                 estimated_kinematics_is_subscribed_ =
-                                     is_subscribed;
-                               });
+  topic_manager_.RegisterTopic(
+      actual_kinematics_topic_,
+      [this](const Topic&, bool is_subscribed) {
+        actual_kinematics_is_subscribed_ = is_subscribed;
+      },
+      /*keeps_last_value=*/false);
+  topic_manager_.RegisterTopic(
+      estimated_kinematics_topic_,
+      [this](const Topic&, bool is_subscribed) {
+        estimated_kinematics_is_subscribed_ = is_subscribed;
+      },
+      /*keeps_last_value=*/false);
 
   // Subscribe to topics and bind their callbacks
   topic_manager_.SubscribeTopic(

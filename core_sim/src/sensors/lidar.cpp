@@ -337,10 +337,12 @@ const LidarSettings& Lidar::Impl::GetLidarSetting() const {
 }
 
 void Lidar::Impl::OnBeginUpdate() {
-  topic_manager_.RegisterTopic(lidar_topic,
-                               [this](const Topic&, bool is_subscribed) {
-                                 is_subscribed_ = is_subscribed;
-                               });
+  topic_manager_.RegisterTopic(
+      lidar_topic,
+      [this](const Topic&, bool is_subscribed) {
+        is_subscribed_ = is_subscribed;
+      },
+      /*keeps_last_value=*/false);
 }
 
 void Lidar::Impl::PublishLidarMsg(const LidarMessage& lidar_msg) {

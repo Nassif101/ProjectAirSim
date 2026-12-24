@@ -307,3 +307,52 @@ TEST(TopicManager, PublicationCallbackCanPublishAnotherMessage) {
   manager.PublishTopic(topic, first);
   ASSERT_EQ(complete.wait_for(std::chrono::seconds(2)), std::future_status::ready);
 }
+
+// Cameras only take pictures while somebody wants them, so their last picture
+// is as old as the last subscription. But their details are published only
+// once.
+TEST(TopicManager, StartsASubscriptionWithTheLastValueUnlessItIsOld) {
+  projectairsim::Logger logger(
+      [](const std::string&, projectairsim::LogLevel, const std::string&) {});
+  projectairsim::TopicManager manager(logger);
+  manager.Load(nlohmann::json{{"ip", "127.0.0.1"}, {"port", 18987}});
+  manager.Start();
+  nng_socket client = NNG_SOCKET_INITIALIZER;
+  ASSERT_EQ(nng_pair0_open(&client), 0);
+  nng_socket_set_ms(client, NNG_OPT_RECVTIMEO, 300);
+  ASSERT_EQ(nng_dial(client, "tcp://127.0.0.1:18987", nullptr, 0), 0);
+  const auto topic = projectairsim::Scene::MakeLifecycleTopic();
+  const auto tell = [&](projectairsim::FrameType type) {
+    const std::string frame = PackTopicFrame(type, topic.GetPath(), "");
+    EXPECT_EQ(
+        nng_send(client, const_cast<char*>(frame.data()), frame.size(), 0), 0);
+  };
+  const auto gets_a_value = [&] {
+    void* data = nullptr;
+    size_t size = 0;
+    if (nng_recv(client, &data, &size, NNG_FLAG_ALLOC) != 0) return false;
+    nng_free(data, size);
+    return true;
+  };
+  projectairsim::PoseStampedMessage value(
+      1, projectairsim::Vector3::Zero(), projectairsim::Quaternion::Identity());
+
+  for (const bool keeps_last_value : {true, false}) {
+    SCOPED_TRACE(keeps_last_value);
+    manager.RegisterTopic(
+        topic, [](const projectairsim::Topic&, bool) {}, keeps_last_value);
+    tell(projectairsim::FrameType::kSubscribe);
+    EXPECT_FALSE(gets_a_value());
+    manager.PublishTopic(topic, value);
+    EXPECT_TRUE(gets_a_value());
+
+    tell(projectairsim::FrameType::kUnsubscribe);
+    tell(projectairsim::FrameType::kSubscribe);
+    EXPECT_EQ(gets_a_value(), keeps_last_value);
+    manager.PublishTopic(topic, value);
+    EXPECT_TRUE(gets_a_value());
+    manager.UnregisterTopic(topic);
+  }
+  nng_close(client);
+  manager.Stop();
+}

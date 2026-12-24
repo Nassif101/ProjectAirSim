@@ -47,9 +47,13 @@ class TopicManager {
 
   bool ContainsTopic(const std::string& topic_path) const;
 
+  // A new subscriber gets the last value at once. Set keeps_last_value to false
+  // for topics that are only published while somebody subscribes to them, whose
+  // last value is as old as the subscription before.
   void RegisterTopic(const Topic& topic,
                      std::function<void(const Topic& topic, bool is_subscribed)>
-                         callback_subscribed = nullptr);
+                         callback_subscribed = nullptr,
+                     bool keeps_last_value = true);
 
   void SubscribeTopic(const Topic& topic,
                       std::function<void(const projectairsim::Topic&,
