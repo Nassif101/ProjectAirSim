@@ -49,7 +49,7 @@ struct HomeGeoPoint {
   double cos_lat;
   double sin_lat;
 
-  HomeGeoPoint() {}
+  HomeGeoPoint() { Initialize(GeoPoint()); }
 
   explicit HomeGeoPoint(const GeoPoint& home_geo_point_val) {
     Initialize(home_geo_point_val);
