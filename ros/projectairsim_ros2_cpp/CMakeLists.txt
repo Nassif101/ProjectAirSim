@@ -22,6 +22,7 @@ find_package(rosidl_default_generators REQUIRED)
 find_package(rosidl_runtime_cpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 
 # ROS2 RMW implementations load the generated type support at runtime.
@@ -106,6 +107,7 @@ ament_target_dependencies(projectairsim_ros2_cpp_node
   rosgraph_msgs
   sensor_msgs
   std_msgs
+  tf2
   tf2_ros
 )
 
@@ -183,8 +185,10 @@ if(BUILD_TESTING)
     )
     ament_target_dependencies(ros2_conversion_utils_test
       geometry_msgs
+      nav_msgs
       sensor_msgs
       rosidl_runtime_cpp
+      tf2
     )
     target_link_libraries(ros2_conversion_utils_test
       ProjectAirsimClient

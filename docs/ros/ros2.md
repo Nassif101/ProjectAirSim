@@ -29,12 +29,12 @@ The package depends on:
 | `rosidl_default_generators` | Custom service/action generation |
 | `rclcpp` | ROS2 C++ node |
 | `rclcpp_action` | `MoveOnPath` action server |
-| `geometry_msgs` | poses and path goals |
-| `nav_msgs` | occupancy grid service responses |
+| `geometry_msgs` | poses, path goals and speed commands |
+| `nav_msgs` | odometry and occupancy grid service responses |
 | `rosgraph_msgs` | simulation clock topic |
 | `sensor_msgs` | sensor topics |
 | `std_msgs` | topic info and raw JSON fallback topics |
-| `tf2_ros` | TF broadcasting |
+| `tf2`, `tf2_ros` | TF broadcasting |
 
 ## Build
 
@@ -104,6 +104,10 @@ when Project AirSim reports topic information.
 | `publish_unmatched_as_json` | `false` | Publish unsupported Project AirSim topics as `std_msgs/String` JSON. |
 | `publish_tf` | `true` | Broadcast TF transforms from `/actual_pose` and camera pose payloads. |
 | `tf_world_frame_id` | `map` | Parent frame used for TF transforms. |
+| `tf_drone_pose` | `actual` | Which pose of the drones to broadcast as TF: `actual` (exact), `estimated` (what the flight controller believes, below `tf_odom_frame_id`), or `none`. |
+| `tf_odom_frame_id` | `odom` | Parent frame of the poses that the flight controller believes in. |
+| `ros_conventions` | `false` | Use ROS directions for goals and ROS frames for sensors. See [Navigation](#navigation). |
+| `cmd_vel_timeout_sec` | `0.5` | How long a drone follows a speed command if no other one arrives. |
 | `refresh_topics_period_sec` | `0.0` | Periodic topic discovery interval. `0.0` disables polling; use a positive value if the bridge starts before a scene is loaded, or if topics can change outside this node. |
 | `vehicle_name` | `Drone1` | Vehicle used for single-drone services/actions. |
 | `service_root` | `/projectairsim` | Root namespace for command services and actions. |
@@ -215,6 +219,7 @@ Implemented typed topic conversions:
 | Project AirSim topic suffix | ROS2 topic suffix | ROS2 topic type |
 |---|---|---|
 | `/actual_pose` | `/actual_pose` | `geometry_msgs/msg/PoseStamped` |
+| `/actual_kinematics`, `/estimated_kinematics` | same suffix | `nav_msgs/msg/Odometry` |
 | `/gps` | `/gps` | `sensor_msgs/msg/NavSatFix` |
 | `/imu`, `/imu_kinematics` | `/imu` | `sensor_msgs/msg/Imu` |
 | `/barometer` | `/barometer` | `sensor_msgs/msg/FluidPressure` |
@@ -244,6 +249,56 @@ If you want raw JSON fallback topics for unsupported Project AirSim topics:
 ```bash
 ros2 run projectairsim_ros2_cpp projectairsim_ros2_cpp_node --ros-args \
   -p publish_unmatched_as_json:=true
+```
+
+## Navigation
+
+The bridge offers what navigation programs expect from a robot:
+
+| Topic | Type | Description |
+|---|---|---|
+| `/projectairsim/Drone1/cmd_vel` | `geometry_msgs/msg/Twist` | Speed commands to the drone: forward, left and up in m/s, and the turn to the left in rad/s. |
+| `/ProjectAirsim/<scene_name>/robots/<vehicle_name>/estimated_kinematics` | `nav_msgs/msg/Odometry` | Where the flight controller believes the drone is, and how fast it moves. |
+| `/ProjectAirsim/<scene_name>/robots/<vehicle_name>/actual_kinematics` | `nav_msgs/msg/Odometry` | Where the drone really is, to check the result. |
+
+Both odometry topics come with every step of the simulation. Positions are in
+meters to the north, west and up. Speeds are forward, left and up as seen from
+the drone, as usual in ROS.
+
+Speed commands work once the drone is in the air. Send them again and again, for
+example 20 times per second. If none arrives for `cmd_vel_timeout_sec`, the drone
+stops and stays where it is:
+
+```bash
+ros2 topic pub -r 20 /projectairsim/Drone1/cmd_vel geometry_msgs/msg/Twist \
+  "{linear: {x: 1.0}, angular: {z: 0.3}}"
+```
+
+By default, TF contains the exact pose of the drone, `map` -> `Drone1`. A program
+that finds out by itself where the drone is, such as SLAM, needs this place in
+the tree. There are two ways to make room for it:
+
+- `tf_drone_pose:=estimated` broadcasts the pose that the flight controller
+  believes in as `odom` -> `Drone1`. The program adds `map` -> `odom`.
+- `tf_drone_pose:=none` leaves all of it to the program.
+
+The bridge was first made without some ROS conventions, and programs may rely on
+that. `ros_conventions:=true` changes the following:
+
+| | `ros_conventions:=false` | `ros_conventions:=true` |
+|---|---|---|
+| Goals of `move_to_position` and `move_on_path` | north, east, down; positive yaw turns right | north, west, up as in the published positions; positive yaw turns left |
+| Frame of pictures and `camera_info` | looks along x | `<camera frame>_optical`, looks along z with x to the right, as image tools expect |
+| Frame of laser points | the drone, although the points are as seen from the scanner | the scanner |
+| Place of the sensors in TF | below `map` | below their drone |
+
+A robot for SLAM tests can start like this:
+
+```bash
+ros2 run projectairsim_ros2_cpp projectairsim_ros2_cpp_node --ros-args \
+  -p scene_config:=scene_lidar_drone.jsonc \
+  -p sim_config_path:=../client/python/example_user_scripts/sim_config \
+  -p ros_conventions:=true -p tf_drone_pose:=estimated
 ```
 
 ## Services
@@ -386,6 +441,9 @@ ros2 service call /projectairsim/create_voxel_grid projectairsim_ros2_cpp/srv/Cr
   '{position_x: 0.0, position_y: 0.0, position_z: -4.0, ncells_x: 20, ncells_y: 20, ncells_z: 10, resolution: 1.0, n_z_resolution: 10, output_file: "/tmp/projectairsim_voxel_grid.binvox"}'
 ```
 
+Positions for the voxel grid and the occupancy grid are always north, east and
+down.
+
 Return a ROS2 occupancy grid. The 3D voxel grid is projected into a 2D
 `nav_msgs/OccupancyGrid`; a cell is occupied if any voxel in its Z column is
 occupied.
@@ -481,7 +539,8 @@ below:
 |---|---|
 | Radar typed messages | Implemented as `projectairsim_ros2_cpp/msg/RadarScan` and `RadarTracks`. |
 | Camera info topics | Implemented as `<camera_topic>/camera_info` with `sensor_msgs/msg/CameraInfo`. |
-| TF broadcasting | Implemented for vehicle pose and camera pose payloads; controlled by `publish_tf`. |
+| TF broadcasting | Implemented for vehicle, camera and laser scanner poses; controlled by `publish_tf`, `tf_drone_pose` and `ros_conventions`. |
+| Odometry and speed commands | Implemented as `nav_msgs/msg/Odometry` and `cmd_vel`. |
 | Segmentation and object material/texture services | Implemented as typed ROS2 services. |
 
 Remaining gaps are narrower typed wrappers for Project AirSim request paths that
