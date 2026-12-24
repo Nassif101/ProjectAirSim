@@ -134,10 +134,13 @@ class World::Impl {
       const std::filesystem::path& path_in,
       const std::filesystem::path& path_sim_config,
       std::filesystem::path* ppath_out) noexcept;
+  static Status LoadConfigFiles(const std::filesystem::path& path_sim_config,
+                                json* pjson_config, VecStr* pvec_str_path_out);
   static Status LoadSceneConfig(const std::string& scene_config_name,
                                 const std::string& sim_config_path,
                                 int sim_instance_idx, json* pjson_config_out,
                                 FilePaths* pfile_paths_out);
+  static void MergeConfig(const json& json_from, json* pjson_into);
 
  protected:
   Status LoadObjectsViaFileFromConfig(const json& json_config,
@@ -1435,28 +1438,10 @@ Status World::Impl::LoadSceneConfig(const std::string& scene_config_name,
       for (auto& json_actor : vec_actors) {
         if ((json_actor["type"] == "robot") &&
             json_actor.contains("robot-config")) {
-          json json_actor_config = json_actor["robot-config"];
-
-          if (json_actor_config.is_string()) {
-            std::filesystem::path path_config;
-            std::string str_path;
-
-            if ((status = MakeAbsoluteSimConfigPath(
-                     std::filesystem::path(
-                         static_cast<std::string>(json_actor_config)),
-                     path_sim_config, &path_config)) != Status::OK)
-              goto LError;
-            str_path = path_config.string();
-
-            if ((err = LoadJSONCFromFile(str_path, &json_actor_config)) != 0) {
-              status = internal::ErrnoToStatus(err);
-              goto LError;
-            }
-
-            json_actor["robot-config"] = json_actor_config;
-            pfile_paths_out->vec_str_robot_actor.emplace_back(
-                std::move(str_path));
-          }
+          if ((status = LoadConfigFiles(
+                   path_sim_config, &json_actor["robot-config"],
+                   &pfile_paths_out->vec_str_robot_actor)) != Status::OK)
+            goto LError;
         }
       }
     }
@@ -1469,27 +1454,10 @@ Status World::Impl::LoadSceneConfig(const std::string& scene_config_name,
     for (auto& json_actor : vec_actors) {
       if ((json_actor["type"] == "env_actor") &&
           json_actor.contains("env-actor-config")) {
-        auto& json_actor_config = json_actor["env-actor-config"];
-
-        if (json_actor_config.is_string()) {
-          std::filesystem::path path_config;
-          std::string str_path;
-
-          if ((status = MakeAbsoluteSimConfigPath(
-                   std::filesystem::path(
-                       static_cast<std::string>(json_actor_config)),
-                   path_sim_config, &path_config)) != Status::OK)
-            goto LError;
-          str_path = path_config.string();
-
-          if ((err = LoadJSONCFromFile(str_path, &json_actor_config)) != 0) {
-            status = internal::ErrnoToStatus(err);
-            goto LError;
-          }
-
-          json_actor["env-actor-config"] = json_actor_config;
-          pfile_paths_out->vec_str_env_actor.emplace_back(std::move(str_path));
-        }
+        if ((status = LoadConfigFiles(
+                 path_sim_config, &json_actor["env-actor-config"],
+                 &pfile_paths_out->vec_str_env_actor)) != Status::OK)
+          goto LError;
       }
     }
   }
@@ -1514,6 +1482,50 @@ Status World::Impl::LoadSceneConfig(const std::string& scene_config_name,
 
 LError:
   return (status);
+}
+
+// Replaces the name of a config file by what is in the file. If there is a list
+// of names, what is in the files is combined.
+Status World::Impl::LoadConfigFiles(
+    const std::filesystem::path& path_sim_config, json* pjson_config,
+    VecStr* pvec_str_path_out) {
+  if (!pjson_config->is_string() && !pjson_config->is_array())
+    return (Status::OK);
+
+  json json_combined = json::object();
+
+  for (auto& json_name : pjson_config->is_array()
+                             ? *pjson_config
+                             : json::array({*pjson_config})) {
+    int err;
+    json json_file;
+    std::filesystem::path path_config;
+    Status status;
+
+    if (!json_name.is_string()) {
+      log.ErrorF("Expected the name of a config file instead of %s",
+                 json_name.dump().c_str());
+      return (Status::Failed);
+    }
+
+    if ((status = MakeAbsoluteSimConfigPath(json_name.get<std::string>(),
+                                            path_sim_config, &path_config)) !=
+        Status::OK) {
+      log.ErrorF("Cannot find config file %s", json_name.dump().c_str());
+      return (status);
+    }
+
+    if ((err = LoadJSONCFromFile(path_config.string(), &json_file)) != 0) {
+      log.ErrorF("Cannot read config file %s", json_name.dump().c_str());
+      return (internal::ErrnoToStatus(err));
+    }
+
+    MergeConfig(json_file, &json_combined);
+    pvec_str_path_out->push_back(path_config.string());
+  }
+
+  *pjson_config = std::move(json_combined);
+  return (Status::OK);
 }
 
 Status World::Impl::LoadObjectsViaFileFromConfig(
@@ -1679,6 +1691,37 @@ Status World::Impl::MakeAbsoluteSimConfigPath(
   }
 
   return (status);
+}
+
+// Combines two configs in the same way as the Python client: objects are
+// combined, and so are items with the same name in lists. Other list items are
+// added, and any other value replaces the earlier one.
+void World::Impl::MergeConfig(const json& json_from, json* pjson_into) {
+  for (auto& [key, json_value] : json_from.items()) {
+    json& json_target = (*pjson_into)[key];
+
+    if (json_value.is_object()) {
+      if (!json_target.is_object()) json_target = json::object();
+      MergeConfig(json_value, &json_target);
+    } else if (json_value.is_array() && json_target.is_array()) {
+      for (auto& json_item : json_value) {
+        auto it = std::find_if(
+            json_target.begin(), json_target.end(),
+            [&json_item](const json& json_other) {
+              return (json_item.is_object() && json_item.contains("name") &&
+                      json_other.is_object() && json_other.contains("name") &&
+                      (json_other["name"] == json_item["name"]));
+            });
+
+        if (it != json_target.end())
+          MergeConfig(json_item, &*it);
+        else
+          json_target.push_back(json_item);
+      }
+    } else {
+      json_target = json_value;
+    }
+  }
 }
 
 Status World::Impl::PlotDebugArrows(const VecVector3& points_start,
