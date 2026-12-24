@@ -5,6 +5,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# As in the C++ client, so that MessagePack does not need Boost
+add_compile_definitions(MSGPACK_NO_BOOST)
+
 option(PROJECTAIRSIM_ROS2_CPP_ENABLE_UNREAL_TESTS
   "Build and register ROS2 C++ integration tests that require Unreal/Project AirSim and a running bridge"
   OFF)
