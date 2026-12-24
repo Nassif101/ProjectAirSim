@@ -27,6 +27,12 @@ struct ObstaclePiece {
   bool is_ground;
 };
 
+// The surface of an obstacle straight below a place
+struct Ground {
+  double depth;            // how far below, in m
+  Eigen::Vector3d normal;  // out of the obstacle
+};
+
 // Everything in the world that vehicles can hit. The program that shows the
 // world tells what there is. It may do so from another thread at any time.
 class Obstacles {
@@ -47,6 +53,7 @@ class Obstacles {
   // A mesh goes together with the last obstacle that is made of it
   void Remove(int obstacle);
   void Clear();
+  bool IsEmpty() const;
 
   std::string GetName(int obstacle) const;
 
@@ -56,6 +63,10 @@ class Obstacles {
   // Everything that reaches into the region, always in the same order. Of huge
   // obstacles only the part around the region.
   std::vector<ObstaclePiece> Find(const Eigen::AlignedBox3d& region) const;
+
+  // Looks straight down from a place. Returns false if there is nothing. Does
+  // not see an obstacle in which the place is.
+  bool FindGround(const Eigen::Vector3d& place, Ground* ground) const;
 
  private:
   struct Mesh {

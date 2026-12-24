@@ -86,5 +86,51 @@ double JSBSimTerrainGroundCallback::GetAGLevel(
                                                      normal, v, w);
 }
 
+JSBSimObstacleGroundCallback::JSBSimObstacleGroundCallback(
+    const Obstacles* obstacles, const Eigen::Vector3d& origin,
+    const GeoPoint& origin_geo_point, double home_altitude,
+    double deepest_wheel)
+    : JSBSim::FGDefaultGroundCallback(kWgs84SemiMajorFt, kWgs84SemiMinorFt),
+      obstacles_(obstacles),
+      origin_(origin),
+      geodetic_converter_(std::make_unique<GeodeticConverter>(
+          origin_geo_point.latitude, origin_geo_point.longitude,
+          origin_geo_point.altitude)),
+      home_altitude_(home_altitude),
+      deepest_wheel_(deepest_wheel) {}
+
+double JSBSimObstacleGroundCallback::GetAGLevel(
+    double t, const JSBSim::FGLocation& location, JSBSim::FGLocation& contact,
+    JSBSim::FGColumnVector3& normal, JSBSim::FGColumnVector3& v,
+    JSBSim::FGColumnVector3& w) const {
+  JSBSim::FGLocation place(location);
+  place.SetEllipse(kWgs84SemiMajorFt, kWgs84SemiMinorFt);
+  const auto altitude =
+      static_cast<float>(place.GetGeodAltitude() * MathUtils::feets_to_meters);
+  Eigen::Vector3d ned;
+  geodetic_converter_->geodetic2Ned(place.GetGeodLatitudeDeg(),
+                                    place.GetLongitudeDeg(), altitude, &ned.x(),
+                                    &ned.y(), &ned.z());
+  ned += origin_;
+
+  Ground ground;
+  const bool has_ground = obstacles_->FindGround(
+      ned - Eigen::Vector3d(0.0, 0.0, deepest_wheel_), &ground);
+  const double height = has_ground ? ground.depth - deepest_wheel_ : 0.0;
+
+  auto* mutable_this = const_cast<JSBSimObstacleGroundCallback*>(this);
+  mutable_this->SetTerrainElevation(
+      (has_ground ? altitude - height : home_altitude_) *
+      MathUtils::meters_to_feets);
+  const double level = JSBSim::FGDefaultGroundCallback::GetAGLevel(
+      t, location, contact, normal, v, w);
+  if (has_ground) {
+    normal = place.GetTl2ec() * JSBSim::FGColumnVector3(ground.normal.x(),
+                                                        ground.normal.y(),
+                                                        ground.normal.z());
+  }
+  return level;
+}
+
 }  // namespace projectairsim
 }  // namespace microsoft

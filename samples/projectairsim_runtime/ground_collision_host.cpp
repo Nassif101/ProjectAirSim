@@ -47,6 +47,7 @@ void GroundCollisionHost::LoadScene(Scene& scene, PhysicsWorld* physics_world) {
 
     auto& robot = static_cast<Robot&>(actor);
     if (robot.GetPhysicsType() != PhysicsType::kFastPhysics &&
+        robot.GetPhysicsType() != PhysicsType::kJSBSimPhysics &&
         robot.GetPhysicsType() != PhysicsType::kMatlabPhysics) {
       if (robot.GetPhysicsType() == PhysicsType::kUnrealPhysics) {
         std::cout << "[Project AirSim Runtime] Robot '" << robot.GetID()
@@ -64,6 +65,8 @@ void GroundCollisionHost::LoadScene(Scene& scene, PhysicsWorld* physics_world) {
                 << "' looks for the ground itself." << std::endl;
       continue;
     }
+    // JSBSim takes care of the wheels
+    if (robot.GetPhysicsType() == PhysicsType::kJSBSimPhysics) continue;
 
     robot_models_.push_back(BuildRobotModel(robot, *scene.GetTransformTree()));
   }

@@ -67,6 +67,7 @@ void PhysicsWorld::AddRobot(const Robot& robot) {
     // Construct physics body passing params from robot JSON physics params
     auto jsb_physics_body =
         std::make_shared<JSBSimPhysicsBody>(robot);
+    jsb_physics_body->SetGround(&obstacles_);
 
     // Add physics body pointer to physics world
     AddPhysicsBody(jsb_physics_body);
@@ -92,11 +93,15 @@ const std::vector<BasePhysicsBody*>& PhysicsWorld::GetPhysicsBodies() const {
 bool PhysicsWorld::SetRobotBody(const std::string& robot_id,
                                 const std::vector<Eigen::Vector3d>& points) {
   for (const auto& body : physics_bodies_) {
-    if (body->GetPhysicsType() != PhysicsType::kFastPhysics ||
-        body->GetName() != robot_id)
-      continue;
-    return static_cast<FastPhysicsBody&>(*body).SetObstacles(&obstacles_,
-                                                             points);
+    if (body->GetName() != robot_id) continue;
+    if (body->GetPhysicsType() == PhysicsType::kFastPhysics) {
+      return static_cast<FastPhysicsBody&>(*body).SetObstacles(&obstacles_,
+                                                               points);
+    }
+    if (body->GetPhysicsType() == PhysicsType::kJSBSimPhysics) {
+      static_cast<JSBSimPhysicsBody&>(*body).SetObstacles(&obstacles_, points);
+      return true;
+    }
   }
   return false;
 }

@@ -12,8 +12,8 @@
 #include "core_sim/environment.hpp"
 #include "core_sim/math_utils.hpp"
 #include "core_sim/physics_common_types.hpp"
-
-
+#include "obstacles.hpp"
+#include "robot_contacts.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -41,6 +41,21 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   bool IsLandingCollision();
   bool NeedsCollisionResponse(const Kinematics& next_kin);
 
+  // Tells its wheels where the ground is: whatever lies lower than its centre
+  // of gravity is ground for them. To be called before the first step.
+  void SetGround(const Obstacles* ground) { ground_ = ground; }
+
+  // Makes the airplane look itself for what is in its way. It gets the shape of
+  // the solid around these points, the box of its configuration, the wing of
+  // its JSBSim model and the places with which that touches the ground. Only
+  // the wheels stay with JSBSim. To be called before the first step.
+  void SetObstacles(const Obstacles* obstacles,
+                    const std::vector<Eigen::Vector3d>& points);
+  bool FindsObstacles() const { return contacts_.KnowsObstacles(); }
+
+  // Changes a step of the airplane so that it stays out of all obstacles
+  void AvoidObstacles(TimeSec dt_sec, Kinematics* next_kin);
+
  protected:
   friend class JSBSimPhysicsModel;
 
@@ -55,7 +70,14 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   std::unordered_map<std::string, const float*> lift_drag_control_angles_;
   std::vector<const WrenchPoint*> external_wrench_points_;
 
-  CollisionInfo collision_info_;  
+  CollisionInfo collision_info_;
+
+  const Obstacles* ground_ = nullptr;
+  RobotContacts contacts_;                // if it finds obstacles itself
+  std::vector<Eigen::Vector3d> corners_;  // that others have told
+  // Where it last put the robot, to notice when somebody else moves it
+  Pose last_pose_;
+  bool has_last_pose_ = false;
 
   static constexpr float kGroundCollisionAxisTol = 0.01f;
   static constexpr float kCollisionOffset = 0.001f;  // land with 1 mm air gap
@@ -63,6 +85,10 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
  private:
   void EnsureJSBSimInitialized();
   void InitializeJSBSim();
+  // The program that shows the world may not tell what is in it
+  bool KnowsGround() const { return ground_ != nullptr && !ground_->IsEmpty(); }
+  double GetDeepestWheel() const;
+  std::vector<Eigen::Vector3d> GetCorners() const;
   bool IsTakeoffCommandActive() const;
   void SyncJSBSimStateToKinematics(const Kinematics& kinematics);
   Kinematics GetKinematicsFromModel();
@@ -76,7 +102,7 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   void SetJSBSimAltitudeGrounded(float delta_altitude);
 
   Vector3d home_geopoint_ned_;
-  Vector3 home_geopoint_;
+  Vector3d home_geopoint_;
   std::shared_ptr<JSBSim::FGFDMExec> model_;
   double jsbsim_dt_sec_ = kDefaultJSBSimDtSec;
   bool jsbsim_initialized_ = false;

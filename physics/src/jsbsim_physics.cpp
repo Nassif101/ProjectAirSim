@@ -9,25 +9,27 @@
 #include <memory>
 #include <vector>
 
-#include "jsbsim_ground_callback.hpp"
+#include "FGFDMExec.h"  // JSBSim
 #include "core_sim/actuators/actuator.hpp"
 #include "core_sim/actuators/lift_drag_control_surface.hpp"
 #include "core_sim/actuators/rotor.hpp"
 #include "core_sim/earth_utils.hpp"
+#include "core_sim/geodetic_converter.hpp"
 #include "core_sim/math_utils.hpp"
 #include "core_sim/physics_common_types.hpp"
 #include "core_sim/physics_common_utils.hpp"
 #include "core_sim/transforms/transform_utils.hpp"
-#include "core_sim/geodetic_converter.hpp"
 #include "initialization/FGInitialCondition.h"
 #include "initialization/FGTrim.h"
-#include "FGFDMExec.h" // JSBSim
-#include "models/FGInertial.h"
-#include "models/FGAuxiliary.h"
-#include "models/FGPropagate.h"
+#include "jsbsim_ground_callback.hpp"
 #include "models/FGAccelerations.h"
-
-
+#include "models/FGAircraft.h"
+#include "models/FGAuxiliary.h"
+#include "models/FGGroundReactions.h"
+#include "models/FGInertial.h"
+#include "models/FGLGear.h"
+#include "models/FGMassBalance.h"
+#include "models/FGPropagate.h"
 
 namespace microsoft {
 namespace projectairsim {
@@ -107,9 +109,8 @@ void JSBSimPhysicsBody::InitializeJSBSimPhysicsBody(
   // get difference betweeen JSBSim's initial geopoint position and home geopoint position
   const auto& world_geopoint = sim_robot_.GetEnvironment().home_geo_point.geo_point;
   const auto& model_geopoint = sim_robot_.GetEnvironment().env_info.geo_point;
-  home_geopoint_ =
-      Vector3(model_geopoint.latitude, model_geopoint.longitude,
-              model_geopoint.altitude);
+  home_geopoint_ = Vector3d(model_geopoint.latitude, model_geopoint.longitude,
+                            model_geopoint.altitude);
   //Get distance between home geopoint and JSBSim's initial geopoint
   GeodeticConverter converter(world_geopoint.latitude, world_geopoint.longitude,
                               world_geopoint.altitude); 
@@ -144,6 +145,11 @@ void JSBSimPhysicsBody::InitializeJSBSim(){
   if (std::isfinite(terrain_cb_val)) {
     terrain_elevation_asl_m = terrain_cb_val;
   }
+  Ground ground;
+  if (KnowsGround() && ground_->FindGround(position.cast<double>(), &ground)) {
+    terrain_elevation_asl_m =
+        sim_robot_.GetEnvironment().env_info.geo_point.altitude - ground.depth;
+  }
 
   // Set terrain elevation at initial position
   init.SetTerrainElevationFtIC(terrain_elevation_asl_m *
@@ -172,7 +178,12 @@ void JSBSimPhysicsBody::InitializeJSBSim(){
 
   // Now FGInertial has set the ellipse - safe to install custom ground callback
   if (model_->GetInertial() != nullptr) {
-    if (ground_mode == JSBSimGroundMode::kTerrain) {
+    if (ground_mode == JSBSimGroundMode::kTerrain && KnowsGround()) {
+      model_->GetInertial()->SetGroundCallback(new JSBSimObstacleGroundCallback(
+          ground_, home_geopoint_ned_,
+          GeoPoint(home_geopoint_[0], home_geopoint_[1], home_geopoint_[2]),
+          home_geo_point.altitude, GetDeepestWheel()));
+    } else if (ground_mode == JSBSimGroundMode::kTerrain) {
       model_->GetInertial()->SetGroundCallback(new JSBSimTerrainGroundCallback(
           terrain_elevation_cb, home_geo_point));
     } else {
@@ -181,7 +192,83 @@ void JSBSimPhysicsBody::InitializeJSBSim(){
     }
   }
 
+  if (FindsObstacles())
+    contacts_.SetObstacles(&contacts_.GetObstacles(), GetCorners());
+
   jsbsim_initialized_ = true;
+}
+
+void JSBSimPhysicsBody::SetObstacles(
+    const Obstacles* obstacles, const std::vector<Eigen::Vector3d>& points) {
+  corners_ = points;
+  ground_ = obstacles;
+  contacts_.SetObstacles(obstacles, points);
+}
+
+// How far its wheels reach down from its centre of gravity
+double JSBSimPhysicsBody::GetDeepestWheel() const {
+  double deepest = 0.0;
+  const auto reactions = model_->GetGroundReactions();
+  for (int i = 0; i < reactions->GetNumGearUnits(); ++i) {
+    const auto* gear = reactions->GetGearUnit(i);
+    if (gear->IsBogey())
+      deepest = std::max(deepest, gear->GetBodyLocation(JSBSim::FGJSBBase::eZ) *
+                                      MathUtils::feets_to_meters);
+  }
+  return deepest;
+}
+
+// What sticks out, seen from its centre of gravity
+std::vector<Eigen::Vector3d> JSBSimPhysicsBody::GetCorners() const {
+  std::vector<Eigen::Vector3d> corners = corners_;
+  const Eigen::Vector3d half_box =
+      sim_robot_.GetLinks()[0].GetInertial().GetBodyBox().cast<double>() / 2;
+  for (double x : {-1.0, 1.0})
+    for (double y : {-1.0, 1.0})
+      for (double z : {-1.0, 1.0})
+        corners.push_back(half_box.cwiseProduct(Eigen::Vector3d(x, y, z)));
+
+  // Its wing
+  const auto aircraft = model_->GetAircraft();
+  const auto middle =
+      model_->GetMassBalance()->StructuralToBody(aircraft->GetXYZrp());
+  for (double x : {-0.5, 0.5})
+    for (double y : {-0.5, 0.5})
+      corners.push_back(MathUtils::feets_to_meters *
+                        Eigen::Vector3d(middle(1) + x * aircraft->Getcbar(),
+                                        middle(2) + y * aircraft->GetWingSpan(),
+                                        middle(3)));
+
+  std::vector<Eigen::Vector3d> rigid;  // skids, wing tips, ...
+  const auto reactions = model_->GetGroundReactions();
+  for (int i = 0; i < reactions->GetNumGearUnits(); ++i) {
+    const auto* gear = reactions->GetGearUnit(i);
+    const auto place = gear->GetBodyLocation() * MathUtils::feets_to_meters;
+    (gear->IsBogey() ? corners : rigid)
+        .emplace_back(place(1), place(2), place(3));
+  }
+
+  // Wheels are on springs, so nothing solid may reach down to them
+  if (GetDeepestWheel() > 0.0)
+    for (auto& corner : corners) corner.z() = std::min(corner.z(), 0.0);
+  corners.insert(corners.end(), rigid.begin(), rigid.end());
+  return corners;
+}
+
+void JSBSimPhysicsBody::AvoidObstacles(TimeSec dt_sec, Kinematics* next_kin) {
+  constexpr double kSlugsToKg = 14.593903;
+  constexpr double kSlugFeet2ToKgM2 = 1.3558179;
+  const auto mass_balance = model_->GetMassBalance();
+  SetMass(static_cast<float>(mass_balance->GetMass() * kSlugsToKg));
+  Matrix3x3 inertia;
+  for (int row = 0; row < 3; ++row)
+    for (int column = 0; column < 3; ++column)
+      inertia(row, column) = static_cast<float>(
+          mass_balance->GetJ()(row + 1, column + 1) * kSlugFeet2ToKgM2);
+  SetInertia(inertia);
+
+  if (contacts_.Step(*this, kinematics_, dt_sec, next_kin))
+    SyncJSBSimStateToKinematics(*next_kin);
 }
 
 void JSBSimPhysicsBody::SetJSBSimAltitudeGrounded(float delta_altitude){
@@ -259,6 +346,10 @@ void JSBSimPhysicsBody::SyncJSBSimStateToKinematics(
                               kinematics.twist.angular.z());
 
   propagate->SetVState(vehicle_state);
+  // JSBSim goes on with the speed among the stars, which SetVState() leaves as
+  // it was
+  for (int axis = 1; axis <= 3; ++axis)
+    propagate->SetUVW(axis, vehicle_state.vUVW(axis));
   propagate->InitializeDerivatives();
 }
 
@@ -274,11 +365,22 @@ void JSBSimPhysicsBody::ReadRobotData() {
   env_gravity_ = cur_env_info.gravity;
   env_air_density_ = cur_env_info.air_density;
   env_wind_velocity_ = cur_env.wind_velocity;
+
+  // Goes on from where somebody has put it
+  const Pose& pose = kinematics_.pose;
+  if (has_last_pose_ &&
+      (pose.position != last_pose_.position ||
+       pose.orientation.coeffs() != last_pose_.orientation.coeffs())) {
+    SyncJSBSimStateToKinematics(kinematics_);
+    contacts_.Forget();
+  }
 }
 
 void JSBSimPhysicsBody::WriteRobotData(const Kinematics& kinematics,
                                      TimeNano external_time_stamp) {
   sim_robot_.UpdateKinematics(kinematics, external_time_stamp);
+  last_pose_ = kinematics.pose;
+  has_last_pose_ = true;
 }
 
 bool JSBSimPhysicsBody::IsStillGrounded() {
@@ -355,7 +457,9 @@ void JSBSimPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
     
 
     // Step 3 - Calculate kinematics with collision response if needed
-    if (fp_body->NeedsCollisionResponse(next_kin)) {
+    if (fp_body->FindsObstacles()) {
+      fp_body->AvoidObstacles(dt_sec, &next_kin);
+    } else if (fp_body->NeedsCollisionResponse(next_kin)) {
       // JSBSim already resolves ground contact through its ground callback and
       // landing-gear model. Do not advance it a second time for the same
       // Project AirSim tick when the external host also reports ground contact.
@@ -371,6 +475,8 @@ void JSBSimPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
 
     // Step 4 - Save new kinematics to body's referenced sim robot
     fp_body->WriteRobotData(next_kin);
+    if (fp_body->FindsObstacles())
+      fp_body->contacts_.Report(next_kin.pose.position, &fp_body->sim_robot_);
   }
 }
 

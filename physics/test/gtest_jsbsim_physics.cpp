@@ -3,20 +3,23 @@
 // MIT License. All rights reserved.
 // Tests for JSBSim physics.
 
-#include "jsbsim_physics.hpp"
-
 #include <string>
 
+#include "FGFDMExec.h"
 #include "core_sim/actor/robot.hpp"
+#include "core_sim/clock.hpp"
 #include "core_sim/config_json.hpp"
 #include "core_sim/logger.hpp"
 #include "core_sim/physics_common_utils.hpp"
 #include "core_sim/service_manager.hpp"
 #include "core_sim/transforms/transform_utils.hpp"
-#include "FGFDMExec.h"
-#include "models/FGAccelerations.h"
 #include "gtest/gtest.h"
+#include "jsbsim_physics.hpp"
 #include "json.hpp"
+#include "models/FGAccelerations.h"
+#include "models/FGGroundReactions.h"
+#include "models/FGLGear.h"
+#include "obstacles.hpp"
 #include "state_manager.hpp"
 #include "topic_manager.hpp"
 
@@ -417,4 +420,158 @@ TEST(JSBSimPhysicsModel, CollisionOverrideSyncsNextNoCollisionStep) {
               0.05f);
   EXPECT_NEAR(no_collision_kin.pose.position.z(), collision_kin.pose.position.z(),
               0.05f);
+}
+
+// Airplanes that look for obstacles themselves. Their wheels belong to JSBSim.
+class AirplaneAmongObstacles : public ::testing::Test {
+ protected:
+  using Vector3 = projectairsim::Vector3;
+  using Vector3d = Eigen::Vector3d;
+
+  class Clock : public projectairsim::SteppableClock {
+   public:
+    using SteppableClock::Step;
+  };
+
+  void TearDown() override {
+    projectairsim::SimClock::Get(
+        std::make_shared<projectairsim::SteppableClock>());
+  }
+
+  void AddBox(const std::string& name, const Vector3d& low,
+              const Vector3d& high) {
+    std::vector<Vector3d> corners;
+    for (double x : {low.x(), high.x()})
+      for (double y : {low.y(), high.y()})
+        for (double z : {low.z(), high.z()}) corners.emplace_back(x, y, z);
+    obstacles_.Add(name, corners);
+  }
+
+  void AddGround(double z) {
+    AddBox("Ground", {-9000, -9000, z}, {9000, 9000, z + 10});
+  }
+
+  // Has to be called after the obstacles have been added
+  void Load(const std::string& model, const std::string& ground_mode,
+            const Vector3& position, const Vector3& velocity, float roll = 0.0f,
+            bool has_body = true) {
+    robot_ = std::make_unique<projectairsim::Robot>(
+        projectairsim::Scene::MakeRobot("Plane", GetProjectAirSimPluginPath()));
+    auto config = MakeJSBSimRobotConfig(model, ground_mode);
+    projectairsim::Scene::LoadRobot(*robot_, config);
+    robot_->SetStartLanded(false);
+    robot_->UpdateKinematics(MakeKinematics(
+        position, projectairsim::TransformUtils::ToQuaternion(roll, 0.0f, 0.0f),
+        velocity));
+    robot_->UpdateEnvironment();
+    body_ = std::make_shared<projectairsim::JSBSimPhysicsBody>(*robot_);
+    if (has_body)
+      body_->SetObstacles(&obstacles_, {});
+    else
+      body_->SetGround(&obstacles_);
+    projectairsim::SimClock::Get(clock_ = std::make_shared<Clock>());
+  }
+
+  void Step() {
+    clock_->Step();
+    model_.StepPhysicsBody(kThreeMsNanos, body_);
+  }
+
+  void Fly(double seconds) {
+    for (int i = 0; i < std::lround(seconds / 0.003); ++i) Step();
+  }
+
+  Vector3 Position() const { return robot_->GetKinematics().pose.position; }
+  Vector3 Velocity() const { return robot_->GetKinematics().twist.linear; }
+
+  // The places with which JSBSim lets the airplane touch the ground: either its
+  // wheels or the others
+  std::vector<Vector3> GetContactPoints(bool are_wheels) const {
+    const auto pose = robot_->GetKinematics().pose;
+    const auto reactions = robot_->GetJSBSimModel()->GetGroundReactions();
+    std::vector<Vector3> points;
+    for (int i = 0; i < reactions->GetNumGearUnits(); ++i) {
+      if (reactions->GetGearUnit(i)->IsBogey() != are_wheels) continue;
+      const auto place = reactions->GetGearUnit(i)->GetBodyLocation();
+      points.push_back(pose.position +
+                       pose.orientation * Vector3(0.3048 * place(1),
+                                                  0.3048 * place(2),
+                                                  0.3048 * place(3)));
+    }
+    return points;
+  }
+
+  projectairsim::Obstacles obstacles_;
+  std::unique_ptr<projectairsim::Robot> robot_;
+  std::shared_ptr<projectairsim::JSBSimPhysicsBody> body_;
+  projectairsim::JSBSimPhysicsModel model_;
+  std::shared_ptr<Clock> clock_;
+};
+
+TEST_F(AirplaneAmongObstacles, DoesNotFlyThroughAWall) {
+  AddGround(0);
+  AddBox("Wall", {100, -300, -300}, {110, 300, 10});
+  Load("c310", "constant", {0, 0, -50}, {60, 0, 0});
+  for (int i = 0; i < 8000; ++i) {
+    Step();
+    ASSERT_TRUE(Position().allFinite() && Velocity().allFinite()) << i;
+    for (const Vector3& point : GetContactPoints(false)) {
+      ASSERT_LT(point.x(), 100.0f) << i;
+      ASSERT_LT(point.z(), 0.0f) << i;
+    }
+    for (const Vector3& point : GetContactPoints(true))
+      ASSERT_LT(point.z(), 1.1f) << i << " Wheels have springs";
+  }
+  const auto events = robot_->DrainStepEvents();
+  ASSERT_FALSE(events.empty());
+  EXPECT_EQ(events[0]["object_name"], "Wall");
+  EXPECT_LT(Velocity().norm(), 0.05f);
+}
+
+// Wherever the scene has its origin, and also without collisions
+TEST_F(AirplaneAmongObstacles, RollsOnTheGround) {
+  std::vector<Vector3> ends;
+  for (const std::string mode : {"constant", "terrain"})
+    for (float height : {0.0f, 1.0f, -7.0f})
+      for (bool has_body : {true, false}) {
+        SCOPED_TRACE(mode);
+        SCOPED_TRACE(height);
+        SCOPED_TRACE(has_body);
+        obstacles_.Clear();
+        AddGround(-height);
+        Load("c310", mode, {0, 0, -height - 1.2f}, {25, 0, 0}, 0.0f, has_body);
+        Fly(4);
+        ends.push_back(Position() + Vector3(0, 0, height));
+        EXPECT_LT((ends.back() - ends.front()).norm(), 0.01f);
+        EXPECT_TRUE(robot_->DrainStepEvents().empty())
+            << "Nothing but its wheels should touch the ground";
+      }
+  EXPECT_GT(ends.front().x(), 40.0f);
+  EXPECT_LT(ends.front().z(), -0.5f) << "Should stand on its wheels";
+  EXPECT_GT(ends.front().z(), -1.2f);
+}
+
+TEST_F(AirplaneAmongObstacles, StandsOnARoof) {
+  AddGround(0);
+  AddBox("Roof", {-20, -20, -30}, {20, 20, -29});
+  Load("c310", "terrain", {0, 0, -31.3f}, {0, 0, 0});
+  Fly(4);
+  EXPECT_GT(Position().z(), -31.2f);
+  EXPECT_LT(Position().z(), -30.5f);
+  EXPECT_LT(Velocity().norm(), 0.05f);
+}
+
+// The X8 has no places with which JSBSim lets it touch the ground
+TEST_F(AirplaneAmongObstacles, LandsWithoutWheels) {
+  AddGround(-1);
+  Load("x8", "constant", {0, 0, -3}, {15, 0, 0}, 0.3f);
+  Fly(10);
+  EXPECT_NEAR(Position().z(), -1.001f, 0.002f);
+  const auto& kinematics = robot_->GetKinematics();
+  EXPECT_TRUE(Velocity().isZero(0.0f));
+  EXPECT_NEAR(
+      projectairsim::TransformUtils::ToRPY(kinematics.pose.orientation).x(),
+      0.0f, 0.01f)
+      << "Should lie on its wing";
+  EXPECT_GT(Position().x(), 5.0f);
 }

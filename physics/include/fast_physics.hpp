@@ -6,11 +6,9 @@
 #ifndef PHYSICS_INCLUDE_FAST_PHYSICS_HPP_
 #define PHYSICS_INCLUDE_FAST_PHYSICS_HPP_
 
-#include <map>
 #include <vector>
 
 #include "base_physics.hpp"
-#include "collision_stepper.hpp"
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/actuators/rotor.hpp"
 #include "core_sim/environment.hpp"
@@ -18,6 +16,7 @@
 #include "core_sim/physics_common_types.hpp"
 #include "core_sim/transforms/transform_tree.hpp"
 #include "obstacles.hpp"
+#include "robot_contacts.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -63,14 +62,10 @@ class FastPhysicsBody : public BasePhysicsBody {
   // returns false.
   bool SetObstacles(const Obstacles* obstacles,
                     const std::vector<Eigen::Vector3d>& points);
-  bool FindsObstacles() const { return stepper_.HasShape(); }
+  bool FindsObstacles() const { return contacts_.KnowsObstacles(); }
 
   // Changes a step of the body so that it stays out of all obstacles
   void AvoidObstacles(TimeSec dt_sec, Kinematics* next_kin);
-
-  // Tells the robot when it begins to touch an obstacle and when nothing
-  // touches it any more
-  void ReportTouches();
 
   // These conversion operators allow this object to be passed directly to
   // TransformTree methods
@@ -110,9 +105,7 @@ class FastPhysicsBody : public BasePhysicsBody {
   std::vector<std::reference_wrapper<const Rotor>> airflow_rotors_;
   std::vector<ExternalWrenchEntry> external_wrench_entries_;
 
-  const Obstacles* obstacles_ = nullptr;
-  CollisionStepper stepper_;
-  std::map<int, TimeNano> touched_;  // which obstacles, and when the last time
+  RobotContacts contacts_;  // if it finds obstacles itself
 
   CollisionInfo collision_info_;
   // Where it last put the robot, to notice when somebody else moves it

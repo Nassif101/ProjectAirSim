@@ -209,6 +209,43 @@ TEST(Obstacles, ReturnsOnlyThePartNearbyOfHugeOnes) {
   EXPECT_NEAR(near[1].shape.FindHighest(Vector3d::UnitZ()), -2, 1e-9);
 }
 
+TEST(Obstacles, TellsWhatLiesBelow) {
+  Obstacles obstacles;
+  EXPECT_TRUE(obstacles.IsEmpty());
+  Ground ground;
+  EXPECT_FALSE(obstacles.FindGround({0, 0, 0}, &ground));
+
+  obstacles.Add("Floor", BoxCorners({-9000, -9000, 0}, {9000, 9000, 9}));
+  obstacles.Add("Table", BoxCorners({-1, -1, -1}, {1, 1, -0.9}));
+  obstacles.Add("Ball", {Vector3d(5, 0, -2)}, 0.5);
+  // A roof that rises by one metre per metre to the north
+  const int roof = obstacles.AddMesh(
+      {{0, 0, 0}, {4, 0, -4}, {4, 4, -4}, {0, 4, 0}}, {0, 1, 2, 0, 2, 3});
+  obstacles.Place("Roof", roof,
+                  Eigen::Affine3d(Eigen::Translation3d(-20, 0, -3)));
+  EXPECT_FALSE(obstacles.IsEmpty());
+
+  const Vector3d up(0, 0, -1);
+  const auto check = [&](const Vector3d& place, double depth,
+                         const Vector3d& normal) {
+    SCOPED_TRACE(place.transpose());
+    ASSERT_TRUE(obstacles.FindGround(place, &ground));
+    EXPECT_NEAR(ground.depth, depth, 1e-6);
+    EXPECT_LT((ground.normal - normal).norm(), 1e-3);
+  };
+  check({0, 0, -9}, 8.0, up);     // on the table
+  check({0, 0, -0.5}, 0.5, up);   // under it
+  check({1.01, 0, -9}, 9.0, up);  // beside it
+  check({100, 100, -5000}, 5000, up);
+  check({5, 0, -9}, 6.5, up);
+  const double half = std::sqrt(0.5);
+  check({5.5 - 0.5 * (1 - half), 0, -9}, 7 - 0.5 * half, {half, 0, -half});
+  for (double x : {0.5, 1.0, 3.9})
+    for (double y : {0.1, 2.0, 3.9})
+      check({x - 20, y, -9}, 6 - x, {-half, 0, -half});
+  EXPECT_FALSE(obstacles.FindGround({0, 0, 1}, &ground)) << "Inside the floor";
+}
+
 TEST(Obstacles, RefusesWhatMakesNoSense) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   Obstacles obstacles;
