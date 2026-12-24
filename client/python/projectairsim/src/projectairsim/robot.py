@@ -105,6 +105,10 @@ class Robot(object):
         """Sets up common robot info topics. Called automatically."""
         self.robot_info = {}
         self.robot_info["actual_pose"] = f"{self.parent_topic}/actual_pose"
+        self.robot_info["actual_kinematics"] = f"{self.parent_topic}/actual_kinematics"
+        self.robot_info[
+            "estimated_kinematics"
+        ] = f"{self.parent_topic}/estimated_kinematics"
         self.robot_info["collision_info"] = f"{self.parent_topic}/collision_info"
 
     def get_ground_truth_kinematics(self) -> Dict:

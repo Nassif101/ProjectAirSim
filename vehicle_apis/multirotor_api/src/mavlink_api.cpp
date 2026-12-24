@@ -993,6 +993,12 @@ void MavLinkApi::SetControllerGains(uint8_t controller_type,
 void MavLinkApi::BeforeTask() { StartOffboardMode(); }
 void MavLinkApi::AfterTask() { EndOffboardMode(); }
 
+bool MavLinkApi::GetEstimatedKinematics(Kinematics* kinematics) const {
+  *kinematics = GetKinematicsEstimated();
+  // It has no estimate until the vehicle has sent its position
+  return current_state_.local_est.updated_on != 0;
+}
+
 Kinematics MavLinkApi::GetKinematicsEstimated() const {
   UpdateState();
   Kinematics state;
