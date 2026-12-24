@@ -126,6 +126,8 @@ class Camera::Impl : public SensorImpl {
 
   void OnBeginUpdate() override;
 
+  void PublishInfo(int image_type);
+
   void PublishImages(std::map<ImageType, ImageMessage>&& images);
 
   bool GetCaptureQueueFrontImageTime(TimeNano* timestamp);
@@ -869,6 +871,7 @@ bool Camera::Impl::SetFieldOfView(int image_type_id, float field_of_view) {
   camera_settings.capture_settings.at(image_type_id).fov_degrees =
       field_of_view;
   settings_update_pending = true;
+  PublishInfo(image_type_id);
   return true;
 }
 
@@ -990,49 +993,42 @@ void Camera::Impl::OnBeginUpdate() {
 #endif
 
   // Publish info topics for each camera type
-  for (int ImageTypeCounter = 0;
-       ImageTypeCounter < MathUtils::ToNumeric(ImageType::kCount);
-       ++ImageTypeCounter) {
-    auto capture_setting =
-        camera_settings.capture_settings.at(ImageTypeCounter);
-
-    // Only publish info on image types that are capture-enabled
-    if (!capture_setting.capture_enabled) continue;
-
-    double focal_length =
-        capture_setting.width / 2 /
-        tan(TransformUtils::ToRadians(capture_setting.fov_degrees) / 2);
-
-    std::array<double, 5> distortion_parms = {{0, 0, 0, 0, 0}};
-    std::array<double, 9> intrinsic_camera_matrix = {
-        {focal_length, 0, static_cast<double>(capture_setting.width) / 2, 0,
-         focal_length, static_cast<double>(capture_setting.height) / 2, 0, 0,
-         1}};
-    std::array<double, 9> rectification_matrix = {{1, 0, 0, 0, 1, 0, 0, 0, 1}};
-    std::array<double, 12> projection_matrix = {
-        {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}};
-
-    CameraInfoMessage message(capture_setting.width, capture_setting.height, "",
-                              distortion_parms, intrinsic_camera_matrix,
-                              rectification_matrix, projection_matrix);
-
-    auto iimage_type = capture_setting.image_type;
-    Topic* ptopic;
-
-    if ((iimage_type >= 0) && (iimage_type < image_entries_.size()) &&
-        !((ptopic = &(image_entries_[iimage_type].info_topic))->IsEmpty())) {
-      topic_manager_.PublishTopic(*ptopic, (Message&)message);
-    } else {
-      logger_.LogError(name_,
-                       "[%s] Unsupported ImageType found while publishing "
-                       "camera info topics.",
-                       id_.c_str());
-      throw Error(
-          "Unsupported ImageType found while publishing camera info topics.");
-    }
+  for (int image_type = 0; image_type < MathUtils::ToNumeric(ImageType::kCount);
+       ++image_type) {
+    PublishInfo(image_type);
   }
 
   RegisterServiceMethods();
+}
+
+// Tells how the images of this type are taken. Clients that subscribe later get
+// the last message.
+void Camera::Impl::PublishInfo(int image_type) {
+  const auto& capture_setting = camera_settings.capture_settings.at(image_type);
+
+  // Only publish info on image types that are capture-enabled
+  if (!capture_setting.capture_enabled) return;
+
+  const double focal_length =
+      0.5 * capture_setting.width /
+      tan(TransformUtils::ToRadians(capture_setting.fov_degrees) / 2);
+  const double center_x = 0.5 * capture_setting.width;
+  const double center_y = 0.5 * capture_setting.height;
+
+  // The images have no distortion
+  const std::array<double, 5> distortion_params = {{0, 0, 0, 0, 0}};
+  const std::array<double, 9> intrinsic_camera_matrix = {
+      {focal_length, 0, center_x, 0, focal_length, center_y, 0, 0, 1}};
+  const std::array<double, 9> rectification_matrix = {
+      {1, 0, 0, 0, 1, 0, 0, 0, 1}};
+  const std::array<double, 12> projection_matrix = {
+      {focal_length, 0, center_x, 0, 0, focal_length, center_y, 0, 0, 0, 1, 0}};
+
+  topic_manager_.PublishTopic(
+      image_entries_[image_type].info_topic,
+      CameraInfoMessage(capture_setting.width, capture_setting.height,
+                        "plumb_bob", distortion_params, intrinsic_camera_matrix,
+                        rectification_matrix, projection_matrix));
 }
 
 bool Camera::Impl::GetCaptureQueueFrontImageTime(TimeNano* timestamp) {
