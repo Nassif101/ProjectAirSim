@@ -1323,6 +1323,13 @@ bool TestDroneAPIsUseExpectedServiceMethods() {
         !ExpectLastRequest(c.method, c.params, c.name)) {
       return false;
     }
+
+    // The drone answers false to a move that timed out or was replaced
+    push(false);
+    if (!Expect(c.call().Wait() == asc::Status::Failed,
+                c.name + " should report that it failed")) {
+      return false;
+    }
   }
 
   push({{"imu", true}});
@@ -1557,6 +1564,12 @@ bool TestRoverAPIsUseExpectedServiceMethods() {
     if (!Expect(result.Wait() == asc::Status::OK,
                 "Rover::" + c.name + " should complete successfully") ||
         !ExpectLastRequest(c.method, c.params, "Rover::" + c.name)) {
+      return false;
+    }
+
+    push(false);
+    if (!Expect(c.call().Wait() == asc::Status::Failed,
+                "Rover::" + c.name + " should report that it failed")) {
       return false;
     }
   }
