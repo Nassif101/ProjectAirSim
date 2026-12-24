@@ -13,8 +13,9 @@ payloads as typed ROS2 messages, and exposes command services/actions.
 
 ## Requirements
 
-The bridge has been built and tested with ROS2 Humble. Source your ROS2
-installation before building or running the node:
+The bridge has been built and tested with ROS2 Humble and Jazzy. The commands
+on this page are for Humble; with Jazzy, use `jazzy` in place of `humble`.
+Source your ROS2 installation before building or running the node:
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -103,7 +104,7 @@ when Project AirSim reports topic information.
 | `publish_unmatched_as_json` | `false` | Publish unsupported Project AirSim topics as `std_msgs/String` JSON. |
 | `publish_tf` | `true` | Broadcast TF transforms from `/actual_pose` and camera pose payloads. |
 | `tf_world_frame_id` | `map` | Parent frame used for TF transforms. |
-| `refresh_topics_period_sec` | `0.0` | Periodic topic discovery interval. `0.0` disables polling; use a positive value only if scenes/topics can change outside this node. |
+| `refresh_topics_period_sec` | `0.0` | Periodic topic discovery interval. `0.0` disables polling; use a positive value if the bridge starts before a scene is loaded, or if topics can change outside this node. |
 | `vehicle_name` | `Drone1` | Vehicle used for single-drone services/actions. |
 | `service_root` | `/projectairsim` | Root namespace for command services and actions. |
 | `image_qos_depth` | `5` | `KEEP_LAST` depth for image publishers. Values below `1` are rejected. |
@@ -293,6 +294,15 @@ Global, group, and scene services:
 | `/projectairsim/set_object_texture` | `projectairsim_ros2_cpp/srv/SetObjectTexture` |
 | `/projectairsim/swap_object_texture` | `projectairsim_ros2_cpp/srv/SwapObjectTexture` |
 
+The services work next to each other. While one call waits for a drone to finish
+a move, the others are still answered, so a program can look at the state or
+stop the drone in the meantime.
+
+`/projectairsim/reset` loads the scene again that the bridge loaded last, which
+puts everything back to the start, including the simulation time. The bridge
+does not know the config file of a scene that another program loaded, so it
+refuses to reset such a scene.
+
 Examples:
 
 ```bash
@@ -338,9 +348,9 @@ simulators without `GetRobotType` cannot use this indexed routing service.
 To attach without reloading, leave `scene_config` empty (its default). World
 discovers the scene and robot names from topics without fetching configuration
 or resetting the scene. No backend launch parameter or extra JSONC mapping is
-needed. External scene changes are not adopted automatically: reconnect the
-bridge or load the scene through its own load service with
-`is_primary_client: true`.
+needed. External scene changes are not adopted automatically: call the bridge's
+own load service with `is_primary_client: false` to take over the scene that
+another program has loaded, or with `is_primary_client: true` to load one.
 
 The native topic channel is single-consumer (PAIR0). When ROS owns it, connect
 Python diagnostics with `client.connect_services()` rather than `connect()`;
@@ -365,7 +375,9 @@ ros2 service call /projectairsim/load_scene projectairsim_ros2_cpp/srv/LoadScene
 
 Use `is_primary_client: true` when this bridge should ask Project AirSim to load
 the scene. Use `is_primary_client: false` when another client has already loaded
-the scene and this bridge should attach to it.
+the scene and this bridge should attach to it. This is also needed after another
+client loaded the same scene again, because the simulator then forgets who
+subscribed to its topics.
 
 Create a voxel grid file:
 
@@ -427,6 +439,8 @@ Send a path goal:
 ros2 action send_goal /projectairsim/Drone1/move_on_path projectairsim_ros2_cpp/action/MoveOnPath \
   "{path: [{pose: {position: {x: 5.0, y: 0.0, z: -3.0}, orientation: {w: 1.0}}}, {pose: {position: {x: 5.0, y: 5.0, z: -3.0}, orientation: {w: 1.0}}}], velocity: 2.0, timeout_sec: 20.0, lookahead: -1.0, adaptive_lookahead: 1.0, drive_train_type: 0, yaw_is_rate: true, yaw: 0.0, wait_on_last_task: true}"
 ```
+
+Canceling a goal stops the drone, which then stays where it is.
 
 ## Common Workflow
 
