@@ -12,6 +12,7 @@
 #include "core_sim/earth_utils.hpp"
 #include "core_sim/geodetic_converter.hpp"
 #include "input_output/FGGroundCallback.h"
+#include "models/FGPropagate.h"
 #include "obstacles.hpp"
 
 namespace microsoft {
@@ -73,6 +74,30 @@ class JSBSimObstacleGroundCallback final
   std::unique_ptr<GeodeticConverter> geodetic_converter_;
   double home_altitude_;
   double deepest_wheel_;
+};
+
+// JSBSim lets a wheel push along its strut, however flat that lies. The flatter
+// it lies the harder this pushes, without any limit. So the wheels only find
+// the ground while the airplane stands more or less upright on it.
+class JSBSimUprightGroundCallback final : public JSBSim::FGGroundCallback {
+ public:
+  JSBSimUprightGroundCallback(std::unique_ptr<JSBSim::FGGroundCallback> ground,
+                              const JSBSim::FGPropagate* airplane);
+
+  double GetAGLevel(double t, const JSBSim::FGLocation& location,
+                    JSBSim::FGLocation& contact,
+                    JSBSim::FGColumnVector3& normal, JSBSim::FGColumnVector3& v,
+                    JSBSim::FGColumnVector3& w) const override;
+  void SetTerrainElevation(double elevation) override;
+
+  // On the ground below it
+  bool IsUpright() const;
+
+ private:
+  bool IsUprightOn(const JSBSim::FGColumnVector3& normal) const;
+
+  std::unique_ptr<JSBSim::FGGroundCallback> ground_;
+  const JSBSim::FGPropagate* airplane_;
 };
 
 }  // namespace projectairsim

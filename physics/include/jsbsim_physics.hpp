@@ -18,6 +18,8 @@
 namespace microsoft {
 namespace projectairsim {
 
+class JSBSimUprightGroundCallback;
+
 // -----------------------------------------------------------------------------
 // class JSBSimPhysicsBody
 
@@ -48,7 +50,8 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   // Makes the airplane look itself for what is in its way. It gets the shape of
   // the solid around these points, the box of its configuration, the wing of
   // its JSBSim model and the places with which that touches the ground. Only
-  // the wheels stay with JSBSim. To be called before the first step.
+  // the wheels stay with JSBSim as long as the airplane stands on them. To be
+  // called before the first step.
   void SetObstacles(const Obstacles* obstacles,
                     const std::vector<Eigen::Vector3d>& points);
   bool FindsObstacles() const { return contacts_.KnowsObstacles(); }
@@ -75,6 +78,8 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   const Obstacles* ground_ = nullptr;
   RobotContacts contacts_;                // if it finds obstacles itself
   std::vector<Eigen::Vector3d> corners_;  // that others have told
+  const JSBSimUprightGroundCallback* wheel_ground_ = nullptr;  // JSBSim owns it
+  bool is_upright_ = true;
   // Where it last put the robot, to notice when somebody else moves it
   Pose last_pose_;
   bool has_last_pose_ = false;
@@ -91,6 +96,9 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   std::vector<Eigen::Vector3d> GetCorners() const;
   bool IsTakeoffCommandActive() const;
   void SyncJSBSimStateToKinematics(const Kinematics& kinematics);
+
+  // Lets the ground push as it does in the state in which JSBSim is now
+  void UpdateGroundForces();
   Kinematics GetKinematicsFromModel();
   Vector3 GetModelAngularAcceleration();
   Vector3 GetModelLinearAcceleration();

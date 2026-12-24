@@ -454,14 +454,20 @@ class AirplaneAmongObstacles : public ::testing::Test {
   // Has to be called after the obstacles have been added
   void Load(const std::string& model, const std::string& ground_mode,
             const Vector3& position, const Vector3& velocity, float roll = 0.0f,
-            bool has_body = true) {
+            bool has_body = true, float pitch = 0.0f) {
     robot_ = std::make_unique<projectairsim::Robot>(
         projectairsim::Scene::MakeRobot("Plane", GetProjectAirSimPluginPath()));
     auto config = MakeJSBSimRobotConfig(model, ground_mode);
+    if (model == "Rascal110-JSBSim") {  // brings its own engine and systems
+      config["jsbsim-aircraft-path"] = ".";
+      config["jsbsim-engine-path"] = model + "/Engines";
+      config["jsbsim-systems-path"] = model + "/Systems";
+    }
     projectairsim::Scene::LoadRobot(*robot_, config);
     robot_->SetStartLanded(false);
     robot_->UpdateKinematics(MakeKinematics(
-        position, projectairsim::TransformUtils::ToQuaternion(roll, 0.0f, 0.0f),
+        position,
+        projectairsim::TransformUtils::ToQuaternion(roll, pitch, 0.0f),
         velocity));
     robot_->UpdateEnvironment();
     body_ = std::make_shared<projectairsim::JSBSimPhysicsBody>(*robot_);
@@ -574,4 +580,45 @@ TEST_F(AirplaneAmongObstacles, LandsWithoutWheels) {
       0.0f, 0.01f)
       << "Should lie on its wing";
   EXPECT_GT(Position().x(), 5.0f);
+}
+
+// Neither its wheels nor anything else may throw it back up, whatever it falls
+// on
+TEST_F(AirplaneAmongObstacles, GainsNothingFromAFall) {
+  AddGround(0);
+  AddBox("Wall", {4, -5, -15}, {14, 5, 0});
+  for (const std::string model : {"Rascal110-JSBSim", "c310", "x8"})
+    for (float pitch : {0.0f, 0.3f, -0.3f, 0.7f, -0.7f, 1.4f, -1.4f})
+      for (float roll : {0.0f, 1.0f, 2.5f}) {
+        SCOPED_TRACE(model);
+        SCOPED_TRACE(pitch);
+        SCOPED_TRACE(roll);
+        Load(model, "constant", {0, 1, -19}, {0, 0, 0}, roll, true, pitch);
+        const auto get_energy = [this] {  // J/kg
+          const Vector3 spin = robot_->GetKinematics().twist.angular;
+          return 0.5 * (Velocity().squaredNorm() +
+                        body_->GetMassInv() *
+                            spin.dot(body_->GetInertia() * spin)) -
+                 9.81 * Position().z();
+        };
+        double most_won = 0.0;    // in a step
+        float most_wrong = 0.0f;  // of what it says about the next step
+        for (int i = 0; i < 6000; ++i) {
+          const double energy = get_energy();
+          const auto before = robot_->GetKinematics();
+          Step();
+          const auto& after = robot_->GetKinematics();
+          most_won = std::max(most_won, get_energy() - energy);
+          if (!before.contact_accel.isZero() && after.contact_accel.isZero()) {
+            const Vector3 accel =
+                (after.twist.linear - before.twist.linear) / 0.003f;
+            most_wrong =
+                std::max(most_wrong, (accel - before.accels.linear).norm() /
+                                         (1 + before.accels.linear.norm()));
+          }
+        }
+        EXPECT_LT(most_won, 0.3);
+        EXPECT_LT(most_wrong, 0.1f);
+        EXPECT_LT(Velocity().norm(), 1e-3f);
+      }
 }

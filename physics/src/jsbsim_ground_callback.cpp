@@ -4,7 +4,9 @@
 
 #include "jsbsim_ground_callback.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "core_sim/math_utils.hpp"
 #include "math/FGLocation.h"
@@ -130,6 +132,36 @@ double JSBSimObstacleGroundCallback::GetAGLevel(
                                                         ground.normal.z());
   }
   return level;
+}
+
+JSBSimUprightGroundCallback::JSBSimUprightGroundCallback(
+    std::unique_ptr<JSBSim::FGGroundCallback> ground,
+    const JSBSim::FGPropagate* airplane)
+    : ground_(std::move(ground)), airplane_(airplane) {}
+
+double JSBSimUprightGroundCallback::GetAGLevel(
+    double t, const JSBSim::FGLocation& location, JSBSim::FGLocation& contact,
+    JSBSim::FGColumnVector3& normal, JSBSim::FGColumnVector3& v,
+    JSBSim::FGColumnVector3& w) const {
+  const double height = ground_->GetAGLevel(t, location, contact, normal, v, w);
+  return IsUprightOn(normal) ? height : std::max(height, 0.0);
+}
+
+void JSBSimUprightGroundCallback::SetTerrainElevation(double elevation) {
+  ground_->SetTerrainElevation(elevation);
+}
+
+bool JSBSimUprightGroundCallback::IsUpright() const {
+  JSBSim::FGLocation contact;
+  JSBSim::FGColumnVector3 normal, v, w;
+  ground_->GetAGLevel(0.0, airplane_->GetLocation(), contact, normal, v, w);
+  return IsUprightOn(normal);
+}
+
+bool JSBSimUprightGroundCallback::IsUprightOn(
+    const JSBSim::FGColumnVector3& normal) const {
+  constexpr double kSteepest = 0.5;  // cosine of 60 degrees
+  return -(airplane_->GetTec2b() * normal)(JSBSim::FGJSBBase::eZ) >= kSteepest;
 }
 
 }  // namespace projectairsim

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "FGFDMExec.h"  // JSBSim
@@ -178,18 +179,26 @@ void JSBSimPhysicsBody::InitializeJSBSim(){
 
   // Now FGInertial has set the ellipse - safe to install custom ground callback
   if (model_->GetInertial() != nullptr) {
+    std::unique_ptr<JSBSim::FGGroundCallback> wheel_ground;
     if (ground_mode == JSBSimGroundMode::kTerrain && KnowsGround()) {
-      model_->GetInertial()->SetGroundCallback(new JSBSimObstacleGroundCallback(
+      wheel_ground = std::make_unique<JSBSimObstacleGroundCallback>(
           ground_, home_geopoint_ned_,
           GeoPoint(home_geopoint_[0], home_geopoint_[1], home_geopoint_[2]),
-          home_geo_point.altitude, GetDeepestWheel()));
+          home_geo_point.altitude, GetDeepestWheel());
     } else if (ground_mode == JSBSimGroundMode::kTerrain) {
-      model_->GetInertial()->SetGroundCallback(new JSBSimTerrainGroundCallback(
-          terrain_elevation_cb, home_geo_point));
+      wheel_ground = std::make_unique<JSBSimTerrainGroundCallback>(
+          terrain_elevation_cb, home_geo_point);
     } else {
-      model_->GetInertial()->SetGroundCallback(new JSBSimConstantGroundCallback(
-          terrain_elevation_asl_m));
+      wheel_ground = std::make_unique<JSBSimConstantGroundCallback>(
+          terrain_elevation_asl_m);
     }
+    if (FindsObstacles()) {
+      auto upright_ground = std::make_unique<JSBSimUprightGroundCallback>(
+          std::move(wheel_ground), model_->GetPropagate());
+      wheel_ground_ = upright_ground.get();
+      wheel_ground = std::move(upright_ground);
+    }
+    model_->GetInertial()->SetGroundCallback(wheel_ground.release());
   }
 
   if (FindsObstacles())
@@ -244,7 +253,7 @@ std::vector<Eigen::Vector3d> JSBSimPhysicsBody::GetCorners() const {
   for (int i = 0; i < reactions->GetNumGearUnits(); ++i) {
     const auto* gear = reactions->GetGearUnit(i);
     const auto place = gear->GetBodyLocation() * MathUtils::feets_to_meters;
-    (gear->IsBogey() ? corners : rigid)
+    (gear->IsBogey() && is_upright_ ? corners : rigid)
         .emplace_back(place(1), place(2), place(3));
   }
 
@@ -267,8 +276,25 @@ void JSBSimPhysicsBody::AvoidObstacles(TimeSec dt_sec, Kinematics* next_kin) {
           mass_balance->GetJ()(row + 1, column + 1) * kSlugFeet2ToKgM2);
   SetInertia(inertia);
 
-  if (contacts_.Step(*this, kinematics_, dt_sec, next_kin))
-    SyncJSBSimStateToKinematics(*next_kin);
+  // Its wheels carry it only while it stands on them, else they are as solid as
+  // the rest of it
+  const bool is_upright =
+      wheel_ground_ == nullptr || wheel_ground_->IsUpright();
+  if (is_upright != is_upright_) {
+    is_upright_ = is_upright;
+    contacts_.SetObstacles(&contacts_.GetObstacles(), GetCorners());
+  }
+
+  if (!contacts_.Step(*this, kinematics_, dt_sec, next_kin)) return;
+  SyncJSBSimStateToKinematics(*next_kin);
+  const bool stands_still = next_kin->twist.linear.isZero(0.0f) &&
+                            next_kin->twist.angular.isZero(0.0f);
+  if (stands_still) return;
+  // The ground does not push any more as it did when it still went on
+  const Vector3 outdated = next_kin->accels.linear;
+  next_kin->accels.linear = GetModelLinearAcceleration();
+  next_kin->accels.angular = GetModelAngularAcceleration();
+  next_kin->contact_accel += 0.5f * (outdated - next_kin->accels.linear);
 }
 
 void JSBSimPhysicsBody::SetJSBSimAltitudeGrounded(float delta_altitude){
@@ -350,6 +376,44 @@ void JSBSimPhysicsBody::SyncJSBSimStateToKinematics(
   // it was
   for (int axis = 1; axis <= 3; ++axis)
     propagate->SetUVW(axis, vehicle_state.vUVW(axis));
+  UpdateGroundForces();
+}
+
+void JSBSimPhysicsBody::UpdateGroundForces() {
+  auto* propagate = model_->GetPropagate();
+  auto* reactions = model_->GetGroundReactions();
+  auto& ground = reactions->in;
+  ground.Tb2l = propagate->GetTb2l();
+  ground.Tec2l = propagate->GetTec2l();
+  ground.Tec2b = propagate->GetTec2b();
+  ground.PQR = propagate->GetPQR();
+  ground.UVW = propagate->GetUVW();
+  ground.Location = propagate->GetLocation();
+  reactions->Run(false);
+
+  auto* aircraft = model_->GetAircraft();
+  aircraft->in.GroundForce = reactions->GetForces();
+  aircraft->in.GroundMoment = reactions->GetMoments();
+  aircraft->Run(false);
+
+  auto* accelerations = model_->GetAccelerations();
+  auto& body = accelerations->in;
+  body.Ti2b = propagate->GetTi2b();
+  body.Tb2i = propagate->GetTb2i();
+  body.Tec2b = propagate->GetTec2b();
+  body.Tec2i = propagate->GetTec2i();
+  body.vPQRi = propagate->GetPQRi();
+  body.vPQR = propagate->GetPQR();
+  body.vUVW = propagate->GetUVW();
+  body.vInertialPosition = propagate->GetInertialPosition();
+  body.GroundForce = reactions->GetForces();
+  body.GroundMoment = reactions->GetMoments();
+  body.Force = aircraft->GetForces();
+  body.Moment = aircraft->GetMoments();
+  accelerations->Run(false);
+
+  propagate->in.vUVWidot = accelerations->GetUVWidot();
+  propagate->in.vPQRidot = accelerations->GetPQRidot();
   propagate->InitializeDerivatives();
 }
 
