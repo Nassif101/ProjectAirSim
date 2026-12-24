@@ -323,6 +323,16 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
           is_image_topic ? std::optional<TopicHandler>{} : CreateHandler(topic);
       if (!image_handler && !handler) continue;
 
+      {
+        // Before subscribing, because some messages only come once
+        std::lock_guard<std::mutex> lock(subscriptions_mutex_);
+        if (image_handler) {
+          image_handlers_[topic] = std::move(*image_handler);
+        } else {
+          handlers_[topic] = std::move(*handler);
+        }
+        subscribed_topics_.push_back(topic);
+      }
       const auto status = client_->Subscribe(
           topic.c_str(),
           [this](const std::string& topic_name, const std::string& payload) {
@@ -331,26 +341,30 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
       if (status != pasc::Status::OK) {
         RCLCPP_WARN(get_logger(), "Failed to subscribe to %s: %s",
                     topic.c_str(), StatusToString(status).c_str());
+        ForgetTopic(topic);
         continue;
-      }
-
-      {
-        std::lock_guard<std::mutex> lock(subscriptions_mutex_);
-        if (std::find(subscribed_topics_.begin(), subscribed_topics_.end(),
-                      topic) != subscribed_topics_.end()) {
-          continue;
-        }
-        if (image_handler) {
-          image_handlers_[topic] = std::move(*image_handler);
-        } else {
-          handlers_[topic] = std::move(*handler);
-        }
-        subscribed_topics_.push_back(topic);
       }
       RCLCPP_INFO(get_logger(),
                   "Bridging Project AirSim topic %s -> ROS topic %s",
                   topic.c_str(), ToRosTopic(topic).c_str());
     }
+  }
+
+  void ForgetTopic(const std::string& topic) {
+    std::lock_guard<std::mutex> lock(subscriptions_mutex_);
+    subscribed_topics_.erase(std::remove(subscribed_topics_.begin(),
+                                         subscribed_topics_.end(), topic),
+                             subscribed_topics_.end());
+    handlers_.erase(topic);
+    image_handlers_.erase(topic);
+  }
+
+  void ForgetAllTopics() {
+    std::lock_guard<std::mutex> lock(subscriptions_mutex_);
+    subscribed_topics_.clear();
+    handlers_.clear();
+    image_handlers_.clear();
+    camera_details_.clear();
   }
 
   std::optional<TopicHandler> CreateHandler(const std::string& topic) {
@@ -370,7 +384,7 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     if (EndsWith(topic, "/radar_tracks"))
         return CreateRadarTracksPublisher(topic);
     if (EndsWith(topic, "_camera_info"))
-        return CreateCameraInfoPublisher(topic);
+        return CreateCameraInfoHandler(topic);
     if (publish_unmatched_as_json_) return CreateJsonPublisher(topic);
     return std::nullopt;
   }
@@ -527,16 +541,8 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     return [this, publisher, frame_id = TopicToFrameId(topic)](
                const std::string&, const json& msg) {
       sensor_msgs::msg::MagneticField ros_msg;
-            ros_msg.header = MakeHeader(*this, frame_id, msg);
-      ros_msg.magnetic_field =
-          ToRosVector3(msg.value("magnetic_field_body", json::array()));
-      ros_msg.magnetic_field_covariance.fill(0.0);
-            const auto covariance = ArrayNumbers(
-                msg.value("magnetic_field_covariance", json::array()));
-            for (size_t i = 0; i < std::min<size_t>(covariance.size(), 9);
-                 ++i) {
-        ros_msg.magnetic_field_covariance[i] = covariance[i];
-      }
+      ros_msg.header = MakeHeader(*this, frame_id, msg);
+      PopulateMagneticFieldFromJson(msg, &ros_msg);
       publisher->publish(ros_msg);
     };
   }
@@ -604,19 +610,24 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     };
   }
 
-  TopicHandler CreateCameraInfoPublisher(const std::string& topic) {
-    const auto image_ros_topic =
-        ToRosTopic(CameraImageTopicFromInfoTopic(topic));
-    const auto ros_topic = CameraInfoRosTopic(image_ros_topic);
-    auto publisher = create_publisher<sensor_msgs::msg::CameraInfo>(
-        ros_topic, rclcpp::SensorDataQoS());
-    return [this, publisher, frame_id = CameraFrameId(topic)](
+  // The simulator only sends these details when they change, but ROS expects
+  // them with every picture. So the publisher of the pictures sends them.
+  TopicHandler CreateCameraInfoHandler(const std::string& topic) {
+    return [this, image_topic = CameraImageTopicFromInfoTopic(topic)](
                const std::string&, const json& msg) {
-      sensor_msgs::msg::CameraInfo ros_msg;
-            ros_msg.header = MakeHeader(*this, frame_id, msg);
-      PopulateCameraInfoFromJson(msg, &ros_msg);
-      publisher->publish(ros_msg);
+      sensor_msgs::msg::CameraInfo details;
+      PopulateCameraInfoFromJson(msg, &details);
+      std::lock_guard<std::mutex> lock(subscriptions_mutex_);
+      camera_details_[image_topic] = details;
     };
+  }
+
+  std::optional<sensor_msgs::msg::CameraInfo> GetCameraDetails(
+      const std::string& image_topic) {
+    std::lock_guard<std::mutex> lock(subscriptions_mutex_);
+    const auto found = camera_details_.find(image_topic);
+    if (found == camera_details_.end()) return std::nullopt;
+    return found->second;
   }
 
   ImageTopicHandler CreateImagePublisher(const std::string& topic) {
@@ -625,8 +636,10 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     image_qos.keep_last(static_cast<std::size_t>(image_qos_depth_));
     auto publisher =
         create_publisher<sensor_msgs::msg::Image>(ros_topic, image_qos);
-    return [this, publisher, frame_id = CameraFrameId(topic), topic](
-               const std::string&, const std::string& payload) {
+    auto details_publisher = create_publisher<sensor_msgs::msg::CameraInfo>(
+        CameraInfoRosTopic(ros_topic), image_qos);
+    return [this, publisher, details_publisher, frame_id = CameraFrameId(topic),
+            topic](const std::string&, const std::string& payload) {
       auto ros_msg = std::make_unique<sensor_msgs::msg::Image>();
       NativeImageMetadata metadata;
       if (!PopulateImagePayloadFromMsgpack(payload, ros_msg.get(), &metadata)) {
@@ -644,6 +657,10 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
       ros_msg->header = MakeHeader(*this, frame_id, time_stamp);
       MaybeBroadcastTransform(tf_world_frame_id_, ros_msg->header.frame_id,
                               ros_msg->header.stamp, metadata);
+      if (auto details = GetCameraDetails(topic)) {
+        details->header = ros_msg->header;
+        details_publisher->publish(*details);
+      }
       publisher->publish(std::move(ros_msg));
     };
   }
@@ -709,7 +726,6 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     pasc::Message message_response;
     const auto status = client_->Request(method, params, &message_response);
     *status_text = StatusToString(status);
-    *raw_response = static_cast<std::string>(message_response);
     if (status != pasc::Status::OK) {
       *error_code = static_cast<int32_t>(status);
       *result_json = json({{"error", *status_text}}).dump();
@@ -718,6 +734,8 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
       return false;
     }
 
+    *raw_response =
+        ProjectAirSimMessageToText(static_cast<std::string>(message_response));
     mp::ResponseMessage response;
     response.Deserialize(message_response);
     *error_code = response.GetErrorCode();
@@ -815,20 +833,10 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
         all ? client_->UnsubscribeAll() : client_->Unsubscribe(topics);
     *status_text = StatusToString(status);
     if (status == pasc::Status::OK) {
-            std::lock_guard<std::mutex> subscriptions_lock(
-                subscriptions_mutex_);
       if (all) {
-        subscribed_topics_.clear();
-        handlers_.clear();
-        image_handlers_.clear();
+        ForgetAllTopics();
       } else {
-        for (const auto& topic : topics) {
-          subscribed_topics_.erase(std::remove(subscribed_topics_.begin(),
-                                               subscribed_topics_.end(), topic),
-                                   subscribed_topics_.end());
-          handlers_.erase(topic);
-          image_handlers_.erase(topic);
-        }
+        for (const auto& topic : topics) ForgetTopic(topic);
       }
     }
     return status == pasc::Status::OK;
@@ -1114,12 +1122,7 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
       std::lock_guard<std::mutex> lock(drones_mutex_);
       drones_.clear();
     }
-    {
-      std::lock_guard<std::mutex> lock(subscriptions_mutex_);
-      subscribed_topics_.clear();
-      handlers_.clear();
-      image_handlers_.clear();
-    }
+    ForgetAllTopics();
     scene_loaded_ = true;
     reported_waiting_for_scene_ = false;
     has_clock_sample_.store(false, std::memory_order_release);
@@ -1518,6 +1521,7 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
   std::vector<std::string> subscribed_topics_;
   std::map<std::string, TopicHandler> handlers_;
   std::map<std::string, ImageTopicHandler> image_handlers_;
+  std::map<std::string, sensor_msgs::msg::CameraInfo> camera_details_;
   std::map<std::string, std::shared_ptr<pasc::Drone>> drones_;
 };
 
