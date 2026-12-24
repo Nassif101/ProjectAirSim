@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <utility>
 
 namespace microsoft {
@@ -206,18 +207,34 @@ void CollisionStepper::UpdateNeighbors(const Obstacles& obstacles,
                                        const Vector3d& position, double range) {
   const Vector3d needed = Vector3d::Constant(reach_ + range + kSkin);
   const int version = obstacles.GetVersion();
-  if (version == version_ &&
-      region_.contains(AlignedBox3d(position - needed, position + needed))) {
-    return;
+  const bool is_inside =
+      region_.contains(AlignedBox3d(position - needed, position + needed));
+  if (is_inside && version == version_) return;
+
+  // Something may move at other moments in every run. Whoever does not touch it
+  // still flies the same way each time, down to the last digit. So the region
+  // stays, and what is known about the neighbors stays too.
+  if (!is_inside) {
+    const Vector3d size = needed + Vector3d::Constant(kAhead);
+    region_ = AlignedBox3d(position - size, position + size);
   }
-  const Vector3d size = needed + Vector3d::Constant(kAhead);
-  region_ = AlignedBox3d(position - size, position + size);
   version_ = version;
+  std::map<std::pair<int, int>, Separation> known;
+  for (const Neighbor& neighbor : neighbors_) {
+    known.emplace(std::make_pair(neighbor.piece.obstacle, neighbor.piece.part),
+                  neighbor.separation);
+  }
   neighbors_.clear();
   for (ObstaclePiece& piece : obstacles.Find(region_)) {
-    const AlignedBox3d box = GetBox(piece.shape);
-    Neighbor neighbor{std::move(piece), box};
-    neighbor.separation.normal.setZero();
+    const auto before = known.find({piece.obstacle, piece.part});
+    Neighbor neighbor;
+    neighbor.box = GetBox(piece.shape);
+    neighbor.piece = std::move(piece);
+    if (before == known.end()) {
+      neighbor.separation.normal.setZero();
+    } else {
+      neighbor.separation = before->second;
+    }
     neighbors_.push_back(std::move(neighbor));
   }
 }

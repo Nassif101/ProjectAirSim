@@ -1013,36 +1013,58 @@ TEST_F(CollisionStepperTest, IsLiftedOutOfHeights) {
 
 // The world moves its things whenever it draws, so at other steps in every run
 TEST_F(CollisionStepperTest, IsNotChangedByWhatMovesElsewhere) {
-  std::mt19937 random{4};
   std::uniform_real_distribution<double> number(-1.0, 1.0);
-  AddGround();
-  for (int i = 0; i < 60; ++i) {
-    const Vector3d center(3 * number(random), 3 * number(random),
-                          -1 + number(random));
-    std::vector<Vector3d> points;
-    for (int k = 0; k < 6; ++k)
-      points.push_back(center + 0.5 * Vector3d(number(random), number(random),
-                                               number(random)));
-    Add(points, 0.0);
-  }
-  const int bird = obstacles_.Add("Bird", {{500, 0, -50}}, 1.0);
-
-  Kinematics undisturbed;
-  for (int steps_between : {0, 1, 7, 50}) {
-    SetVehicle({0.25, 0.25, 0.1}, 1.5);
-    Start({0, 0, -5}, {1, 0.5, 0}, 0.3, 0.2, 0.1, {3, 2, 1});
-    for (int i = 0; i < 1500; ++i) {
-      if (steps_between > 0 && i % steps_between == 0) {
-        Eigen::Affine3d place = Eigen::Affine3d::Identity();
-        place.translation().y() = i;
-        ASSERT_TRUE(obstacles_.Move(bird, place));
-      }
-      Step({3 * std::sin(0.01 * i), 3 * std::cos(0.013 * i), 0});
+  for (int run = 0; run < 15; ++run) {
+    std::mt19937 random(run);
+    const auto vector = [&]() -> Vector3d {
+      const double x = number(random), y = number(random);
+      return Vector3d(x, y, number(random));
+    };
+    obstacles_.Clear();
+    solids_.clear();
+    if (run % 3 == 0) AddGround();
+    if (run % 3 == 1) {  // a plate that leans
+      Eigen::Affine3d place = Eigen::Affine3d::Identity();
+      place.rotate(Eigen::AngleAxisd(0.1, Vector3d(1, 1, 0).normalized()));
+      obstacles_.Add("Plate", BoxCorners({-500, -500, 0}, {500, 500, 10}), 0.0,
+                     place);
     }
-    if (steps_between == 0) undisturbed = now_;
-    EXPECT_EQ(now_.pose.position, undisturbed.pose.position) << steps_between;
-    EXPECT_EQ(now_.twist.linear, undisturbed.twist.linear) << steps_between;
-    EXPECT_EQ(now_.twist.angular, undisturbed.twist.angular) << steps_between;
+    if (run % 3 == 2) {  // hills of large triangles
+      AddField(8, [&](int i, int k) -> Vector3d {
+        return Vector3d(80 * i - 300, 80 * k - 310, 8 * number(random));
+      });
+    }
+    for (int i = 0; i < 60; ++i) {
+      const Vector3d center = 3 * vector().cwiseProduct(Vector3d(1, 1, 0.3));
+      std::vector<Vector3d> points;
+      for (int k = 0; k < 6; ++k) points.push_back(center + 0.5 * vector());
+      Add(points, 0.0);
+    }
+    const int bird = obstacles_.Add("Bird", {{0, 0, 0}}, 1.0);
+
+    Kinematics undisturbed;
+    for (int steps_between : {0, 1, 7, 50}) {
+      SCOPED_TRACE(testing::Message() << "run " << run << ", something moves "
+                                      << "every " << steps_between << " steps");
+      SetVehicle({0.25, 0.25, 0.1}, 1.5);
+      Eigen::Affine3d place = Eigen::Affine3d::Identity();
+      place.translation() << 500, 0, -50;
+      ASSERT_TRUE(obstacles_.Move(bird, place));
+      Start({0, 0, -5}, {1, 0.5, 0}, 0.3, 0.2, 0.1, {3, 2, 1});
+      for (int i = 0; i < 1500; ++i) {
+        if (steps_between > 0 && i % steps_between == 0) {
+          // Sometimes it is close, but it touches nothing
+          place.translation() =
+              i % 2 == 0 ? Place() - Vector3d(0, 0, 2) : Vector3d(500, i, -50);
+          ASSERT_TRUE(obstacles_.Move(bird, place));
+        }
+        Step({3 * std::sin(0.01 * i), 3 * std::cos(0.013 * i), 0});
+      }
+      if (steps_between == 0) undisturbed = now_;
+      EXPECT_EQ(now_.pose.position, undisturbed.pose.position);
+      EXPECT_EQ(now_.twist.linear, undisturbed.twist.linear);
+      EXPECT_EQ(now_.twist.angular, undisturbed.twist.angular);
+    }
   }
 }
 
