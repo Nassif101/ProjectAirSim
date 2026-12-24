@@ -105,7 +105,9 @@ extern "C" EXPORT bool MoveObstacle(
 extern "C" EXPORT void RemoveObstacle(int number);
 
 // Gives a robot the shape of the solid around these points, seen from its
-// origin. Returns false if the robot does not look for obstacles itself. Then
+// origin. Without points the box of its configuration stands for its body. To
+// be called after a scene has been loaded and before it starts. Returns false
+// if the robot does not look for obstacles itself. Then
 // InvokeCollisionDetection has to tell what it touches.
 extern "C" EXPORT bool SetRobotBody(int actor_index,
                                     const UnityInterop::InteropVector3* points,

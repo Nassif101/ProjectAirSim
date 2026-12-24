@@ -275,7 +275,7 @@ int AddObstacle(const char* name, const UnityInterop::InteropVector3* points,
                 int point_count, float radius,
                 const UnityInterop::InteropVector3* columns) {
   auto* obstacles = GetObstacles();
-  if (obstacles == nullptr || columns == nullptr) return -1;
+  if (obstacles == nullptr || name == nullptr || columns == nullptr) return -1;
   return obstacles->Add(name, ToVectors(points, point_count), radius,
                         ToPlace(columns));
 }
@@ -283,16 +283,17 @@ int AddObstacle(const char* name, const UnityInterop::InteropVector3* points,
 int AddObstacleMesh(const UnityInterop::InteropVector3* points, int point_count,
                     const int* triangles, int triangle_count) {
   auto* obstacles = GetObstacles();
-  if (obstacles == nullptr || triangles == nullptr) return -1;
-  return obstacles->AddMesh(
-      ToVectors(points, point_count),
-      std::vector<int>(triangles, triangles + 3 * triangle_count));
+  if (obstacles == nullptr || triangles == nullptr || triangle_count <= 0)
+    return -1;
+  const auto* end = triangles + 3 * static_cast<size_t>(triangle_count);
+  return obstacles->AddMesh(ToVectors(points, point_count),
+                            std::vector<int>(triangles, end));
 }
 
 int PlaceObstacleMesh(const char* name, int mesh,
                       const UnityInterop::InteropVector3* columns) {
   auto* obstacles = GetObstacles();
-  if (obstacles == nullptr || columns == nullptr) return -1;
+  if (obstacles == nullptr || name == nullptr || columns == nullptr) return -1;
   return obstacles->Place(name, mesh, ToPlace(columns));
 }
 
@@ -307,8 +308,8 @@ int AddObstacleHeights(const char* name, UnityInterop::InteropVector3 origin,
                        int count_y, const float* heights,
                        const unsigned char* is_solid) {
   auto* obstacles = GetObstacles();
-  if (obstacles == nullptr || heights == nullptr || is_solid == nullptr ||
-      count_x < 2 || count_y < 2) {
+  if (obstacles == nullptr || name == nullptr || heights == nullptr ||
+      is_solid == nullptr || count_x < 2 || count_y < 2) {
     return -1;
   }
   projectairsim::HeightField field;
