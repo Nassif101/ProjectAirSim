@@ -108,8 +108,19 @@ TEST_F(ReportedSurfaces, EndSomewhere) {
 
 TEST_F(ReportedSurfaces, AreWhereTheVehicleComesOut) {
   vehicle_.position.z() = -0.08f;
-  Report(up_, {0.5f, 0.5f, 0.02f}, 0.02f);
-  ExpectGap(-0.02);
+  for (float place : {0.0f, 0.02f}) {
+    SCOPED_TRACE(place > 0.0f ? "Place on the vehicle" : "Place on the ground");
+    surfaces_.Clear();
+    Report(up_, {0.5f, 0.5f, place}, 0.02f);
+    ExpectGap(-0.02);
+  }
+}
+
+// It has moved on until it was reported
+TEST_F(ReportedSurfaces, StayWhereTheTouchWas) {
+  vehicle_.position.z() = 0.0f;
+  Report(up_, {0.5f, 0.5f, 0}, 0.01f);
+  ExpectGap(-0.1);
 }
 
 // Then the vehicle is not as small as its corners tell

@@ -29,7 +29,7 @@ constexpr double kMaxDepth = 2.0;  // m
 constexpr double kSameDirection = 0.996;  // cosine of 5 degrees
 constexpr double kSameLevel = 0.05;       // m
 
-// If the corners are further away from a touch, some corners are missing
+// If the corners are further away from the touch, some corners are missing
 constexpr double kMaxMismatch = 0.03;  // m
 
 // The engine should not report a vehicle that rests on the surface again
@@ -88,15 +88,19 @@ void ReportedSurfaces::Add(const CollisionInfo& report,
   const double depth = report.penetration_depth;
   Surface added;
   added.normal = report.normal.cast<double>().normalized();
-  added.level = added.normal.dot(report.impact_point.cast<double>()) + depth;
+  added.level = added.normal.dot(report.impact_point.cast<double>());
   added.place = report.position.cast<double>() + depth * added.normal;
   added.is_reported = true;
   added.seconds_away = 0.0;
 
-  // Hold the vehicle where it touched, even if it has more corners than we know
-  const double mismatch = FindGap(added, added.place, attitude);
-  if (mismatch > kMaxMismatch) added.level += mismatch;
-
+  // Some engines report the place on the obstacle and some the place on the
+  // vehicle, which is inside. The corners of the vehicle tell which one it is.
+  // But it may have moved on since then, so do not trust them further.
+  const double gap = FindGap(added, added.place, attitude);
+  if (gap > depth + kMaxMismatch)
+    added.level += gap;  // it has more corners than we know, so hold it here
+  else
+    added.level += std::min(std::max(gap, 0.0), depth);
   added.level += kAirGap;
 
   surfaces_.erase(
