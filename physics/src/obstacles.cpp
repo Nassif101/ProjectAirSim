@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 #include <utility>
 
 namespace microsoft {
@@ -158,6 +159,18 @@ std::string Obstacles::GetName(int obstacle) const {
   return found == obstacles_.end() ? "" : found->second.name;
 }
 
+// The numbers do not decide because they depend on when the world has added
+// something. That can be another moment in every run.
+bool Obstacles::IsBefore(int a, int b) const {
+  const auto get_key = [this](const int& number) {
+    const Obstacle& obstacle = obstacles_.at(number);
+    const Vector3d &low = obstacle.box.min(), &high = obstacle.box.max();
+    return std::tie(low.x(), low.y(), low.z(), high.x(), high.y(), high.z(),
+                    obstacle.name, number);
+  };
+  return get_key(a) < get_key(b);
+}
+
 std::vector<int> Obstacles::FindNumbers(const AlignedBox3d& region) const {
   if (outside_.size() > kFew + obstacles_.size() / 16) {
     std::vector<AlignedBox3d> boxes;
@@ -178,7 +191,8 @@ std::vector<int> Obstacles::FindNumbers(const AlignedBox3d& region) const {
   }
   for (int number : outside_)
     if (region.intersects(obstacles_.at(number).box)) numbers.push_back(number);
-  std::sort(numbers.begin(), numbers.end());
+  std::sort(numbers.begin(), numbers.end(),
+            [this](int a, int b) { return IsBefore(a, b); });
   return numbers;
 }
 

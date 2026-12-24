@@ -1,11 +1,13 @@
 // Copyright (C) 2026 IAMAI CONSULTING CORP
 // MIT License. All rights reserved.
 
+#include <algorithm>
 #include <atomic>
 #include <iterator>
 #include <limits>
 #include <map>
 #include <random>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -157,7 +159,11 @@ TEST(Obstacles, PlacesAMeshSeveralTimes) {
     const AlignedBox3d region = RandomBox(&random, 2.0, 0.5);
     const auto region_shape =
         MakeConvexShape(BoxCorners(region.min(), region.max()));
-    const auto found = obstacles.Find(region);
+    auto found = obstacles.Find(region);
+    std::stable_sort(found.begin(), found.end(),
+                     [](const ObstaclePiece& a, const ObstaclePiece& b) {
+                       return a.obstacle < b.obstacle;
+                     });
     size_t next = 0;
     for (size_t k = 0; k < places.size(); ++k)
       for (int part = 0; part < 1000; ++part) {
@@ -206,9 +212,10 @@ TEST(Obstacles, ReturnsOnlyThePartNearbyOfHugeOnes) {
       EXPECT_LT(high, 50.0);
     }
   }
-  EXPECT_NEAR(near[0].shape.FindLowest(Vector3d::UnitZ()), -1, 1e-9);
-  EXPECT_NEAR(near[1].shape.FindLowest(Vector3d::UnitZ()), -2, 1e-9);
-  EXPECT_NEAR(near[1].shape.FindHighest(Vector3d::UnitZ()), -2, 1e-9);
+  // The triangle is above the ground
+  EXPECT_NEAR(near[0].shape.FindLowest(Vector3d::UnitZ()), -2, 1e-9);
+  EXPECT_NEAR(near[0].shape.FindHighest(Vector3d::UnitZ()), -2, 1e-9);
+  EXPECT_NEAR(near[1].shape.FindLowest(Vector3d::UnitZ()), -1, 1e-9);
 }
 
 TEST(Obstacles, RefusesWhatMakesNoSense) {
@@ -322,7 +329,45 @@ TEST(Obstacles, FindsTheSameAfterManyChanges) {
     std::vector<int> all;
     for (const auto& [other, box] : boxes)
       if (region.intersects(box)) all.push_back(other);
-    if (i % 3 == 0) ASSERT_EQ(Numbers(obstacles.Find(region)), all);
+    if (i % 3 != 0) continue;
+    auto found = Numbers(obstacles.Find(region));
+    std::sort(found.begin(), found.end());
+    ASSERT_EQ(found, all);
+  }
+}
+
+// The world adds and moves things whenever it draws, but a simulation has to be
+// the same every time
+TEST(Obstacles, HaveTheSameOrderWheneverTheyCame) {
+  const AlignedBox3d all(Vector3d(-9, -9, -9), Vector3d(9, 9, 9));
+  std::vector<int> kinds{0, 1, 2, 3, 4, 5, 6, 7};
+  std::mt19937 random{1};
+  std::vector<std::string> expected;
+  for (int i = 0; i < 20; ++i) {
+    Obstacles obstacles;
+    std::map<int, int> numbers;
+    const auto add = [&](int kind) {
+      // Some differ only in their name
+      const double x = kind / 3, size = kind % 2;
+      numbers[kind] = obstacles.Add("Kind " + std::to_string(kind),
+                                    BoxCorners({x, 0, 0}, {x + 1, 1, size}));
+    };
+    std::shuffle(kinds.begin(), kinds.end(), random);
+    for (int kind : kinds) add(kind);
+    // One goes away for some time and another one takes a detour
+    obstacles.Remove(numbers[kinds[0]]);
+    add(kinds[0]);
+    Eigen::Affine3d place = Eigen::Affine3d::Identity();
+    place.translation().x() = 5;
+    ASSERT_TRUE(obstacles.Move(numbers[kinds[1]], place));
+    ASSERT_TRUE(obstacles.Move(numbers[kinds[1]], Eigen::Affine3d::Identity()));
+
+    std::vector<std::string> names;
+    for (int number : Numbers(obstacles.Find(all)))
+      names.push_back(obstacles.GetName(number));
+    if (i == 0) expected = names;
+    EXPECT_EQ(names, expected);
+    EXPECT_EQ(names.size(), kinds.size());
   }
 }
 

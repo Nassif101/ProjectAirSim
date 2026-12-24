@@ -60,8 +60,9 @@ class Obstacles {
   // Is a different one after every change
   int GetVersion() const { return version_; }
 
-  // Everything that reaches into the region, always in the same order. Of huge
-  // obstacles only the part around the region.
+  // Everything that reaches into the region, always in the same order. It does
+  // not matter for that when they were added. Of huge obstacles only the part
+  // around the region.
   std::vector<ObstaclePiece> Find(const Eigen::AlignedBox3d& region) const;
 
  private:
@@ -83,6 +84,8 @@ class Obstacles {
   bool SetPlace(const Eigen::Affine3d& place, Obstacle* obstacle) const;
 
   int Insert(const Obstacle& obstacle);
+
+  bool IsBefore(int a, int b) const;
 
   // The numbers of all whose boxes reach into the region
   std::vector<int> FindNumbers(const Eigen::AlignedBox3d& region) const;
