@@ -1068,6 +1068,74 @@ TEST(FastPhysicsModel, CalcNextKinematicsNoCollision) {
   // TODO Add more detailed tests for drag, angular components, etc.
 }
 
+// Without a torque, a body keeps its energy and its angular momentum
+class FreeSpin : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    body_->SetMass(1.0f);
+    body_->SetInertia(inertia_);
+    body_->SetIsGrounded(false);
+  }
+
+  void Spin(float speed, float dt_sec, float seconds) {
+    kinematics_ = projectairsim::Kinematics();
+    kinematics_.twist.angular =
+        projectairsim::Vector3(1, -2, 2).normalized() * speed;
+    // It has been turning before
+    kinematics_.accels.angular =
+        -inertia_.inverse() *
+        kinematics_.twist.angular.cross(inertia_ * kinematics_.twist.angular);
+    start_energy_ = Energy();
+    start_momentum_ = Momentum();
+    for (int i = 0; i < seconds / dt_sec; ++i) {
+      body_->SetKinematics(kinematics_);
+      auto fp_body =
+          std::static_pointer_cast<projectairsim::FastPhysicsBody>(body_);
+      kinematics_ = model_.CalcNextKinematicsNoCollision(dt_sec, fp_body);
+    }
+  }
+
+  float Energy() const {
+    const auto& speed = kinematics_.twist.angular;
+    return 0.5f * speed.dot(inertia_ * speed);
+  }
+
+  // In world axes
+  projectairsim::Vector3 Momentum() const {
+    return kinematics_.pose.orientation *
+           projectairsim::Vector3(inertia_ * kinematics_.twist.angular);
+  }
+
+  // The size of a small quadrotor
+  const projectairsim::Matrix3x3 inertia_ =
+      projectairsim::Vector3(0.015f, 0.017f, 0.032f).asDiagonal();
+  std::shared_ptr<projectairsim::TestFastPhysicsBody> body_ =
+      std::make_shared<projectairsim::TestFastPhysicsBody>();
+  projectairsim::FastPhysicsModel model_;
+  projectairsim::Kinematics kinematics_;
+  projectairsim::Vector3 start_momentum_;
+  float start_energy_ = 0.0f;
+};
+
+TEST_F(FreeSpin, KeepsItsEnergyAndDirection) {
+  for (float speed : {5.0f, 20.0f, 80.0f}) {
+    SCOPED_TRACE(speed);
+    Spin(speed, 0.003f, 10.0f);
+    EXPECT_NEAR(Energy() / start_energy_, 1.0f, 0.01f);
+    EXPECT_NEAR((Momentum() - start_momentum_).norm() / start_momentum_.norm(),
+                0.0f, 0.02f);
+  }
+}
+
+// Such speeds make no sense, but they should not end the simulation either
+TEST_F(FreeSpin, StaysFiniteAtAnySpeed) {
+  for (float speed : {1e3f, 1e4f, 1e5f}) {
+    SCOPED_TRACE(speed);
+    EXPECT_NO_THROW(Spin(speed, 0.003f, 10.0f));
+    EXPECT_TRUE(kinematics_.twist.angular.allFinite());
+  }
+}
+
 TEST(FastPhysicsModel, CalcNextKinematicsWithCollision) {
   // General description:
   // Verifies calc next kinematics with collision for FastPhysicsModel.

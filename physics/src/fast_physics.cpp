@@ -22,6 +22,51 @@
 namespace microsoft {
 namespace projectairsim {
 
+namespace {
+
+Matrix3x3 ToCrossMatrix(const Vector3& v) {
+  Matrix3x3 matrix;
+  matrix << 0, -v.z(), v.y(), v.z(), 0, -v.x(), -v.y(), v.x(), 0;
+  return matrix;
+}
+
+// How fast the body turns at the end of a step, in body axes. The accels at the
+// start and at the end of the step count half each. But the one at the end
+// depends on the result, because a body changes its axis of rotation even
+// without a torque. So this has to be solved. With the accel from the middle of
+// the step, a body that turns freely gains energy until the numbers explode.
+Vector3 CalcNextAngularVelocity(const Kinematics& cur_kin,
+                                const Vector3& torque, const Matrix3x3& inertia,
+                                const Matrix3x3& inertia_inv, TimeSec dt_sec) {
+  const float half_sec = 0.5f * dt_sec;
+  const Vector3& velocity = cur_kin.twist.angular;
+  const Vector3 ave_velocity = velocity + cur_kin.accels.angular * half_sec;
+  const Vector3 without_spin = ave_velocity + inertia_inv * torque * half_sec;
+
+  Vector3 next = without_spin;
+  for (int i = 0; i < 5; ++i) {
+    const Vector3 momentum = inertia * next;
+    const Vector3 error =
+        next + inertia_inv * next.cross(momentum) * half_sec - without_spin;
+    if (error.squaredNorm() <= 1e-10f * next.squaredNorm()) return next;
+
+    const Matrix3x3 slope =
+        Matrix3x3::Identity() +
+        inertia_inv *
+            (ToCrossMatrix(next) * inertia - ToCrossMatrix(momentum)) *
+            half_sec;
+    next -= slope.inverse() * error;
+  }
+
+  // The body turns too far in one step to solve this. So only make sure that it
+  // keeps its angular momentum.
+  const AngleAxis turn(ave_velocity.norm() * dt_sec, ave_velocity.normalized());
+  return inertia_inv *
+         (turn.inverse() * Vector3(inertia * velocity) + torque * dt_sec);
+}
+
+}  // namespace
+
 // -----------------------------------------------------------------------------
 // class FastPhysicsBody
 
@@ -583,9 +628,11 @@ Kinematics FastPhysicsModel::CalcNextKinematicsNoCollision(
   // Euler's rotation equation:
   // https://en.wikipedia.org/wiki/Euler%27s_equations_(rigid_body_dynamics)
   // Use torque to find out the angular accel angular momentum L = I * omega
-  const Vector3 angular_momentum = inertia * ave_vel_ang;
+  const Vector3 next_vel_ang = CalcNextAngularVelocity(
+      cur_kin, total_wrench.torque, inertia, inertia_inv, dt_sec);
+  const Vector3 angular_momentum = inertia * next_vel_ang;
   const Vector3 angular_momentum_rate =
-      total_wrench.torque - ave_vel_ang.cross(angular_momentum);
+      total_wrench.torque - next_vel_ang.cross(angular_momentum);
 
   kin_no_collision.accels.angular = inertia_inv * angular_momentum_rate;
 
@@ -598,10 +645,7 @@ Kinematics FastPhysicsModel::CalcNextKinematicsNoCollision(
       cur_kin.twist.linear +
       (cur_kin.accels.linear + kin_no_collision.accels.linear) * 0.5f * dt_sec;
 
-  kin_no_collision.twist.angular =
-      cur_kin.twist.angular +
-      (cur_kin.accels.angular + kin_no_collision.accels.angular) * 0.5f *
-          dt_sec;
+  kin_no_collision.twist.angular = next_vel_ang;
 
   // Clip by speed of light to prevent infinity/NaN:
   const auto c_light = EarthUtils::kSpeedOfLight;
