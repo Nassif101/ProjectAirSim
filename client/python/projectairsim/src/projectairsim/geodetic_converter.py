@@ -18,15 +18,10 @@ class GeodeticConverter:
         home_latitude_rad = math.radians(home_latitude)
         home_longitude_rad = math.radians(home_longitude)
 
-        phiP = math.atan2(
-            self.home_ecef[2],
-            math.sqrt(pow(self.home_ecef[0], 2) + pow(self.home_ecef[1], 2)),
-        )
-
-        self._ecef_to_ned_matrix = self._nRe(phiP, home_longitude_rad)
-        self._ned_to_ecef_matrix = self._nRe(
-            home_latitude_rad, home_longitude_rad
-        ).T
+        # Down is at a right angle to the ellipsoid, so this takes the geodetic
+        # latitude and not the angle at the centre of the earth
+        self._ecef_to_ned_matrix = self._nRe(home_latitude_rad, home_longitude_rad)
+        self._ned_to_ecef_matrix = self._ecef_to_ned_matrix.T
 
     def _nRe(self, lat_radians, lon_radians):
         sLat = math.sin(lat_radians)
