@@ -18,8 +18,9 @@ namespace UnityProjectAirSim.World
         private const float CheckTime = 0.05f;  // s, of a collider that is known
         private const float SearchTime = 1.0f;  // s, for new ones
 
-        // Something changes its shape much less often than its place
-        private const int ChecksPerShapeCheck = 20;
+        // Most checks only look if it is still there. The others also look at its
+        // shape and its layer.
+        private const int ChecksPerCompleteCheck = 20;
 
         // A box is no replacement for a mesh that is larger, for example a landscape
         private const float MaxBoxSize = 20.0f;  // m
@@ -33,8 +34,8 @@ namespace UnityProjectAirSim.World
             public Collider Collider;
             public GameObject Object;
             public Transform Place;
-            public bool IsOfRobot;
             public bool IsLeaving;  // will be destroyed soon
+            public bool CanBeHit;   // while it is switched on
 
             public bool IsSent;
             public int Number;  // that the simulator gave it, -1 if it refused it
@@ -135,7 +136,7 @@ namespace UnityProjectAirSim.World
                     if (Order.Count == 0) break;
                     continue;
                 }
-                Check(entry, (_next + _round) % ChecksPerShapeCheck == 0);
+                Check(entry, (_next + _round) % ChecksPerCompleteCheck == 0);
                 ++_next;
             }
         }
@@ -190,50 +191,42 @@ namespace UnityProjectAirSim.World
             Check(entry, true);
         }
 
-        // Tells the simulator what has changed
-        private static void Check(Entry entry, bool checkShape)
+        // Tells the simulator what has changed. Most of the time that is nothing, so
+        // the first lines have to be fast.
+        private static void Check(Entry entry, bool isComplete)
         {
-            if (!IsObstacle(entry))
-            {
-                Forget(entry);
-                if (!checkShape || !entry.IsOfRobot) return;
-            }
-
-            entry.Place.GetPositionAndRotation(out var position, out var rotation);
-            var hasMoved = !position.Equals(entry.Position) || !rotation.Equals(entry.Rotation);
-            if (!hasMoved && !checkShape && entry.IsSent) return;
-
-            // Something can be hung on a robot or dropped by it
-            entry.IsOfRobot = entry.Collider.GetComponentInParent<UnityRobot>(true) != null;
-            if (!IsObstacle(entry))
+            if (!entry.Collider.enabled || !entry.Object.activeInHierarchy)
             {
                 Forget(entry);
                 return;
             }
+            entry.Place.GetPositionAndRotation(out var position, out var rotation);
+            var hasMoved = !position.Equals(entry.Position) || !rotation.Equals(entry.Rotation);
+            if (!isComplete && !hasMoved && entry.IsSent == entry.CanBeHit) return;
 
             entry.Position = position;
             entry.Rotation = rotation;
-            if (entry.IsSent && checkShape && !GetShape(entry.Collider).IsSame(entry.Shape))
+            entry.CanBeHit = CanBeHit(entry);
+            if (!entry.CanBeHit ||
+                (isComplete && entry.IsSent && !GetShape(entry.Collider).IsSame(entry.Shape)) ||
+                (hasMoved && entry.IsSent && entry.Number >= 0 &&
+                 !PInvokeWrapper.MoveObstacle(entry.Number, GetColumns(entry))))
             {
                 Forget(entry);
             }
-            if (entry.IsSent && hasMoved && entry.Number >= 0 &&
-                !PInvokeWrapper.MoveObstacle(entry.Number, GetColumns(entry)))
-            {
-                Forget(entry);
-            }
-            if (entry.IsSent) return;
+            if (!entry.CanBeHit || entry.IsSent) return;
 
             entry.IsSent = true;
             entry.Shape = GetShape(entry.Collider);
             entry.Number = Send(entry);
         }
 
-        private static bool IsObstacle(Entry entry)
+        // Something can also be hung on a robot or dropped by it
+        private static bool CanBeHit(Entry entry)
         {
-            return !entry.IsOfRobot && !entry.IsLeaving && entry.Collider.enabled &&
-                   entry.Object.activeInHierarchy && !entry.Collider.isTrigger &&
-                   !Physics.GetIgnoreLayerCollision(RobotLayer, entry.Object.layer);
+            return !entry.IsLeaving && !entry.Collider.isTrigger &&
+                   !Physics.GetIgnoreLayerCollision(RobotLayer, entry.Object.layer) &&
+                   entry.Collider.GetComponentInParent<UnityRobot>(true) == null;
         }
 
         private static void Forget(Entry entry)
