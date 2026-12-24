@@ -381,6 +381,7 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
     } else {
       next_kin = CalcNextKinematicsNoCollision(dt_sec, fp_body);
     }
+    next_kin.contact_accel = Vector3::Zero();
 
     // Step 3 - Calculate kinematics with collision response if needed
     if (fp_body->NeedsCollisionResponse(next_kin)) {
@@ -403,6 +404,11 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
       } else {
         next_kin = CalcNextKinematicsWithCollision(dt_sec, fp_body);
       }
+      // The change of speed that the accelerations do not explain
+      const auto& cur_kin = fp_body->kinematics_;
+      next_kin.contact_accel =
+          (next_kin.twist.linear - cur_kin.twist.linear) / dt_sec -
+          (next_kin.accels.linear + cur_kin.accels.linear) * 0.5f;
     }
 
     // Step 4 - Save new kinematics to body's referenced sim robot

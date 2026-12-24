@@ -261,10 +261,11 @@ TEST_P(FlyOnSensorsBothWays, KnowsItsStateWithExactSensors) {
   SensorDrone drone(*clock, GetDefaultSensors(), settings, wind);
   EXPECT_TRUE(drone.FlyAround());
   EXPECT_LT(drone.MeanTurnRateError(), 0.04f);
+  EXPECT_LT(drone.worst_speed, 0.1f);
   EXPECT_TRUE(drone.LandAt(-19));
+  EXPECT_LT(drone.worst_speed, 0.2f);  // Its IMU feels the ground for a moment
   EXPECT_LT(drone.worst_place, 0.03f);
   EXPECT_LT(drone.worst_height, 0.03f);
-  EXPECT_LT(drone.worst_speed, 0.1f);
   EXPECT_LT(drone.worst_tilt, 0.5f);
   EXPECT_LT(drone.worst_heading, 1);
 }
@@ -283,10 +284,11 @@ TEST_P(FlyOnSensorsBothWays, KnowsItsStateWithoutBarometerAndMagnetometer) {
   sensors.erase(2);
   SensorDrone drone(*clock, sensors, settings, wind);
   EXPECT_TRUE(drone.FlyAround());
+  EXPECT_LT(drone.worst_speed, 0.1f);
   EXPECT_TRUE(drone.LandAt(-19));
+  EXPECT_LT(drone.worst_speed, 0.2f);  // Its IMU feels the ground for a moment
   EXPECT_LT(drone.worst_place, 0.03f);
   EXPECT_LT(drone.worst_height, 0.03f);
-  EXPECT_LT(drone.worst_speed, 0.1f);
   EXPECT_LT(drone.worst_tilt, 0.5f);
   EXPECT_LT(drone.worst_heading, 1);
 }
@@ -506,21 +508,26 @@ TEST_F(FlyOnSensors, DoesNotThinkThatItHasLandedWhileItHovers) {
 }
 
 // In side wind it leans until it touches the ground, which puts it level at
-// once. Its IMU does not feel that.
-TEST_F(FlyOnSensors, KnowsThatItStandsLevelAfterTouchdown) {
-  SensorDrone drone(*clock, GetRealSensors(), kPrecise, {0, 8, 0});
-  EXPECT_GT(drone.body.Lean(), 10 * kDegrees);
-  drone.body.ground = -19;
-  while (drone.body.Position().z() < -19) {
-    drone.MoveByVelocity(0, 0, 0.5f, 0.1f, DrivetrainType::MaxDegreeOfFreedom,
-                         true, 0, clock->now);
+// once. Its IMU does not feel that turn, and with some physics it does not feel
+// either how the ground stops it.
+TEST_F(FlyOnSensors, KnowsThatItStandsStillAfterTouchdown) {
+  for (const bool tells_hits : {true, false}) {
+    SCOPED_TRACE(tells_hits ? "the IMU feels it" : "the IMU misses it");
+    SensorDrone drone(*clock, GetRealSensors(), kPrecise, {0, 8, 0});
+    EXPECT_GT(drone.body.Lean(), 10 * kDegrees);
+    drone.body.tells_hits = tells_hits;
+    drone.body.ground = -19;
+    while (drone.body.Position().z() < -19) {
+      drone.MoveByVelocity(0, 0, 1, 0.1f, DrivetrainType::MaxDegreeOfFreedom,
+                           true, 0, clock->now);
+    }
+    drone.Wait(0.1f);
+    EXPECT_LT(drone.body.Lean(), 0.1f * kDegrees);
+    drone.Forget();
+    drone.Wait(2);
+    EXPECT_LT(drone.worst_tilt, 1);
+    EXPECT_LT(drone.worst_speed, 0.15f);
   }
-  drone.Wait(0.1f);
-  EXPECT_LT(drone.body.Lean(), 0.1f * kDegrees);
-  drone.Forget();
-  drone.Wait(2);
-  EXPECT_LT(drone.worst_tilt, 1);
-  EXPECT_LT(drone.worst_speed, 0.15f);
 }
 
 TEST_F(FlyOnSensors, KnowsWhereItIsAfterSetPose) {

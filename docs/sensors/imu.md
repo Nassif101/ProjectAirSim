@@ -101,6 +101,16 @@ To find the values for a real vehicle, let it hover, note the motor speed, and
 choose the strengths so that the simulated readings, at the same rate, jitter as
 much as the real ones.
 
+### Landings and collisions
+
+The accelerometer feels it when the vehicle lands or hits something. Fast Physics
+stops a vehicle within a single step, but nothing is perfectly stiff: legs, frame
+and the mount of the sensor give way a little. The accelerometer therefore feels
+a push that fades with a time constant of 10 ms and adds up to the whole change
+of speed. A touchdown at 0.7 m/s gives 6 to 7 g for a moment.
+
+With other physics, it feels what their accelerations contain.
+
 ### Orientation
 
 A real IMU doesn't measure its orientation but works it out from its other
@@ -119,6 +129,9 @@ it measured is older: by half its averaging time and by `update-latency`.
 These connections send the latest reading at their own rate, whether it is new or
 not. PX4 works out the orientation itself. ArduPilot and Simulink are given the
 reported one, with its errors.
+
+PX4 stores the readings like a sensor with a range of 16 g and 2000 degrees per
+second. Larger ones, as in a crash, are sent to it as this limit.
 
 ---
 

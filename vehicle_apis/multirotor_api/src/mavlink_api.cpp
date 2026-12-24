@@ -9,6 +9,7 @@
 #include <json.hpp>
 
 #include "core_sim/clock.hpp"
+#include "core_sim/earth_utils.hpp"
 #include "core_sim/message/flight_control_setpoint_message.hpp"
 #include "core_sim/transforms/transform_utils.hpp"
 
@@ -2274,17 +2275,26 @@ void MavLinkApi::SendHILSensor(const Vector3* acceleration, const Vector3* gyro,
   hil_sensor.time_usec = last_hil_sensor_time_;
   hil_sensor.fields_updated = 0;
 
+  // PX4 stores the readings of the motion sensor in 16 bits, which end at 16 g
+  // and at 2000 deg/s. Larger ones would arrive there with the opposite sign.
+  const auto limit = [](const Vector3& reading, float range) -> Vector3 {
+    const float most = range * 32767 / 32768;
+    return reading.cwiseMax(-most).cwiseMin(most);
+  };
+
   if (acceleration != nullptr) {
-    hil_sensor.xacc = acceleration->x();
-    hil_sensor.yacc = acceleration->y();
-    hil_sensor.zacc = acceleration->z();
+    const Vector3 felt = limit(*acceleration, 16 * EarthUtils::kGravity);
+    hil_sensor.xacc = felt.x();
+    hil_sensor.yacc = felt.y();
+    hil_sensor.zacc = felt.z();
     hil_sensor.fields_updated = 0b111;  // Set accel bit fields
   }
 
   if (gyro != nullptr) {
-    hil_sensor.xgyro = gyro->x();
-    hil_sensor.ygyro = gyro->y();
-    hil_sensor.zgyro = gyro->z();
+    const Vector3 turning = limit(*gyro, TransformUtils::ToRadians(2000.0f));
+    hil_sensor.xgyro = turning.x();
+    hil_sensor.ygyro = turning.y();
+    hil_sensor.zgyro = turning.z();
 
     hil_sensor.fields_updated |= 0b111000;  // Set gyro bit fields
   }
