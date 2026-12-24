@@ -22,6 +22,7 @@
 #include "projectairsim_ros2_cpp/msg/radar_tracks.hpp"
 #include "sensor_msgs/msg/camera_info.hpp"
 #include "sensor_msgs/msg/image.hpp"
+#include "sensor_msgs/msg/magnetic_field.hpp"
 
 namespace projectairsim_ros2_cpp::bridge {
 
@@ -184,6 +185,12 @@ inline json UnpackProjectAirSimMessage(const std::string& payload) {
   return MsgpackToJson(handle.get());
 }
 
+// For text fields, because ROS stops with an error if one has a zero byte
+inline std::string ProjectAirSimMessageToText(const std::string& payload) {
+  return UnpackProjectAirSimMessage(payload).dump(
+      -1, ' ', false, json::error_handler_t::replace);
+}
+
 inline double NumberOr(const json& object, const char* key,
                        double fallback = 0.0) {
   if (!object.is_object() || !object.contains(key) ||
@@ -304,6 +311,22 @@ inline geometry_msgs::msg::Quaternion ToRosQuaternion(const json& value) {
     out.w = 1.0;
   }
   return out;
+}
+
+// The simulator gives the field in gauss, but ROS expects tesla
+inline void PopulateMagneticFieldFromJson(
+    const json& msg, sensor_msgs::msg::MagneticField* ros_msg) {
+  constexpr double kTeslaPerGauss = 1e-4;
+  ros_msg->magnetic_field =
+      ToRosVector3(msg.value("magnetic_field_body", json::array()));
+  ros_msg->magnetic_field.x *= kTeslaPerGauss;
+  ros_msg->magnetic_field.y *= kTeslaPerGauss;
+  ros_msg->magnetic_field.z *= kTeslaPerGauss;
+
+  FillFixedArray(msg.value("magnetic_field_covariance", json::array()),
+                 &ros_msg->magnetic_field_covariance);
+  for (double& value : ros_msg->magnetic_field_covariance)
+    value *= kTeslaPerGauss * kTeslaPerGauss;
 }
 
 inline std::vector<uint8_t> BytesFromJsonString(const json& value) {

@@ -8,15 +8,18 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -33,7 +36,6 @@
 #include "projectairsim_ros2_cpp/msg/radar_scan.hpp"
 #include "projectairsim_ros2_cpp/msg/radar_tracks.hpp"
 #include "projectairsim_ros2_cpp/ros2_conversion_utils.hpp"
-#include "projectairsim_ros2_cpp/vehicle_parameter_mapping.hpp"
 #include "projectairsim_ros2_cpp/srv/arm.hpp"
 #include "projectairsim_ros2_cpp/srv/arm_group.hpp"
 #include "projectairsim_ros2_cpp/srv/cancel_all_requests.hpp"
@@ -64,7 +66,9 @@
 #include "projectairsim_ros2_cpp/srv/takeoff.hpp"
 #include "projectairsim_ros2_cpp/srv/takeoff_group.hpp"
 #include "projectairsim_ros2_cpp/srv/unsubscribe.hpp"
+#include "projectairsim_ros2_cpp/vehicle_parameter_mapping.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "rclcpp/version.h"
 #include "rclcpp_action/rclcpp_action.hpp"
 #include "rosgraph_msgs/msg/clock.hpp"
 #include "sensor_msgs/msg/camera_info.hpp"
@@ -224,6 +228,7 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
       RCLCPP_INFO(get_logger(), "Loaded Project AirSim scene %s from %s",
                   scene_config_path.c_str(), sim_config_path_.c_str());
       scene_loaded_ = true;
+      loaded_scene_file_ = scene_config_;
     } else {
       AdoptLoadedSceneIfAvailable();
     }
@@ -236,6 +241,10 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
             tf_broadcaster_ =
                 std::make_unique<tf2_ros::TransformBroadcaster>(*this);
     }
+    // Or the bridge would only stop once every move has ended
+    rclcpp::on_shutdown([client = client_]() { client->CancelAllRequests(); });
+    services_group_ =
+        create_callback_group(rclcpp::CallbackGroupType::Reentrant);
     CreateServices(vehicle_name_);
     CreateActionServer(vehicle_name_);
     DiscoverAndSubscribeIfReady();
@@ -243,8 +252,7 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
       refresh_timer_ = create_wall_timer(
           std::chrono::duration_cast<std::chrono::nanoseconds>(
               std::chrono::duration<double>(refresh_topics_period_sec_)),
-          std::bind(&ProjectAirSimROS2CppNode::DiscoverAndSubscribeIfReady,
-                    this));
+          std::bind(&ProjectAirSimROS2CppNode::RefreshTopics, this));
     }
   }
 
@@ -281,6 +289,13 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     RCLCPP_INFO(get_logger(), "Using existing Project AirSim scene %s",
                 world_->GetParentTopic());
     return true;
+  }
+
+  void RefreshTopics() {
+    // While a service uses the scene, this can wait until the next time
+    std::unique_lock<std::shared_timed_mutex> lock(scene_mutex_,
+                                                   std::try_to_lock);
+    if (lock.owns_lock()) DiscoverAndSubscribeIfReady();
   }
 
   void DiscoverAndSubscribeIfReady() {
@@ -323,6 +338,16 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
           is_image_topic ? std::optional<TopicHandler>{} : CreateHandler(topic);
       if (!image_handler && !handler) continue;
 
+      {
+        // Before subscribing, because some messages only come once
+        std::lock_guard<std::mutex> lock(subscriptions_mutex_);
+        if (image_handler) {
+          image_handlers_[topic] = std::move(*image_handler);
+        } else {
+          handlers_[topic] = std::move(*handler);
+        }
+        subscribed_topics_.push_back(topic);
+      }
       const auto status = client_->Subscribe(
           topic.c_str(),
           [this](const std::string& topic_name, const std::string& payload) {
@@ -331,26 +356,30 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
       if (status != pasc::Status::OK) {
         RCLCPP_WARN(get_logger(), "Failed to subscribe to %s: %s",
                     topic.c_str(), StatusToString(status).c_str());
+        ForgetTopic(topic);
         continue;
-      }
-
-      {
-        std::lock_guard<std::mutex> lock(subscriptions_mutex_);
-        if (std::find(subscribed_topics_.begin(), subscribed_topics_.end(),
-                      topic) != subscribed_topics_.end()) {
-          continue;
-        }
-        if (image_handler) {
-          image_handlers_[topic] = std::move(*image_handler);
-        } else {
-          handlers_[topic] = std::move(*handler);
-        }
-        subscribed_topics_.push_back(topic);
       }
       RCLCPP_INFO(get_logger(),
                   "Bridging Project AirSim topic %s -> ROS topic %s",
                   topic.c_str(), ToRosTopic(topic).c_str());
     }
+  }
+
+  void ForgetTopic(const std::string& topic) {
+    std::lock_guard<std::mutex> lock(subscriptions_mutex_);
+    subscribed_topics_.erase(std::remove(subscribed_topics_.begin(),
+                                         subscribed_topics_.end(), topic),
+                             subscribed_topics_.end());
+    handlers_.erase(topic);
+    image_handlers_.erase(topic);
+  }
+
+  void ForgetAllTopics() {
+    std::lock_guard<std::mutex> lock(subscriptions_mutex_);
+    subscribed_topics_.clear();
+    handlers_.clear();
+    image_handlers_.clear();
+    camera_details_.clear();
   }
 
   std::optional<TopicHandler> CreateHandler(const std::string& topic) {
@@ -369,8 +398,7 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
         return CreateRadarScanPublisher(topic);
     if (EndsWith(topic, "/radar_tracks"))
         return CreateRadarTracksPublisher(topic);
-    if (EndsWith(topic, "_camera_info"))
-        return CreateCameraInfoPublisher(topic);
+    if (EndsWith(topic, "_camera_info")) return CreateCameraInfoHandler(topic);
     if (publish_unmatched_as_json_) return CreateJsonPublisher(topic);
     return std::nullopt;
   }
@@ -527,16 +555,8 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     return [this, publisher, frame_id = TopicToFrameId(topic)](
                const std::string&, const json& msg) {
       sensor_msgs::msg::MagneticField ros_msg;
-            ros_msg.header = MakeHeader(*this, frame_id, msg);
-      ros_msg.magnetic_field =
-          ToRosVector3(msg.value("magnetic_field_body", json::array()));
-      ros_msg.magnetic_field_covariance.fill(0.0);
-            const auto covariance = ArrayNumbers(
-                msg.value("magnetic_field_covariance", json::array()));
-            for (size_t i = 0; i < std::min<size_t>(covariance.size(), 9);
-                 ++i) {
-        ros_msg.magnetic_field_covariance[i] = covariance[i];
-      }
+      ros_msg.header = MakeHeader(*this, frame_id, msg);
+      PopulateMagneticFieldFromJson(msg, &ros_msg);
       publisher->publish(ros_msg);
     };
   }
@@ -604,19 +624,24 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     };
   }
 
-  TopicHandler CreateCameraInfoPublisher(const std::string& topic) {
-    const auto image_ros_topic =
-        ToRosTopic(CameraImageTopicFromInfoTopic(topic));
-    const auto ros_topic = CameraInfoRosTopic(image_ros_topic);
-    auto publisher = create_publisher<sensor_msgs::msg::CameraInfo>(
-        ros_topic, rclcpp::SensorDataQoS());
-    return [this, publisher, frame_id = CameraFrameId(topic)](
+  // The simulator only sends these details when they change, but ROS expects
+  // them with every picture. So the publisher of the pictures sends them.
+  TopicHandler CreateCameraInfoHandler(const std::string& topic) {
+    return [this, image_topic = CameraImageTopicFromInfoTopic(topic)](
                const std::string&, const json& msg) {
-      sensor_msgs::msg::CameraInfo ros_msg;
-            ros_msg.header = MakeHeader(*this, frame_id, msg);
-      PopulateCameraInfoFromJson(msg, &ros_msg);
-      publisher->publish(ros_msg);
+      sensor_msgs::msg::CameraInfo details;
+      PopulateCameraInfoFromJson(msg, &details);
+      std::lock_guard<std::mutex> lock(subscriptions_mutex_);
+      camera_details_[image_topic] = details;
     };
+  }
+
+  std::optional<sensor_msgs::msg::CameraInfo> GetCameraDetails(
+      const std::string& image_topic) {
+    std::lock_guard<std::mutex> lock(subscriptions_mutex_);
+    const auto found = camera_details_.find(image_topic);
+    if (found == camera_details_.end()) return std::nullopt;
+    return found->second;
   }
 
   ImageTopicHandler CreateImagePublisher(const std::string& topic) {
@@ -625,8 +650,10 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     image_qos.keep_last(static_cast<std::size_t>(image_qos_depth_));
     auto publisher =
         create_publisher<sensor_msgs::msg::Image>(ros_topic, image_qos);
-    return [this, publisher, frame_id = CameraFrameId(topic), topic](
-               const std::string&, const std::string& payload) {
+    auto details_publisher = create_publisher<sensor_msgs::msg::CameraInfo>(
+        CameraInfoRosTopic(ros_topic), image_qos);
+    return [this, publisher, details_publisher, frame_id = CameraFrameId(topic),
+            topic](const std::string&, const std::string& payload) {
       auto ros_msg = std::make_unique<sensor_msgs::msg::Image>();
       NativeImageMetadata metadata;
       if (!PopulateImagePayloadFromMsgpack(payload, ros_msg.get(), &metadata)) {
@@ -644,6 +671,10 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
       ros_msg->header = MakeHeader(*this, frame_id, time_stamp);
       MaybeBroadcastTransform(tf_world_frame_id_, ros_msg->header.frame_id,
                               ros_msg->header.stamp, metadata);
+      if (auto details = GetCameraDetails(topic)) {
+        details->header = ros_msg->header;
+        details_publisher->publish(*details);
+      }
       publisher->publish(std::move(ros_msg));
     };
   }
@@ -657,34 +688,6 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
       ros_msg.data = msg.dump();
       publisher->publish(ros_msg);
     };
-  }
-
-  bool RequestBool(const std::string& method,
-                   const json& params = json::object()) {
-    std::lock_guard<std::mutex> lock(client_mutex_);
-    pasc::Message message_response;
-    const auto status = client_->Request(method, params, &message_response);
-    if (status != pasc::Status::OK) {
-      RCLCPP_ERROR(get_logger(), "%s request failed: %s", method.c_str(),
-                   StatusToString(status).c_str());
-      return false;
-    }
-
-    mp::ResponseMessage response;
-    response.Deserialize(message_response);
-    if (response.GetErrorCode() != 0) {
-            RCLCPP_ERROR(get_logger(), "%s rejected by server: %s",
-                         method.c_str(), response.GetResult().dump().c_str());
-      return false;
-    }
-
-    const auto result = response.GetResult();
-    if (result.is_boolean()) return result.get<bool>();
-    if (result.is_object() && result.contains("success") &&
-        result["success"].is_boolean()) {
-      return result["success"].get<bool>();
-    }
-    return true;
   }
 
   bool RequestJson(const std::string& method,
@@ -705,11 +708,9 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
       }
     }
 
-    std::lock_guard<std::mutex> lock(client_mutex_);
     pasc::Message message_response;
     const auto status = client_->Request(method, params, &message_response);
     *status_text = StatusToString(status);
-    *raw_response = static_cast<std::string>(message_response);
     if (status != pasc::Status::OK) {
       *error_code = static_cast<int32_t>(status);
       *result_json = json({{"error", *status_text}}).dump();
@@ -718,6 +719,8 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
       return false;
     }
 
+    *raw_response =
+        ProjectAirSimMessageToText(static_cast<std::string>(message_response));
     mp::ResponseMessage response;
     response.Deserialize(message_response);
     *error_code = response.GetErrorCode();
@@ -727,7 +730,6 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
 
   bool RequestJsonObject(const std::string& method, const json& params,
                          json* result, std::string* status_text) {
-    std::lock_guard<std::mutex> lock(client_mutex_);
     pasc::Message message_response;
     const auto status = client_->Request(method, params, &message_response);
     *status_text = StatusToString(status);
@@ -815,20 +817,10 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
         all ? client_->UnsubscribeAll() : client_->Unsubscribe(topics);
     *status_text = StatusToString(status);
     if (status == pasc::Status::OK) {
-            std::lock_guard<std::mutex> subscriptions_lock(
-                subscriptions_mutex_);
       if (all) {
-        subscribed_topics_.clear();
-        handlers_.clear();
-        image_handlers_.clear();
+        ForgetAllTopics();
       } else {
-        for (const auto& topic : topics) {
-          subscribed_topics_.erase(std::remove(subscribed_topics_.begin(),
-                                               subscribed_topics_.end(), topic),
-                                   subscribed_topics_.end());
-          handlers_.erase(topic);
-          image_handlers_.erase(topic);
-        }
+        for (const auto& topic : topics) ForgetTopic(topic);
       }
     }
     return status == pasc::Status::OK;
@@ -838,7 +830,6 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
                      std::string* build_commit_hash) {
     *client_version = pasc::Client::GetVersion();
     *nng_version = pasc::Client::GetNNGVersion();
-    std::lock_guard<std::mutex> lock(client_mutex_);
     const auto status = client_->GetBuildCommitHash(build_commit_hash);
     if (status != pasc::Status::OK) {
       RCLCPP_WARN(get_logger(), "GetBuildCommitHash failed: %s",
@@ -929,18 +920,47 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     return status == pasc::Status::OK;
   }
 
-  bool Takeoff(const std::string& vehicle_name, bool wait_on_last_task) {
-    auto drone = GetDrone(vehicle_name);
-    if (!drone || !EnableAndArm(vehicle_name)) return false;
-    auto result = drone->TakeoffAsync(10.0f);
-    return !wait_on_last_task || result.Wait() == pasc::Status::OK;
+  // Starts the moves of all drones before it waits for any of them
+  template <typename Start>
+  bool MoveAll(const std::vector<std::string>& vehicle_names,
+               bool wait_on_last_task, Start&& start) {
+    bool success = true;
+    std::vector<pasc::AsyncResult> moves;
+    for (const auto& vehicle_name : vehicle_names) {
+      std::optional<pasc::AsyncResult> move = start(vehicle_name);
+      if (move) {
+        moves.push_back(std::move(*move));
+      } else {
+        success = false;
+      }
+    }
+    if (wait_on_last_task) {
+      for (auto& move : moves) {
+        success = move.Wait() == pasc::Status::OK && success;
+      }
+    }
+    return success;
   }
 
-  bool Land(const std::string& vehicle_name, bool wait_on_last_task) {
-    auto drone = GetDrone(vehicle_name);
-    if (!drone) return false;
-    auto result = drone->LandAsync();
-    return !wait_on_last_task || result.Wait() == pasc::Status::OK;
+  bool Takeoff(const std::vector<std::string>& vehicle_names,
+               bool wait_on_last_task) {
+    return MoveAll(vehicle_names, wait_on_last_task,
+                   [this](const std::string& vehicle_name)
+                       -> std::optional<pasc::AsyncResult> {
+                     if (!EnableAndArm(vehicle_name)) return std::nullopt;
+                     return GetDrone(vehicle_name)->TakeoffAsync(10.0f);
+                   });
+  }
+
+  bool Land(const std::vector<std::string>& vehicle_names,
+            bool wait_on_last_task) {
+    return MoveAll(vehicle_names, wait_on_last_task,
+                   [this](const std::string& vehicle_name)
+                       -> std::optional<pasc::AsyncResult> {
+                     auto drone = GetDrone(vehicle_name);
+                     if (!drone) return std::nullopt;
+                     return drone->LandAsync();
+                   });
   }
 
   bool Arm(const std::string& vehicle_name, bool /*wait_on_last_task*/) {
@@ -981,18 +1001,24 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     return !wait_on_last_task || result.Wait() == pasc::Status::OK;
   }
 
-  bool MoveOnPath(const std::string& vehicle_name,
-                  const std::vector<geometry_msgs::msg::PoseStamped>& path,
-                  double velocity, float timeout_sec, int drive_train_type,
-                  bool yaw_is_rate, float yaw, float lookahead,
-                  float adaptive_lookahead, bool wait_on_last_task) {
+  // Takes the request of the service or the goal of the action
+  template <typename Params>
+  std::optional<pasc::AsyncResult> StartMoveOnPath(
+      const std::string& vehicle_name, const Params& params) {
     auto drone = GetDrone(vehicle_name);
-    if (!drone) return false;
-    auto result = drone->MoveOnPathAsync(
-        PathFromRos(path), static_cast<float>(velocity), timeout_sec,
-            YawModeFromDriveTrain(drive_train_type), yaw_is_rate, yaw,
-            lookahead, adaptive_lookahead);
-    return !wait_on_last_task || result.Wait() == pasc::Status::OK;
+    if (!drone) return std::nullopt;
+    return drone->MoveOnPathAsync(
+        PathFromRos(params.path), static_cast<float>(params.velocity),
+        params.timeout_sec, YawModeFromDriveTrain(params.drive_train_type),
+        params.yaw_is_rate, params.yaw, params.lookahead,
+        params.adaptive_lookahead);
+  }
+
+  bool StopDrone(const std::string& vehicle_name) {
+    auto drone = GetDrone(vehicle_name);
+    bool is_stopped = false;
+    return drone && drone->CancelLastTask(&is_stopped) == pasc::Status::OK &&
+           is_stopped;
   }
 
   bool CreateVoxelGrid(double x, double y, double z, int64_t x_size,
@@ -1093,55 +1119,107 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     return true;
   }
 
-    bool LoadSceneRuntime(const std::string& scene_file,
-                          bool is_primary_client) {
-    if (!is_primary_client) {
-      return AdoptLoadedSceneIfAvailable();
+  // Ends everything that others still wait for, because their scene goes away
+  std::unique_lock<std::shared_timed_mutex> LockSceneAlone() {
+    std::unique_lock<std::shared_timed_mutex> lock(scene_mutex_,
+                                                   std::defer_lock);
+    while (!lock.try_lock_for(std::chrono::milliseconds(100))) {
+      client_->CancelAllRequests();
     }
-    const auto scene_config_path =
-        ResolveSceneConfigPath(scene_file, sim_config_path_);
-    const auto status =
-        world_->Initialize(client_, scene_config_path, sim_config_path_,
-                           static_cast<float>(delay_after_load_sec_));
-    if (status != pasc::Status::OK) {
-      RCLCPP_ERROR(get_logger(), "Load scene failed: %s",
-                   StatusToString(status).c_str());
-      return false;
-    }
+    return lock;
+  }
 
+  void ForgetScene() {
+    // Or every message of the next scene would arrive twice
+    client_->UnsubscribeAll();
+    ForgetAllTopics();
     robot_types_.Clear();
     {
       std::lock_guard<std::mutex> lock(drones_mutex_);
       drones_.clear();
     }
-    {
-      std::lock_guard<std::mutex> lock(subscriptions_mutex_);
-      subscribed_topics_.clear();
-      handlers_.clear();
-      image_handlers_.clear();
-    }
-    scene_loaded_ = true;
-    reported_waiting_for_scene_ = false;
+    scene_loaded_ = false;
     has_clock_sample_.store(false, std::memory_order_release);
     listed_projectairsim_topics_ = false;
-    DiscoverAndSubscribe();
-    return true;
   }
 
+  bool LoadSceneRuntime(const std::string& scene_file, bool is_primary_client) {
+    const auto lock = LockSceneAlone();
+    ForgetScene();
+    if (!is_primary_client) {
+      // Another program may have loaded this scene, from a file unknown here
+      loaded_scene_file_.clear();
+      DiscoverAndSubscribeIfReady();
+      return scene_loaded_;
+    }
+
+    const auto scene_config_path =
+        ResolveSceneConfigPath(scene_file, sim_config_path_);
+    const auto status =
+        world_->Initialize(client_, scene_config_path, sim_config_path_,
+                           static_cast<float>(delay_after_load_sec_));
+    if (status == pasc::Status::OK) {
+      loaded_scene_file_ = scene_file;
+      scene_loaded_ = true;
+      reported_waiting_for_scene_ = false;
+    } else {
+      RCLCPP_ERROR(get_logger(), "Load scene failed: %s",
+                   StatusToString(status).c_str());
+    }
+    // If that failed, the scene from before may still be running
+    DiscoverAndSubscribeIfReady();
+    return status == pasc::Status::OK;
+  }
+
+  // The simulator has no command for this, but loading its scene again does it
+  bool ResetScene() {
+    std::string scene_file;
+    {
+      std::shared_lock<std::shared_timed_mutex> lock(scene_mutex_);
+      scene_file = loaded_scene_file_;
+    }
+    if (scene_file.empty()) {
+      RCLCPP_ERROR(get_logger(),
+                   "The bridge can only reset a scene that it has loaded "
+                   "itself, with scene_config or %s/load_scene",
+                   service_root_.c_str());
+      return false;
+    }
+    return LoadSceneRuntime(scene_file, true);
+  }
+
+  // ROS 2 Humble only takes the older type
+  static auto ServicesQos() {
+#if RCLCPP_VERSION_GTE(17, 0, 0)
+    return rclcpp::ServicesQoS();
+#else
+    return rmw_qos_profile_services_default;
+#endif
+  }
+
+  // Services run next to each other, so that none has to wait for a move that
+  // another one waits for. Meanwhile the scene stays, unless a service
+  // replaces it.
   template <typename ServiceT, typename Fn>
-  void CreateService(const std::string& name, Fn&& fn) {
+  void CreateService(const std::string& name, Fn&& fn,
+                     bool replaces_scene = false) {
     services_.push_back(create_service<ServiceT>(
-        name, [this, name, fn = std::forward<Fn>(fn)](
-                  const std::shared_ptr<typename ServiceT::Request> request,
-                  std::shared_ptr<typename ServiceT::Response> response) {
+        name,
+        [this, name, replaces_scene, fn = std::forward<Fn>(fn)](
+            const std::shared_ptr<typename ServiceT::Request> request,
+            std::shared_ptr<typename ServiceT::Response> response) {
           try {
+            std::shared_lock<std::shared_timed_mutex> lock(scene_mutex_,
+                                                           std::defer_lock);
+            if (!replaces_scene) lock.lock();
             fn(request, response);
           } catch (const std::exception& error) {
             SetSuccessIfPresent(*response, false);
             RCLCPP_ERROR(get_logger(), "%s failed: %s", name.c_str(),
                          error.what());
           }
-        }));
+        },
+        ServicesQos(), services_group_));
   }
 
   template <typename GroupServiceT, typename Fn>
@@ -1215,12 +1293,13 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     CreateService<projectairsim_ros2_cpp::srv::Takeoff>(
         prefix + "/takeoff",
         [this, vehicle_name](const auto request, auto response) {
-          response->success = Takeoff(vehicle_name, request->wait_on_last_task);
+          response->success =
+              Takeoff({vehicle_name}, request->wait_on_last_task);
         });
     CreateService<projectairsim_ros2_cpp::srv::Land>(
         prefix + "/land",
         [this, vehicle_name](const auto request, auto response) {
-          response->success = Land(vehicle_name, request->wait_on_last_task);
+          response->success = Land({vehicle_name}, request->wait_on_last_task);
         });
     CreateService<projectairsim_ros2_cpp::srv::Arm>(
         prefix + "/arm",
@@ -1245,11 +1324,9 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
     CreateService<projectairsim_ros2_cpp::srv::MoveOnPath>(
         prefix + "/move_on_path",
         [this, vehicle_name](const auto request, auto response) {
-          response->success = MoveOnPath(
-              vehicle_name, request->path, request->velocity,
-              request->timeout_sec, request->drive_train_type,
-              request->yaw_is_rate, request->yaw, request->lookahead,
-              request->adaptive_lookahead, request->wait_on_last_task);
+          auto move = StartMoveOnPath(vehicle_name, *request);
+          response->success = move && (!request->wait_on_last_task ||
+                                       move->Wait() == pasc::Status::OK);
         });
     CreateService<projectairsim_ros2_cpp::srv::SetParameter>(
         prefix + "/set_parameter",
@@ -1258,15 +1335,17 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
                                            request->value, &response->status);
         });
 
-    CreateGroupService<projectairsim_ros2_cpp::srv::TakeoffGroup>(
+    CreateService<projectairsim_ros2_cpp::srv::TakeoffGroup>(
         service_root_ + "/takeoff_group",
-        [this](const std::string& name, bool wait) {
-          return Takeoff(name, wait);
+        [this](const auto request, auto response) {
+          response->success =
+              Takeoff(request->vehicle_names, request->wait_on_last_task);
         });
-    CreateGroupService<projectairsim_ros2_cpp::srv::LandGroup>(
+    CreateService<projectairsim_ros2_cpp::srv::LandGroup>(
         service_root_ + "/land_group",
-        [this](const std::string& name, bool wait) {
-          return Land(name, wait);
+        [this](const auto request, auto response) {
+          response->success =
+              Land(request->vehicle_names, request->wait_on_last_task);
         });
     CreateGroupService<projectairsim_ros2_cpp::srv::ArmGroup>(
         service_root_ + "/arm_group",
@@ -1403,17 +1482,19 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
               &response->status);
         });
     CreateService<projectairsim_ros2_cpp::srv::Reset>(
-            service_root_ + "/reset",
-            [this](const auto request, auto response) {
+        service_root_ + "/reset",
+        [this](const auto request, auto response) {
           (void)request;
-          response->success = RequestBool("/Sim/Reset");
-        });
+          response->success = ResetScene();
+        },
+        true);
     CreateService<projectairsim_ros2_cpp::srv::LoadScene>(
         service_root_ + "/load_scene",
         [this](const auto request, auto response) {
           response->success =
               LoadSceneRuntime(request->scene_file, request->is_primary_client);
-        });
+        },
+        true);
   }
 
   void CreateActionServer(const std::string& vehicle_name) {
@@ -1428,30 +1509,52 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
         },
         [this, vehicle_name](
             const std::shared_ptr<GoalHandleMoveOnPath> goal_handle) {
-          std::thread([this, vehicle_name, goal_handle]() {
-            ExecuteMoveOnPath(vehicle_name, goal_handle);
-          }).detach();
+          moves_.erase(
+              std::remove_if(moves_.begin(), moves_.end(),
+                             [](const std::future<void>& move) {
+                               return move.wait_for(std::chrono::seconds(0)) ==
+                                      std::future_status::ready;
+                             }),
+              moves_.end());
+          moves_.push_back(std::async(
+              std::launch::async, [this, vehicle_name, goal_handle]() {
+                ExecuteMoveOnPath(vehicle_name, goal_handle);
+              }));
         });
   }
 
   void ExecuteMoveOnPath(
       const std::string& vehicle_name,
       const std::shared_ptr<GoalHandleMoveOnPath> goal_handle) {
-    const auto goal = goal_handle->get_goal();
-    auto feedback = std::make_shared<MoveOnPathAction::Feedback>();
-    feedback->current_point_on_path = "submitted";
-    goal_handle->publish_feedback(feedback);
+    try {
+      std::shared_lock<std::shared_timed_mutex> lock(scene_mutex_);
+      const auto goal = goal_handle->get_goal();
+      auto feedback = std::make_shared<MoveOnPathAction::Feedback>();
+      feedback->current_point_on_path = "submitted";
+      goal_handle->publish_feedback(feedback);
 
-    auto result = std::make_shared<MoveOnPathAction::Result>();
-    result->success = MoveOnPath(
-        vehicle_name, goal->path, goal->velocity, goal->timeout_sec,
-        goal->drive_train_type, goal->yaw_is_rate, goal->yaw, goal->lookahead,
-        goal->adaptive_lookahead, goal->wait_on_last_task);
+      auto move = StartMoveOnPath(vehicle_name, *goal);
+      bool is_stopped = false;
+      while (move && goal->wait_on_last_task && !move->FIsDone()) {
+        if (goal_handle->is_canceling() && !is_stopped) {
+          is_stopped = StopDrone(vehicle_name);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      }
 
-    if (result->success) {
-      goal_handle->succeed(result);
-    } else {
-      goal_handle->abort(result);
+      auto result = std::make_shared<MoveOnPathAction::Result>();
+      result->success = move && (!goal->wait_on_last_task ||
+                                 move->Wait() == pasc::Status::OK);
+      if (result->success) {
+        goal_handle->succeed(result);
+      } else if (goal_handle->is_canceling()) {
+        goal_handle->canceled(result);
+      } else {
+        goal_handle->abort(result);
+      }
+    } catch (const std::exception& error) {
+      // For example because ROS is shutting down
+      RCLCPP_ERROR(get_logger(), "Moving on a path failed: %s", error.what());
     }
   }
 
@@ -1486,13 +1589,16 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
   std::shared_ptr<pasc::Client> client_;
   std::shared_ptr<pasc::World> world_;
   projectairsim_ros2_cpp::RobotTypeCache robot_types_;
-  std::mutex client_mutex_;
+  // Shared by all who use the scene, and held alone to replace it
+  std::shared_timed_mutex scene_mutex_;
+  std::mutex client_mutex_;  // Guards what the client knows about topics
   std::mutex drones_mutex_;
   std::mutex subscriptions_mutex_;
   std::string address_;
   int port_topics_;
   int port_services_;
   std::string scene_config_;
+  std::string loaded_scene_file_;  // Empty if another program loaded the scene
   std::string sim_config_path_;
   double delay_after_load_sec_;
   std::string projectairsim_topic_root_;
@@ -1513,18 +1619,28 @@ class ProjectAirSimROS2CppNode final : public rclcpp::Node {
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr topic_info_publisher_;
   rclcpp::Publisher<rosgraph_msgs::msg::Clock>::SharedPtr clock_publisher_;
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
+  rclcpp::CallbackGroup::SharedPtr services_group_;
   std::vector<rclcpp::ServiceBase::SharedPtr> services_;
   rclcpp_action::Server<MoveOnPathAction>::SharedPtr action_server_;
   std::vector<std::string> subscribed_topics_;
   std::map<std::string, TopicHandler> handlers_;
   std::map<std::string, ImageTopicHandler> image_handlers_;
+  std::map<std::string, sensor_msgs::msg::CameraInfo> camera_details_;
   std::map<std::string, std::shared_ptr<pasc::Drone>> drones_;
+  // The last member, because these threads use the others until they end
+  std::vector<std::future<void>> moves_;
 };
 
 int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
   try {
-    rclcpp::spin(std::make_shared<ProjectAirSimROS2CppNode>());
+    // A service that waits for a move keeps its thread
+    constexpr std::size_t kThreads = 16;
+    rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(),
+                                                      kThreads);
+    auto node = std::make_shared<ProjectAirSimROS2CppNode>();
+    executor.add_node(node);
+    executor.spin();
   } catch (const std::exception& ex) {
     RCLCPP_FATAL(rclcpp::get_logger("projectairsim_ros2_cpp_node"), "%s",
                  ex.what());

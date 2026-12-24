@@ -145,6 +145,23 @@ TEST(Ros2ConversionUtils, CoordinateConversionsApplyRosAxisConvention) {
   EXPECT_DOUBLE_EQ(quaternion.w, 0.4);
 }
 
+TEST(Ros2ConversionUtils, TheMagneticFieldIsInTesla) {
+  sensor_msgs::msg::MagneticField ros_msg;
+  bridge::PopulateMagneticFieldFromJson(
+      json{{"magnetic_field_body", json{{"x", 0.2}, {"y", 0.05}, {"z", 0.4}}},
+           {"magnetic_field_covariance",
+            json::array({0.01, 0, 0, 0, 0.02, 0, 0, 0, 0.03})}},
+      &ros_msg);
+
+  // The Earth's field is about half a gauss, or 50 microtesla
+  EXPECT_NEAR(ros_msg.magnetic_field.x, 20e-6, 1e-9);
+  EXPECT_NEAR(ros_msg.magnetic_field.y, -5e-6, 1e-9);
+  EXPECT_NEAR(ros_msg.magnetic_field.z, -40e-6, 1e-9);
+  EXPECT_NEAR(ros_msg.magnetic_field_covariance[0], 1e-10, 1e-15);
+  EXPECT_NEAR(ros_msg.magnetic_field_covariance[4], 2e-10, 1e-15);
+  EXPECT_NEAR(ros_msg.magnetic_field_covariance[8], 3e-10, 1e-15);
+}
+
 TEST(Ros2ConversionUtils, CameraInfoAndImagePayloadsAreConverted) {
   sensor_msgs::msg::CameraInfo camera_info;
   bridge::PopulateCameraInfoFromJson(
@@ -316,6 +333,18 @@ TEST(Ros2ConversionUtils, MsgpackPayloadUnpacksToJson) {
 
   ASSERT_TRUE(unpacked.is_object());
   EXPECT_EQ(unpacked["answer"].get<int>(), 42);
+}
+
+TEST(Ros2ConversionUtils, AnAnswerAsTextHasNoZeroBytes) {
+  msgpack::sbuffer buffer;
+  const std::map<std::string, int> payload{{"error", 0}, {"id", 7}};
+  msgpack::pack(buffer, payload);
+
+  const auto text = bridge::ProjectAirSimMessageToText(
+      std::string(buffer.data(), buffer.size()));
+
+  EXPECT_EQ(text.find('\0'), std::string::npos);
+  EXPECT_EQ(text, R"({"error":0,"id":7})");
 }
 
 }  // namespace
