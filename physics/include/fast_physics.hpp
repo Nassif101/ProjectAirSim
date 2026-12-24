@@ -6,15 +6,18 @@
 #ifndef PHYSICS_INCLUDE_FAST_PHYSICS_HPP_
 #define PHYSICS_INCLUDE_FAST_PHYSICS_HPP_
 
+#include <map>
 #include <vector>
 
 #include "base_physics.hpp"
+#include "collision_stepper.hpp"
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/actuators/rotor.hpp"
 #include "core_sim/environment.hpp"
 #include "core_sim/math_utils.hpp"
 #include "core_sim/physics_common_types.hpp"
 #include "core_sim/transforms/transform_tree.hpp"
+#include "obstacles.hpp"
 #include "reported_surfaces.hpp"
 
 namespace microsoft {
@@ -52,7 +55,22 @@ class FastPhysicsBody : public BasePhysicsBody {
   bool IsLandingCollision();
   bool NeedsCollisionResponse(const Kinematics& next_kin);
 
-  // Where the body touches an obstacle or will do so in the next step
+  // Makes the body look itself for what is in its way. It gets the shape of the
+  // solid around these points, or a simple one if there are none. Otherwise
+  // somebody else has to report its contacts. That is always so for robots
+  // with wheels: then this returns false.
+  bool SetObstacles(const Obstacles* obstacles,
+                    const std::vector<Eigen::Vector3d>& points);
+  bool FindsObstacles() const { return stepper_.HasShape(); }
+
+  // Changes a step of the body so that it stays out of all obstacles
+  void AvoidObstacles(TimeSec dt_sec, Kinematics* next_kin);
+
+  // Tells the robot when it begins to touch an obstacle and when nothing
+  // touches it any more
+  void ReportTouches();
+
+  // Where the body touches a reported obstacle or will do so in the next step
   std::vector<Contact> FindContacts(const Kinematics& next_kin, TimeSec dt_sec);
 
   // These conversion operators allow this object to be passed directly to
@@ -92,6 +110,10 @@ class FastPhysicsBody : public BasePhysicsBody {
   std::unordered_map<std::string, const float*> lift_drag_control_angles_;
   std::vector<std::reference_wrapper<const Rotor>> airflow_rotors_;
   std::vector<ExternalWrenchEntry> external_wrench_entries_;
+
+  const Obstacles* obstacles_ = nullptr;
+  CollisionStepper stepper_;
+  std::map<int, TimeNano> touched_;  // which obstacles, and when the last time
 
   CollisionInfo collision_info_;
   ReportedSurfaces reported_surfaces_;

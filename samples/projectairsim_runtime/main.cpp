@@ -202,9 +202,9 @@ int main(int argc, char* argv[]) {
     // does, and then enables host ticks.
     auto load_host_scene = [&]() {
       projectairsim::Scene& scene = simserver.GetScene();
-      collision_host.LoadScene(scene);
       std::shared_ptr<projectairsim::PhysicsWorld> physics_world =
           simserver.GetPhysicsWorld();
+      collision_host.LoadScene(scene, physics_world.get());
       scene.SetCallbackPhysicsStart([&, physics_world]() {
         if (physics_world != nullptr) physics_world->Start();
         start_host_ticks_if_needed();

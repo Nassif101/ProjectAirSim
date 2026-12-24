@@ -14,13 +14,15 @@
 
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/scene.hpp"
+#include "physics_world.hpp"
 
 namespace microsoft {
 namespace projectairsim {
 
 // Lightweight host-side collision integration for Project AirSim Runtime. It
 // mirrors the Unreal host's kinematics callback -> collision sweep ->
-// CollisionInfo flow, but only against a flat ground plane.
+// CollisionInfo flow, but only against a flat ground plane. Robots that look
+// for obstacles themselves only get to know the ground.
 class GroundCollisionHost {
  public:
   struct Settings {
@@ -35,7 +37,7 @@ class GroundCollisionHost {
   explicit GroundCollisionHost(const Settings& settings);
   ~GroundCollisionHost();
 
-  void LoadScene(Scene& scene);
+  void LoadScene(Scene& scene, PhysicsWorld* physics_world = nullptr);
   void UnloadScene();
 
   // Finds out which robots touch the ground where they are now. It has to run
@@ -62,6 +64,7 @@ class GroundCollisionHost {
     TimeNano time_stamp = 0;
   };
 
+  std::vector<Eigen::Vector3d> BuildRobotBody(const Robot& robot) const;
   std::unique_ptr<RobotCollisionModel> BuildRobotModel(
       Robot& robot, TransformTree& transform_tree) const;
   void QueueKinematics(RobotCollisionModel& model, const Kinematics& kinematics,

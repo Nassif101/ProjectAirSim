@@ -16,13 +16,27 @@
 namespace microsoft {
 namespace projectairsim {
 
+namespace {
+constexpr char kGroundName[] = "IAMAI_Ground";
+}  // namespace
+
 GroundCollisionHost::GroundCollisionHost(const Settings& settings)
     : settings_(settings) {}
 
 GroundCollisionHost::~GroundCollisionHost() { UnloadScene(); }
 
-void GroundCollisionHost::LoadScene(Scene& scene) {
+void GroundCollisionHost::LoadScene(Scene& scene, PhysicsWorld* physics_world) {
+  constexpr double kFar = 1e6;  // m, how far the ground goes
   UnloadScene();
+
+  if (physics_world != nullptr) {
+    std::vector<Eigen::Vector3d> corners;
+    for (double x : {-kFar, kFar})
+      for (double y : {-kFar, kFar})
+        for (double depth : {0.0, 1000.0})
+          corners.emplace_back(x, y, settings_.ground_height_m + depth);
+    physics_world->GetObstacles().Add(kGroundName, corners);
+  }
 
   auto actors = scene.GetActors();
   robot_models_.reserve(actors.size());
@@ -40,6 +54,14 @@ void GroundCollisionHost::LoadScene(Scene& scene) {
                      "use fast-physics for lightweight collision response."
                   << std::endl;
       }
+      continue;
+    }
+
+    if (physics_world != nullptr && !robot.GetLinks().empty() &&
+        robot.GetLinks().front().GetCollision().IsCollisionEnabled() &&
+        physics_world->SetRobotBody(robot.GetID(), BuildRobotBody(robot))) {
+      std::cout << "[Project AirSim Runtime] Robot '" << robot.GetID()
+                << "' looks for the ground itself." << std::endl;
       continue;
     }
 
@@ -69,6 +91,29 @@ void GroundCollisionHost::UnloadScene() {
   }
   pending_updates_.clear();
   robot_models_.clear();
+}
+
+// Its body with landing gear, if somebody has told how far that reaches down.
+// Nothing stands for the size of the body in its configuration.
+std::vector<Eigen::Vector3d> GroundCollisionHost::BuildRobotBody(
+    const Robot& robot) const {
+  std::vector<Eigen::Vector3d> points;
+  if (settings_.ground_clearance_m <= 0.0f) return points;
+
+  const auto& inertial = robot.GetLinks().front().GetInertial();
+  const auto& origin = inertial.GetOrigin();
+  const Vector3 half_box = inertial.GetBodyBox() * 0.5f;
+  for (float x : {-1.0f, 1.0f})
+    for (float y : {-1.0f, 1.0f})
+      for (float z : {-1.0f, 1.0f}) {
+        Vector3 corner =
+            origin.translation_ +
+            origin.rotation_ * half_box.cwiseProduct(Vector3(x, y, z));
+        points.push_back(corner.cast<double>());
+        corner.z() = settings_.ground_clearance_m;
+        points.push_back(corner.cast<double>());
+      }
+  return points;
 }
 
 std::unique_ptr<GroundCollisionHost::RobotCollisionModel>
@@ -192,7 +237,7 @@ void GroundCollisionHost::UpdateCollision(RobotCollisionModel& model,
   collision.position = kinematics.pose.position;
   collision.penetration_depth = deepest_contact_z - settings_.ground_height_m;
   collision.time_stamp = time_stamp;
-  collision.object_name = "IAMAI_Ground";
+  collision.object_name = kGroundName;
   collision.segmentation_id = -1;
   robot.UpdateCollisionInfo(collision);
 }

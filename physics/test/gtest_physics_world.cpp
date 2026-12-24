@@ -3,12 +3,15 @@
 
 // MIT License. All rights reserved.
 
+#include <cmath>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "base_physics.hpp"
 #include "core_sim/actor.hpp"
 #include "core_sim/actor/robot.hpp"
+#include "core_sim/clock.hpp"
 #include "core_sim/simulator.hpp"
 #include "gtest/gtest.h"
 #include "physics_world.hpp"
@@ -132,4 +135,148 @@ TEST(PhysicsWorld, StepPhysicsWorld) {
       EXPECT_FLOAT_EQ(kin.accels.linear.z(), projectairsim::EarthUtils::kGravity);
     }
   }
+}
+
+// Robots that look for obstacles themselves
+class RobotAmongObstacles : public ::testing::Test {
+ protected:
+  using Vector3d = Eigen::Vector3d;
+
+  class Clock : public projectairsim::SteppableClock {
+   public:
+    using SteppableClock::Step;
+  };
+
+  void SetUp() override { Load(physics_test_config); }
+  void TearDown() override {
+    projectairsim::SimClock::Get(
+        std::make_shared<projectairsim::SteppableClock>());
+  }
+
+  void Load(const std::string& config) {
+    world_.RemoveAllBodiesAndModels();
+    simulator_.LoadSceneWithJSON(config);
+    robot_ = dynamic_cast<projectairsim::Robot*>(
+        &simulator_.GetScene().GetActors()[0].get());
+    world_.AddRobot(*robot_);
+    clock_ = std::make_shared<Clock>();
+    projectairsim::SimClock::Get(clock_);
+  }
+
+  static std::vector<Vector3d> Box(const Vector3d& low, const Vector3d& high) {
+    std::vector<Vector3d> corners;
+    for (double x : {low.x(), high.x()})
+      for (double y : {low.y(), high.y()})
+        for (double z : {low.z(), high.z()}) corners.emplace_back(x, y, z);
+    return corners;
+  }
+
+  // The motors are off
+  void Fly(double seconds) {
+    for (int i = 0; i < std::lround(seconds / 0.003); ++i) {
+      clock_->Step();
+      world_.StepPhysicsWorld(3000000);
+    }
+  }
+
+  void Put(const projectairsim::Vector3& position) {
+    projectairsim::Kinematics kinematics;
+    kinematics.pose.position = position;
+    kinematics.pose.orientation = projectairsim::Quaternion::Identity();
+    kinematics.twist = projectairsim::Kinematics().twist;
+    robot_->UpdateKinematics(kinematics);
+  }
+
+  double Height() const { return -robot_->GetKinematics().pose.position.z(); }
+
+  projectairsim::Simulator simulator_;
+  projectairsim::PhysicsWorld world_;
+  projectairsim::Robot* robot_ = nullptr;
+  std::shared_ptr<Clock> clock_;
+};
+
+TEST_F(RobotAmongObstacles, FallsOnThemAndTellsItOnce) {
+  world_.GetObstacles().Add("Floor", Box({-9, -9, 0}, {9, 9, 1}));
+  ASSERT_TRUE(world_.SetRobotBody("Drone1",
+                                  Box({-0.2, -0.2, -0.05}, {0.2, 0.2, 0.05})));
+  Put({0, 0, -1});
+  Fly(0.3);
+  EXPECT_TRUE(robot_->DrainStepEvents().empty());
+  EXPECT_FALSE(robot_->GetCollisionInfo().has_collided);
+
+  Fly(3.0);
+  EXPECT_NEAR(Height(), 0.051, 5e-4);
+  EXPECT_TRUE(robot_->GetKinematics().twist.linear.isZero(0.0f));
+  const auto info = robot_->GetCollisionInfo();
+  EXPECT_TRUE(info.has_collided);
+  EXPECT_EQ(info.object_name, "Floor");
+  EXPECT_NEAR(info.normal.z(), -1.0f, 1e-6f);
+  EXPECT_NEAR(info.impact_point.z(), 0.0f, 0.02f);
+  EXPECT_NEAR(info.position.z(), -0.051f, 0.02f);
+  EXPECT_NEAR(info.time_stamp * 1e-9, std::sqrt(2 * 0.95 / 9.81), 0.01);
+  const auto events = robot_->DrainStepEvents();
+  ASSERT_EQ(events.size(), 1) << "Bounces belong to the same touch";
+  EXPECT_EQ(events[0]["object_name"], "Floor");
+}
+
+TEST_F(RobotAmongObstacles, TellsWhenNothingTouchesItAnyMore) {
+  auto& obstacles = world_.GetObstacles();
+  const int box = obstacles.Add("Box", Box({-9, -9, -2}, {9, 9, -1}));
+  obstacles.Add("Floor", Box({-9, -9, 0}, {9, 9, 1}));
+  ASSERT_TRUE(world_.SetRobotBody("Drone1", {}));
+  Put({0, 0, -2.3f});
+  Fly(2.0);
+  EXPECT_GT(Height(), 2.0);
+  EXPECT_TRUE(robot_->GetCollisionInfo().has_collided);
+
+  obstacles.Remove(box);
+  Fly(0.3);
+  EXPECT_LT(Height(), 2.0);
+  EXPECT_FALSE(robot_->GetCollisionInfo().has_collided);
+  Fly(2.0);
+  EXPECT_TRUE(robot_->GetCollisionInfo().has_collided);
+  const auto events = robot_->DrainStepEvents();
+  ASSERT_EQ(events.size(), 2);
+  EXPECT_EQ(events[0]["object_name"], "Box");
+  EXPECT_EQ(events[1]["object_name"], "Floor");
+}
+
+TEST_F(RobotAmongObstacles, HasTheSizeOfItsBodyIfNobodyTellsItsShape) {
+  world_.GetObstacles().Add("Floor", Box({-9, -9, 0}, {9, 9, 1}));
+  ASSERT_TRUE(world_.SetRobotBody("Drone1", {}));
+  Put({0, 0, -0.3f});
+  Fly(2.0);
+  EXPECT_NEAR(Height(), 0.5 * 0.04 + 0.001, 5e-4);
+}
+
+TEST_F(RobotAmongObstacles, IsHeldAfterAStartOnTheGround) {
+  std::string config = physics_test_config;
+  const std::string before = "\"name\": \"Drone1\",";
+  config.replace(config.find(before), before.size(),
+                 before + " \"start-landed\": true,");
+  Load(config);
+  world_.GetObstacles().Add("Floor", Box({-9, -9, 0}, {9, 9, 1}));
+  ASSERT_TRUE(world_.SetRobotBody("Drone1",
+                                  Box({-0.2, -0.2, -0.05}, {0.2, 0.2, 0.05})));
+  const double height = Height();
+  Fly(1.0);
+  EXPECT_EQ(Height(), height) << "Should not fall";
+  Put({0, 0, -1});
+  Fly(1.0);
+  EXPECT_NEAR(Height(), 0.051, 5e-4) << "Somebody moved it, so it should fall";
+}
+
+TEST_F(RobotAmongObstacles, NeedsReportsIfItDoesNotKnowThem) {
+  world_.GetObstacles().Add("Floor", Box({-9, -9, 0}, {9, 9, 1}));
+  EXPECT_FALSE(world_.SetRobotBody("Somebody else", {}));
+  Put({0, 0, -0.3f});
+  Fly(1.0);
+  EXPECT_LT(Height(), -1.0) << "Nobody told it about the floor";
+}
+
+TEST_F(RobotAmongObstacles, ForgetsThemTogetherWithTheScene) {
+  world_.GetObstacles().Add("Floor", Box({-9, -9, 0}, {9, 9, 1}));
+  world_.RemoveAllBodiesAndModels();
+  const Eigen::AlignedBox3d region(Vector3d(-1, -1, -1), Vector3d(1, 1, 1));
+  EXPECT_TRUE(world_.GetObstacles().Find(region).empty());
 }

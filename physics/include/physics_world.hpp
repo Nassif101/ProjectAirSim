@@ -7,6 +7,7 @@
 #define PHYSICS_INCLUDE_PHYSICS_WORLD_HPP_
 
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <variant>
 #include <vector>
@@ -14,9 +15,10 @@
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/scene.hpp"
 #include "fast_physics.hpp"
-#include "matlab_physics.hpp"
-#include "unreal_physics.hpp"
 #include "jsbsim_physics.hpp"
+#include "matlab_physics.hpp"
+#include "obstacles.hpp"
+#include "unreal_physics.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -39,6 +41,18 @@ class PhysicsWorld {
 
   const std::vector<BasePhysicsBody*>& GetPhysicsBodies() const;
 
+  // What the robots can hit. The program that shows the world fills it.
+  Obstacles& GetObstacles() { return obstacles_; }
+
+  // Makes a robot look itself for obstacles in its way. It gets the shape of
+  // the solid around these points, seen from its origin, or a simple one if
+  // there are none. If this returns false, the program that shows the world
+  // has to report what it touches: that is so for robots with wheels or
+  // without fast physics. To be called before the simulation starts.
+  bool SetRobotBody(const std::string& robot_id,
+                    const std::vector<Eigen::Vector3d>& points);
+
+  // Also forgets the obstacles
   void RemoveAllBodiesAndModels();
 
   void SetSceneTickCallbacks(Scene& scene);
@@ -52,6 +66,7 @@ class PhysicsWorld {
   void Stop();
 
  protected:
+  Obstacles obstacles_;
   std::vector<std::shared_ptr<BasePhysicsBody>> physics_bodies_;
   std::vector<BasePhysicsBody*> physics_bodies_ref_;
   std::unordered_map<PhysicsType, ModelVariant> physics_models_;

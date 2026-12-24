@@ -89,10 +89,23 @@ const std::vector<BasePhysicsBody*>& PhysicsWorld::GetPhysicsBodies() const {
   return physics_bodies_ref_;
 }
 
+bool PhysicsWorld::SetRobotBody(const std::string& robot_id,
+                                const std::vector<Eigen::Vector3d>& points) {
+  for (const auto& body : physics_bodies_) {
+    if (body->GetPhysicsType() != PhysicsType::kFastPhysics ||
+        body->GetName() != robot_id)
+      continue;
+    return static_cast<FastPhysicsBody&>(*body).SetObstacles(&obstacles_,
+                                                             points);
+  }
+  return false;
+}
+
 void PhysicsWorld::RemoveAllBodiesAndModels() {
   physics_bodies_.clear();
   physics_bodies_ref_.clear();
   physics_models_.clear();
+  obstacles_.Clear();
 }
 
 void PhysicsWorld::SetSceneTickCallbacks(Scene& scene) {
