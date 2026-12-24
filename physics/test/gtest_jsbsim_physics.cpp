@@ -584,6 +584,24 @@ TEST_F(AirplaneAmongObstacles, LandsWithoutWheels) {
   EXPECT_GT(Position().x(), 5.0f);
 }
 
+// Also when its wheels push at the same time, an accelerometer feels all that
+// changes its speed
+TEST_F(AirplaneAmongObstacles, TellsWhatSensorsFeel) {
+  AddGround(0);
+  Load("c310", "constant", {0, 0, -6}, {20, 0, 0}, 0.9f);
+  int hits = 0;
+  for (int i = 0; i < 1500; ++i) {
+    const Vector3 before = Velocity();
+    Step();
+    const auto& after = robot_->GetKinematics();
+    if (after.contact_accel.isZero(0.0f)) continue;
+    ++hits;
+    const Vector3 felt = (after.accels.linear + after.contact_accel) * 0.003f;
+    EXPECT_LT((felt - (Velocity() - before)).norm(), 1e-4f) << i;
+  }
+  EXPECT_GT(hits, 20);
+}
+
 TEST_F(AirplaneAmongObstacles, StopsIfNobodyHasSetAFriction) {
   has_friction_ = false;
   AddGround(-1);

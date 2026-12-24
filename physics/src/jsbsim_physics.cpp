@@ -291,7 +291,7 @@ void JSBSimPhysicsBody::AvoidObstacles(TimeSec dt_sec, Kinematics* next_kin) {
   const Vector3 outdated = next_kin->accels.linear;
   next_kin->accels.linear = GetModelLinearAcceleration();
   next_kin->accels.angular = GetModelAngularAcceleration();
-  next_kin->contact_accel += 0.5f * (outdated - next_kin->accels.linear);
+  next_kin->contact_accel += outdated - next_kin->accels.linear;
 }
 
 void JSBSimPhysicsBody::SetJSBSimAltitudeGrounded(float delta_altitude){

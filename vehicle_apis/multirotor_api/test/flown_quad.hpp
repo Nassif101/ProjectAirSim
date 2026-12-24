@@ -98,7 +98,14 @@ class QuadBody {
     const Vector3 lift(0, 0, -thrust);
     auto& velocity = state.twist.linear;
     const Vector3 last_velocity = velocity;
-    state.contact_accel = Vector3::Zero();
+    state.contact_accel = state.contact_spin = Vector3::Zero();
+    const float knocked = knock.norm();
+    if (knocked > 0.0f) {
+      attitude = attitude * Quaternion(Eigen::AngleAxisf(
+                                knocked, Vector3(knock / knocked)));
+      state.contact_spin = knock / kStep;
+      knock = Vector3::Zero();
+    }
     state.accels.linear =
         (attitude * lift - kDrag * (velocity - wind)) / kMass +
         Vector3(0, 0, kGravity);
@@ -122,6 +129,8 @@ class QuadBody {
   Vector3 wind = Vector3::Zero();
   bool held = false;     // true: something stops it from moving
   bool tells_hits = true;  // false: like physics that don't report them
+  // How far a hit turns it in the next step, around its own axes (rad)
+  Vector3 knock = Vector3::Zero();
   float turning = 1;     // how strongly it turns compared with the sample drone
   float strength = 1;    // the same for its rotors
   float rotor_drag = 0;  // N for each m/s of a rotor sideways, at full power

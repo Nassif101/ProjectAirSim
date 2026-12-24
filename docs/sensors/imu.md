@@ -103,13 +103,19 @@ much as the real ones.
 
 ### Landings and collisions
 
-The accelerometer feels it when the vehicle lands or hits something. Fast Physics
+The accelerometer feels it when the vehicle lands or hits something. The physics
 stops a vehicle within a single step, but nothing is perfectly stiff: legs, frame
 and the mount of the sensor give way a little. The accelerometer therefore feels
 a push that fades with a time constant of 10 ms and adds up to the whole change
-of speed. A touchdown at 0.7 m/s gives 6 to 7 g for a moment.
+of speed. A touchdown at 0.7 m/s gives 6 to 7 g for a moment. The weight of the
+vehicle doesn't fade: the accelerometer always feels at once what carries it.
 
-With other physics, it feels what their accelerations contain.
+A hit also changes how fast the vehicle turns, in the middle of a step. The
+gyroscope feels the whole turn of that step.
+
+This is so for Fast Physics, and for JSBSim airplanes where they look for
+obstacles themselves. With other physics, the sensor feels what their
+accelerations contain.
 
 ### Orientation
 

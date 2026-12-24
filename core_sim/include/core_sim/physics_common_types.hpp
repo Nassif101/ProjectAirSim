@@ -81,9 +81,12 @@ struct Kinematics {
   Pose pose = Pose::Zero();
   Twist twist = Twist::Zero();
   Accelerations accels = Accelerations::Zero();
-  // How much hitting something changed the speed in this step, as an
-  // acceleration. accels does not contain it, but an accelerometer feels it.
+  // If the robot hit something in this step: how much more its speed changed
+  // than accels tells, as an acceleration, and how much faster it turned than
+  // twist tells, around its own axes. Its accelerometer and its gyroscope feel
+  // that.
   Vector3 contact_accel = Vector3::Zero();
+  Vector3 contact_spin = Vector3::Zero();
 
   Kinematics() {}
 

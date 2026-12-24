@@ -404,7 +404,7 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
     } else {
       next_kin = CalcNextKinematicsNoCollision(dt_sec, fp_body);
     }
-    next_kin.contact_accel = Vector3::Zero();
+    next_kin.contact_accel = next_kin.contact_spin = Vector3::Zero();
 
     // Step 3 - Calculate kinematics with collision response if needed
     if (fp_body->FindsObstacles()) {
@@ -429,7 +429,9 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
       } else {
         next_kin = CalcNextKinematicsWithCollision(dt_sec, fp_body);
       }
-      // The change of speed that the accelerations do not explain
+      // The change of speed that the accelerations do not explain. A free step
+      // takes the mean of both accelerations, and there is none after a hit. So
+      // the next step only gets half of what its own one tells.
       const auto& cur_kin = fp_body->kinematics_;
       next_kin.contact_accel =
           (next_kin.twist.linear - cur_kin.twist.linear) / dt_sec -

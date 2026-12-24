@@ -530,6 +530,24 @@ TEST_F(FlyOnSensors, KnowsThatItStandsStillAfterTouchdown) {
   }
 }
 
+// Something hits it and turns it by a few degrees within a step. Its IMU feels
+// that, so nobody has to tell it again.
+TEST_F(FlyOnSensors, KnowsHowAHitHasTurnedIt) {
+  for (const Vector3& knock : {Vector3(0.05f, 0, 0), Vector3(0, -0.04f, 0.03f),
+                               Vector3(0.007f, 0, 0)}) {
+    SCOPED_TRACE(knock.transpose());
+    SensorDrone drone(*clock, GetRealSensors(), kPrecise);
+    for (int i = 0; i < 5; ++i) {
+      drone.body.knock = knock;
+      drone.Wait(0.02f);  // until the next reading
+      drone.Forget();
+      drone.Wait(0.5f);
+      EXPECT_LT(drone.worst_tilt, 1);
+      EXPECT_LT(drone.worst_heading, 1.5f);
+    }
+  }
+}
+
 TEST_F(FlyOnSensors, KnowsWhereItIsAfterSetPose) {
   SensorDrone drone(*clock, GetRealSensors(), kPrecise);
   EXPECT_TRUE(drone.FlyTo({10, 0, -20}, 3));

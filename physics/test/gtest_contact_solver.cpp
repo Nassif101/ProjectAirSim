@@ -356,10 +356,9 @@ TEST_F(ContactSolver, TellsHowItChangesTheSpeed) {
     const auto before = state_;
     Fly(kStep, force);
     const Vector change = (Speed(state_) - Speed(before)) / kStep;
-    const Vector average =
-        0.5 * (before.accels.linear + state_.accels.linear).cast<double>();
-    EXPECT_LT((average + state_.contact_accel.cast<double>() - change).norm(),
-              1e-3);
+    const Vector felt =
+        (state_.accels.linear + state_.contact_accel).cast<double>();
+    EXPECT_LT((felt - change).norm(), 1e-3);
   };
   Place({0, 0, -0.05}, Rotation::Identity(), {0, 0, 2}, Vector::Zero());
   check(Weight());
@@ -374,6 +373,7 @@ TEST_F(ContactSolver, TellsHowItChangesTheSpeed) {
   check(Weight() + push);
   EXPECT_NEAR(state_.contact_accel.z(), -kGravity, 1e-3) << "Slides";
   EXPECT_NEAR(state_.contact_accel.x(), -0.5 * kGravity, 1e-3) << "Slides";
+  EXPECT_LT(state_.contact_spin.norm(), 1e-3) << "Slides";
 }
 
 TEST_F(ContactSolver, GetsOutGently) {

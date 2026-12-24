@@ -45,7 +45,8 @@ bool SolveContacts(const Kinematics& cur, float mass_inv,
                    Kinematics* next);
 
 // Sets the accelerations of a step in which obstacles have changed how the body
-// moves and turns. `free` is the same step without them.
+// moves and turns, and what sensors feel of that. `free` is the same step
+// without them.
 void SetAccelsAfterContact(const Kinematics& cur, const Kinematics& free,
                            const Matrix3x3& inertia_inv, bool stands_still,
                            TimeSec dt_sec, Kinematics* next);

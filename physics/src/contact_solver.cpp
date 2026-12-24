@@ -507,8 +507,6 @@ bool SolveContacts(const Kinematics& cur, float mass_inv,
   next->twist.linear = scale.Linear(motion).cast<float>();
   next->twist.angular =
       (rotation.transpose() * scale.Angular(motion)).cast<float>();
-  SetAccelsAfterContact(cur, free_step, inertia_inv, stands_still, dt_sec,
-                        next);
   next->pose.position =
       (cur.pose.position.cast<double>() + scale.Linear(way) * dt).cast<float>();
   const Vector turn = scale.Angular(way) * dt;
@@ -519,6 +517,8 @@ bool SolveContacts(const Kinematics& cur, float mass_inv,
                                  .normalized()
                                  .cast<float>();
   }
+  SetAccelsAfterContact(cur, free_step, inertia_inv, stands_still, dt_sec,
+                        next);
   return true;
 }
 
@@ -538,11 +538,14 @@ void SetAccelsAfterContact(const Kinematics& cur, const Kinematics& free,
                                         after.cross(inertia * after)))
                                 .cast<float>();
   }
-  // The free flight takes the average of both accelerations
   next->contact_accel =
       ((next->twist.linear - cur.twist.linear).cast<double>() / dt_sec)
           .cast<float>() -
-      0.5f * (cur.accels.linear + next->accels.linear);
+      next->accels.linear;
+  const Eigen::AngleAxisd turn(cur.pose.orientation.cast<double>().conjugate() *
+                               next->pose.orientation.cast<double>());
+  next->contact_spin =
+      (turn.angle() / dt_sec * turn.axis()).cast<float>() - next->twist.angular;
 }
 
 }  // namespace projectairsim

@@ -148,7 +148,7 @@ class CollisionStepperTest : public ::testing::Test {
     now_.twist.linear = velocity.cast<float>();
     now_.twist.angular = spin.cast<float>();
     now_.accels = Accelerations::Zero();
-    now_.contact_accel = Vector3::Zero();
+    now_.contact_accel = now_.contact_spin = Vector3::Zero();
     start_energy_ = Energy();
     work_ = most_gain_ = most_speed_ = 0.0;
     least_room_ = 1e9;
@@ -195,7 +195,7 @@ class CollisionStepperTest : public ::testing::Test {
     }
     next.twist.angular = next_spin.cast<float>();
     next.accels.angular = TurnsItself(next_spin).cast<float>();
-    next.contact_accel = Vector3::Zero();
+    next.contact_accel = next.contact_spin = Vector3::Zero();
     next.pose.position +=
         (now_.twist.linear + 0.5f * now_.accels.linear * dt) * dt;
     const float angle = now_.twist.angular.norm() * dt;
@@ -355,6 +355,48 @@ TEST_F(CollisionStepperTest, TellsWhereItTouches) {
                                Vector3d::UnitX(), &separation));
     EXPECT_LT(separation.gap, 0.005) << "It turns a little out of the way";
   }
+}
+
+// Whatever it hits, an accelerometer and a gyroscope feel all that changes its
+// speed and its attitude
+TEST_F(CollisionStepperTest, TellsWhatSensorsFeel) {
+  AddGround();
+  AddBox({3, -50, -50}, {4, 50, 0});
+  std::mt19937 random(8);
+  const auto any = [&] { return 2.0 * random() / random.max() - 1.0; };
+  int hits = 0;
+  double most = 0.0;  // that the last spin of a step is away from the turn
+  for (double step : {0.001, 0.003, 0.01}) {
+    step_sec_ = step;
+    for (int i = 0; i < 20; ++i) {
+      SCOPED_TRACE(testing::Message() << step << " s, " << i);
+      const Vector3d spin(9 * any(), 9 * any(), 9 * any());
+      Start({1, 0, -2}, {9 * any(), 9 * any(), 5 * any()}, 3 * any(), any(),
+            3 * any(), spin);
+      for (int k = 0; k < std::lround(2.0 / step); ++k) {
+        const Kinematics before = now_;
+        Step(Vector3d(3 * any(), 3 * any(), 3 * any()));
+        if (!is_hit_) {
+          EXPECT_EQ(now_.contact_accel, Vector3::Zero());
+          EXPECT_EQ(now_.contact_spin, Vector3::Zero());
+          continue;
+        }
+        ++hits;
+        const float dt = static_cast<float>(step);
+        const Vector3 change = now_.twist.linear - before.twist.linear;
+        const Vector3 felt = (now_.accels.linear + now_.contact_accel) * dt;
+        EXPECT_LT((felt - change).norm(), 1e-5f);
+        const Vector3 turn = (now_.twist.angular + now_.contact_spin) * dt;
+        const Quaternion there =
+            before.pose.orientation *
+            Quaternion(AngleAxis(turn.norm(), turn.stableNormalized()));
+        EXPECT_LT(there.angularDistance(now_.pose.orientation), 2e-6f);
+        most = std::max<double>(most, now_.contact_spin.norm());
+      }
+    }
+  }
+  EXPECT_GT(hits, 1000);
+  EXPECT_GT(most, 5.0);
 }
 
 TEST_F(CollisionStepperTest, StopsAtAWallAndFliesAway) {
