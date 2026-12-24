@@ -82,6 +82,17 @@ std::vector<std::string> Topics::GetAll(void) {
     return (ftopic_info_is_received_ || !fis_running_);
   };
 
+  // Another program may have loaded a scene since the last list, and the server
+  // only sends the list when asked
+  if (ftopic_info_is_received_ && fis_running_) {
+    ftopic_info_is_received_ = false;
+    (void)RequestSubscribe(kStrTopicNameTopicList);
+    if (!cv_topic_info_.wait_for(ul, 5s, fn_can_proceed)) {
+      log.Warning("The server did not send its topics, using the last list.");
+      ftopic_info_is_received_ = true;
+    }
+  }
+
   while (!fn_can_proceed()) {
     auto time_now = std::chrono::system_clock::now();
 
@@ -121,19 +132,20 @@ void Topics::ProcessTopicList(const std::string& str_message) {
       msgpack::unpack(str_message.data(), str_message.size());
   msgpack::object objtopicinfos = object_handle_topicinfos.get();
   std::vector<TopicInfo> vectopicinfo;
+  std::vector<std::string> vec_string_topics;
 
   objtopicinfos.convert(vectopicinfo);
 
   // log.InfoF("There are %d topics:", vectopicinfo.size());
-  vec_string_topics_.clear();
   for (auto& topicinfo : vectopicinfo) {
     // log.InfoF("  %s", topicinfo.path.c_str());
-    vec_string_topics_.push_back(topicinfo.path);
+    vec_string_topics.push_back(topicinfo.path);
   }
 
   {
     std::lock_guard ul(mutex_topic_info_);
 
+    vec_string_topics_ = std::move(vec_string_topics);
     ftopic_info_is_received_ = true;
     cv_topic_info_.notify_all();
   }

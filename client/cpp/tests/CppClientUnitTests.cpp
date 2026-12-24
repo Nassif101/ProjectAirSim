@@ -128,7 +128,7 @@ struct TestEnvironment {
 
 bool CreateWorld(TestEnvironment* env) {
   fake_nngi::Reset();
-  fake_nngi::PushTopicMessage(TopicListFrame(BasicTopics()));
+  fake_nngi::SetTopicList(TopicListFrame(BasicTopics()));
 
   env->client = std::make_shared<asc::Client>();
   env->world = std::make_shared<asc::World>();
@@ -295,7 +295,7 @@ bool TestConnectAndRequest() {
 
 bool TestClientPublishSendsTopicMessage() {
   fake_nngi::Reset();
-  fake_nngi::PushTopicMessage(TopicListFrame(BasicTopics()));
+  fake_nngi::SetTopicList(TopicListFrame(BasicTopics()));
 
   asc::Client client;
   if (!Expect(client.Connect("127.0.0.1") == asc::Status::OK,
@@ -334,7 +334,7 @@ bool TestClientPublishSendsTopicMessage() {
 
 bool TestClientTopicAndLifecycleAPIsUseExpectedMessages() {
   fake_nngi::Reset();
-  fake_nngi::PushTopicMessage(TopicListFrame(BasicTopics()));
+  fake_nngi::SetTopicList(TopicListFrame(BasicTopics()));
 
   asc::Client client;
   if (!Expect(client.Connect("127.0.0.1") == asc::Status::OK,
