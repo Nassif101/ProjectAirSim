@@ -54,12 +54,13 @@ namespace UnityProjectAirSim.Config
             set;
         }
 
+        // As in the core, a link without this section can collide
         [JsonProperty(PropertyName = "collision")]
         public CollisionConfig Collision
         {
             get;
             set;
-        }
+        } = new CollisionConfig { IsEnabled = true };
 
         [JsonProperty(PropertyName = "visual")]
         public VisualConfig Visual
