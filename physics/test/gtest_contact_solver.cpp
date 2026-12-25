@@ -47,7 +47,7 @@ class ContactSolver : public ::testing::Test {
   projectairsim::Kinematics Free(const Vector& force) const {
     const float half = 0.5f * static_cast<float>(kStep);
     auto next = state_;
-    next.contact_accel.setZero();
+    next.contact_accels.linear.setZero();
     next.accels.linear = (force / mass_).cast<float>();
     next.twist.linear += half * (state_.accels.linear + next.accels.linear);
     next.pose.position += static_cast<float>(kStep) *
@@ -195,7 +195,7 @@ TEST_F(ContactSolver, LeavesAFreeStepAlone) {
     EXPECT_EQ(next.twist.linear, free.twist.linear);
     EXPECT_EQ(next.twist.angular, free.twist.angular);
     EXPECT_EQ(next.accels.linear, free.accels.linear);
-    EXPECT_EQ(next.contact_accel, projectairsim::Vector3::Zero());
+    EXPECT_EQ(next.contact_accels.linear, projectairsim::Vector3::Zero());
   }
 
   // Also if it cannot say how a push would turn the body
@@ -356,23 +356,27 @@ TEST_F(ContactSolver, TellsHowItChangesTheSpeed) {
     const auto before = state_;
     Fly(kStep, force);
     const Vector change = (Speed(state_) - Speed(before)) / kStep;
-    const Vector felt =
-        (state_.accels.linear + state_.contact_accel).cast<double>();
-    EXPECT_LT((felt - change).norm(), 1e-3);
+    const auto told = state_.GetTotalAccels();
+    EXPECT_LT((told.linear.cast<double>() - change).norm(), 1e-3);
+    const auto turned = state_.twist.angular - before.twist.angular;
+    EXPECT_LT((told.angular * kStep - turned).norm(), 1e-6);
   };
   Place({0, 0, -0.05}, Rotation::Identity(), {0, 0, 2}, Vector::Zero());
   check(Weight());
-  EXPECT_NEAR(state_.contact_accel.z(), -2 / kStep, 10) << "Hits the ground";
+  EXPECT_NEAR(state_.contact_accels.linear.z(), -2 / kStep, 10)
+      << "Hits the ground";
   Fly(1.0, Weight());
-  EXPECT_EQ(state_.contact_accel, projectairsim::Vector3::Zero()) << "Stands";
+  EXPECT_EQ(state_.contact_accels.linear, projectairsim::Vector3::Zero())
+      << "Stands";
   EXPECT_EQ(state_.accels.linear, projectairsim::Vector3::Zero()) << "Stands";
   EXPECT_EQ(state_.accels.angular, projectairsim::Vector3::Zero()) << "Stands";
 
   const Vector push(mass_ * kGravity, 0, 0);
   check(Weight() + push);
   check(Weight() + push);
-  EXPECT_NEAR(state_.contact_accel.z(), -kGravity, 1e-3) << "Slides";
-  EXPECT_NEAR(state_.contact_accel.x(), -0.5 * kGravity, 1e-3) << "Slides";
+  EXPECT_NEAR(state_.contact_accels.linear.z(), -kGravity, 1e-3) << "Slides";
+  EXPECT_NEAR(state_.contact_accels.linear.x(), -0.5 * kGravity, 1e-3)
+      << "Slides";
   EXPECT_LT(state_.contact_spin.norm(), 1e-3) << "Slides";
 }
 

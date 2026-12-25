@@ -311,9 +311,10 @@ TEST(ImuErrors, FeelsWhenTheRobotHitsSomething) {
     ImuFlight flight(Exact({{"update-frequency", frequency}}), "IMU1",
                      "/Drone1", step);
     flight.Read(20);
-    flight.kinematics.contact_accel = Vector3(0.0f, 0.0f, -0.7e9f / step);
+    flight.kinematics.contact_accels.linear =
+        Vector3(0.0f, 0.0f, -0.7e9f / step);
     auto readings = flight.Read(1);
-    flight.kinematics.contact_accel = Vector3::Zero();
+    flight.kinematics.contact_accels.linear = Vector3::Zero();
     for (const auto& reading : flight.Read(100)) readings.push_back(reading);
 
     const auto felt = Accelerations(readings);
@@ -338,7 +339,7 @@ TEST(ImuErrors, FeelsItsWeightWhenItGlidesToAStop) {
   const float dt = step * 1e-9f, gravity = 9.80665f, friction = 5.0f;
   ImuFlight flight(Exact({{"update-frequency", 0.0}}), "IMU1", "/Drone1", step);
   Vector3& accel = flight.kinematics.accels.linear;
-  Vector3& contact = flight.kinematics.contact_accel;
+  Vector3& contact = flight.kinematics.contact_accels.linear;
   accel = Vector3(0, 0, gravity);
   EXPECT_NEAR(flight.Read(20).back().GetLinearAcceleration().norm(), 0, 1e-3f);
 

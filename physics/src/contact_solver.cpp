@@ -553,10 +553,13 @@ void SetAccelsAfterContact(const Kinematics& cur, const Kinematics& free,
                                         after.cross(inertia * after)))
                                 .cast<float>();
   }
-  next->contact_accel =
-      ((next->twist.linear - cur.twist.linear).cast<double>() / dt_sec)
-          .cast<float>() -
-      next->accels.linear;
+  const auto get_rate = [&](const Vector3& before, const Vector3& after) {
+    return Vector3(((after - before).cast<double>() / dt_sec).cast<float>());
+  };
+  next->contact_accels.linear =
+      get_rate(cur.twist.linear, next->twist.linear) - next->accels.linear;
+  next->contact_accels.angular =
+      get_rate(cur.twist.angular, next->twist.angular) - next->accels.angular;
   const Eigen::AngleAxisd turn(cur.pose.orientation.cast<double>().conjugate() *
                                next->pose.orientation.cast<double>());
   next->contact_spin =

@@ -148,7 +148,8 @@ class CollisionStepperTest : public ::testing::Test {
     now_.twist.linear = velocity.cast<float>();
     now_.twist.angular = spin.cast<float>();
     now_.accels = Accelerations::Zero();
-    now_.contact_accel = now_.contact_spin = Vector3::Zero();
+    now_.contact_accels = Accelerations::Zero();
+    now_.contact_spin = Vector3::Zero();
     start_energy_ = Energy();
     work_ = most_gain_ = most_speed_ = 0.0;
     least_room_ = 1e9;
@@ -198,7 +199,8 @@ class CollisionStepperTest : public ::testing::Test {
     next_spin += (stood ? 0.5 : 1.0) * step_sec_ * turn_;
     next.twist.angular = next_spin.cast<float>();
     next.accels.angular = (TurnsItself(next_spin) + turn_).cast<float>();
-    next.contact_accel = next.contact_spin = Vector3::Zero();
+    next.contact_accels = Accelerations::Zero();
+    next.contact_spin = Vector3::Zero();
     next.pose.position +=
         (now_.twist.linear + 0.5f * now_.accels.linear * dt) * dt;
     const float angle = now_.twist.angular.norm() * dt;
@@ -311,7 +313,7 @@ TEST_F(CollisionStepperTest, LeavesAFreeFlightAsItIs) {
     EXPECT_FALSE(is_hit_);
     EXPECT_EQ(now_.pose.position, free_.pose.position);
     EXPECT_EQ(now_.twist.linear, free_.twist.linear);
-    EXPECT_EQ(now_.contact_accel, Vector3::Zero());
+    EXPECT_EQ(now_.contact_accels.linear, Vector3::Zero());
     EXPECT_TRUE(stepper_.GetTouches().empty());
   }
 }
@@ -381,15 +383,18 @@ TEST_F(CollisionStepperTest, TellsWhatSensorsFeel) {
         const Kinematics before = now_;
         Step(Vector3d(3 * any(), 3 * any(), 3 * any()));
         if (!is_hit_) {
-          EXPECT_EQ(now_.contact_accel, Vector3::Zero());
+          EXPECT_EQ(now_.contact_accels.linear, Vector3::Zero());
+          EXPECT_EQ(now_.contact_accels.angular, Vector3::Zero());
           EXPECT_EQ(now_.contact_spin, Vector3::Zero());
           continue;
         }
         ++hits;
         const float dt = static_cast<float>(step);
         const Vector3 change = now_.twist.linear - before.twist.linear;
-        const Vector3 felt = (now_.accels.linear + now_.contact_accel) * dt;
-        EXPECT_LT((felt - change).norm(), 1e-5f);
+        const auto told = now_.GetTotalAccels();
+        EXPECT_LT((told.linear * dt - change).norm(), 1e-5f);
+        const Vector3 more_spin = now_.twist.angular - before.twist.angular;
+        EXPECT_LT((told.angular * dt - more_spin).norm(), 1e-5f);
         const Vector3 turn = (now_.twist.angular + now_.contact_spin) * dt;
         const Quaternion there =
             before.pose.orientation *

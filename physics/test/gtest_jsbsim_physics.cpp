@@ -666,13 +666,16 @@ TEST_F(AirplaneAmongObstacles, TellsWhatSensorsFeel) {
   Load("c310", "constant", {0, 0, -6}, {20, 0, 0}, 0.9f);
   int hits = 0;
   for (int i = 0; i < 1500; ++i) {
-    const Vector3 before = Velocity();
+    const auto before = robot_->GetKinematics().twist;
     Step();
     const auto& after = robot_->GetKinematics();
-    if (after.contact_accel.isZero(0.0f)) continue;
+    if (after.contact_accels.linear.isZero(0.0f)) continue;
     ++hits;
-    const Vector3 felt = (after.accels.linear + after.contact_accel) * 0.003f;
-    EXPECT_LT((felt - (Velocity() - before)).norm(), 1e-4f) << i;
+    const auto told = after.GetTotalAccels();
+    const Vector3 change = after.twist.linear - before.linear;
+    EXPECT_LT((told.linear * 0.003f - change).norm(), 1e-4f) << i;
+    const Vector3 more_spin = after.twist.angular - before.angular;
+    EXPECT_LT((told.angular * 0.003f - more_spin).norm(), 1e-4f) << i;
   }
   EXPECT_GT(hits, 20);
 }
@@ -714,9 +717,9 @@ TEST_F(AirplaneAmongObstacles, GainsNothingFromAFall) {
           Step();
           const auto& after = robot_->GetKinematics();
           most_won = std::max(most_won, get_energy() - energy);
-          const bool is_free =
-              after.contact_accel.isZero() && !after.twist.linear.isZero(0.0f);
-          if (!before.contact_accel.isZero() && is_free) {
+          const bool is_free = after.contact_accels.linear.isZero() &&
+                               !after.twist.linear.isZero(0.0f);
+          if (!before.contact_accels.linear.isZero() && is_free) {
             const Vector3 accel =
                 (after.twist.linear - before.twist.linear) / 0.003f;
             most_wrong =

@@ -216,6 +216,7 @@ class Robot::Impl : public ActorImpl {
 
   Kinematics kinematics_;
   uint64_t kinematics_version_ = 0;  // goes up with every change
+  Kinematics told_kinematics_;       // the last ones a client has asked for
   Environment environment_;
   CollisionInfo collision_info_;
   Vector3 ext_force_ = Vector3::Zero();
@@ -959,6 +960,7 @@ bool Robot::Impl::SetExternalForce(const std::vector<float>& ext_force) {
 
 KinematicsMessage Robot::Impl::GetGroundTruthKinematics() {
   std::lock_guard<std::mutex> lock(update_lock_);
+  told_kinematics_ = kinematics_;
   KinematicsMessage kin_msg(kinematics_updated_timestamp_, kinematics_);
   return kin_msg;
 }
@@ -967,6 +969,17 @@ bool Robot::Impl::SetGroundTruthKinematics(
     const KinematicsMessage& kinematics) {
   Kinematics new_kin = kinematics.GetKinematics();
   SetHasCollided(false);
+  {
+    // The physics goes on with these accelerations. A client that sends back
+    // what it was told doesn't want the robot to be hit again.
+    std::lock_guard<std::mutex> lock(update_lock_);
+    const auto told = told_kinematics_.GetTotalAccels();
+    if (new_kin.accels.linear == told.linear &&
+        new_kin.accels.angular == told.angular) {
+      new_kin.accels = told_kinematics_.accels;
+      new_kin.contact_accels = told_kinematics_.contact_accels;
+    }
+  }
   UpdateKinematics(new_kin);
 
   return true;

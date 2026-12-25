@@ -128,7 +128,7 @@ struct InteropKinematics {
   InteropKinematics(const projectairsim::Kinematics& kin) {
     pose = kin.pose;
     twist = kin.twist;
-    accels = kin.accels;
+    accels = kin.GetTotalAccels();
   }
 };
 

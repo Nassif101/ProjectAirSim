@@ -75,12 +75,13 @@ void MatlabControllerApi::Update() {
 
   // Send control message to the matlab control model
   KinematicsFlatMsgpack kinematics;
-  kinematics.accels_angular_x = kinematics_->accels.angular.x();
-  kinematics.accels_angular_y = kinematics_->accels.angular.y();
-  kinematics.accels_angular_z = kinematics_->accels.angular.z();
-  kinematics.accels_linear_x = kinematics_->accels.linear.x();
-  kinematics.accels_linear_y = kinematics_->accels.linear.y();
-  kinematics.accels_linear_z = kinematics_->accels.linear.z();
+  const auto accels = kinematics_->GetTotalAccels();
+  kinematics.accels_angular_x = accels.angular.x();
+  kinematics.accels_angular_y = accels.angular.y();
+  kinematics.accels_angular_z = accels.angular.z();
+  kinematics.accels_linear_x = accels.linear.x();
+  kinematics.accels_linear_y = accels.linear.y();
+  kinematics.accels_linear_z = accels.linear.z();
   kinematics.pose_orientation_w = kinematics_->pose.orientation.w();
   kinematics.pose_orientation_x = kinematics_->pose.orientation.x();
   kinematics.pose_orientation_y = kinematics_->pose.orientation.y();

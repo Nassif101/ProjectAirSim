@@ -284,10 +284,11 @@ void JSBSimPhysicsBody::AvoidObstacles(TimeSec dt_sec, Kinematics* next_kin) {
                             next_kin->twist.angular.isZero(0.0f);
   if (stands_still) return;
   // The ground does not push any more as it did when it still went on
-  const Vector3 outdated = next_kin->accels.linear;
+  const auto total = next_kin->GetTotalAccels();
   next_kin->accels.linear = GetModelLinearAcceleration();
   next_kin->accels.angular = GetModelAngularAcceleration();
-  next_kin->contact_accel += outdated - next_kin->accels.linear;
+  next_kin->contact_accels.linear = total.linear - next_kin->accels.linear;
+  next_kin->contact_accels.angular = total.angular - next_kin->accels.angular;
 }
 
 void JSBSimPhysicsBody::SetJSBSimAltitudeGrounded(float delta_altitude){

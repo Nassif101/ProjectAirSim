@@ -70,7 +70,7 @@ class AirSimSimpleFlightBoard : public simple_flight::IBoard {
 
   void ReadAccel(float accel[3]) const override {
     const auto& linear_accel = PhysicsUtils::TransformVectorToBodyFrame(
-        kinematics_->accels.linear, kinematics_->pose.orientation);
+        kinematics_->GetTotalAccels().linear, kinematics_->pose.orientation);
     accel[0] = linear_accel.x();
     accel[1] = linear_accel.y();
     accel[2] = linear_accel.z();

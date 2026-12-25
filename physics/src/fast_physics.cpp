@@ -407,7 +407,8 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
     } else {
       next_kin = CalcNextKinematicsNoCollision(dt_sec, fp_body);
     }
-    next_kin.contact_accel = next_kin.contact_spin = Vector3::Zero();
+    next_kin.contact_accels = Accelerations::Zero();
+    next_kin.contact_spin = Vector3::Zero();
 
     // Step 3 - Calculate kinematics with collision response if needed
     if (fp_body->FindsObstacles()) {
@@ -436,7 +437,7 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
       // takes the mean of both accelerations, and there is none after a hit. So
       // the next step only gets half of what its own one tells.
       const auto& cur_kin = fp_body->kinematics_;
-      next_kin.contact_accel =
+      next_kin.contact_accels.linear =
           (next_kin.twist.linear - cur_kin.twist.linear) / dt_sec -
           (next_kin.accels.linear + cur_kin.accels.linear) * 0.5f;
     }

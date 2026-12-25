@@ -36,8 +36,8 @@ struct ContactSurface {
 
 // Keeps a rigid body out of the obstacles that it touches. `next` is the step
 // that the body takes from `cur` without them. Returns false and leaves `next`
-// as it is if none of them is in the way. Otherwise contact_accel tells how
-// they change the speed, and the accelerations are those of the free flight
+// as it is if none of them is in the way. Otherwise contact_accels tells how
+// they change the speeds, and the accelerations are those of the free flight
 // or zero when the body stands still.
 bool SolveContacts(const Kinematics& cur, float mass_inv,
                    const Matrix3x3& inertia_inv, const ContactSurface& surface,

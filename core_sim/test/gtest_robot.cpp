@@ -20,6 +20,8 @@
 #include "core_sim/logger.hpp"
 #include "core_sim/message/kinematics_message.hpp"
 #include "core_sim/message/pose_stamped_message.hpp"
+#include "core_sim/message/request_message.hpp"
+#include "core_sim/message/response_success_message.hpp"
 #include "core_sim/sensors/distance_sensor.hpp"
 #include "core_sim/sensors/imu.hpp"
 #include "core_sim/service_manager.hpp"
@@ -29,6 +31,7 @@
 #include "msgpack.hpp"
 #include "nng/nng.h"
 #include "nng/protocol/pair0/pair.h"
+#include "nng/protocol/reqrep0/req.h"
 #include "state_manager.hpp"
 #include "topic_manager.hpp"
 
@@ -53,9 +56,15 @@ class Scene {
 
   static Robot MakeRobot(const std::string& id, const Logger& logger,
                          const TopicManager& topic_manager) {
+    return MakeRobot(id, logger, topic_manager, ServiceManager(logger));
+  }
+
+  static Robot MakeRobot(const std::string& id, const Logger& logger,
+                         const TopicManager& topic_manager,
+                         const ServiceManager& service_manager) {
     Transform origin = {{0, 0, 0}, {1, 0, 0, 0}};
-    return Robot(id, origin, logger, topic_manager, "",
-                 ServiceManager(logger), StateManager(logger), "");
+    return Robot(id, origin, logger, topic_manager, "", service_manager,
+                 StateManager(logger), "");
   }
 
   static Robot MakeRobot(const std::string& id) {
@@ -558,6 +567,75 @@ TEST(Robot, SpinningMotorsShakeItsImu) {
   EXPECT_EQ(most(0.0f), 0.0f);
   EXPECT_GT(most(1.0f), 1.0f);
   EXPECT_EQ(most(0.0f), 0.0f);
+}
+
+// Scripts read how a robot moves, change something and send it back. A hit that
+// the robot has just taken must not happen once more then.
+TEST(Robot, TakesNoHitTwiceWhenAClientSendsItsStateBack) {
+  // Arrange: a robot that something stops in this step
+  using projectairsim::Vector3;
+  projectairsim::Logger logger(
+      [](const std::string&, projectairsim::LogLevel, const std::string&) {});
+  projectairsim::ServiceManager service_manager(logger);
+  service_manager.Load(json{{"ip", "127.0.0.1"}, {"port", 19021}});
+  auto robot = projectairsim::Scene::MakeRobot(
+      "Hit", logger, projectairsim::TopicManager(logger), service_manager);
+  json config = {{"physics-type", "non-physics"},
+                 {"links", {{{"name", "Frame"}}}}};
+  projectairsim::Scene::LoadRobot(robot, config);
+  projectairsim::Kinematics truth;
+  truth.accels = {Vector3(0.5f, 0, 9.5f), Vector3(0, 0.25f, 0)};
+  truth.contact_accels = {Vector3(-40.5f, 0, -1009.5f), Vector3(0, -7.25f, 0)};
+  robot.UpdateKinematics(truth, 3'000'000);
+
+  service_manager.Start();
+  nng_socket client = NNG_SOCKET_INITIALIZER;
+  ASSERT_EQ(nng_req0_open(&client), 0);
+  ASSERT_EQ(nng_socket_set_ms(client, NNG_OPT_RECVTIMEO, 5000), 0);
+  ASSERT_EQ(nng_dial(client, "tcp://127.0.0.1:19021", nullptr, 0), 0);
+  auto ask = [&](const std::string& method, const json& params) {
+    const auto request =
+        projectairsim::RequestMessage(1, "/Hit/" + method, params, 1.0f)
+            .Serialize();
+    EXPECT_EQ(
+        nng_send(client, const_cast<char*>(request.data()), request.size(), 0),
+        0);
+    char* data = nullptr;
+    size_t size = 0;
+    if (nng_recv(client, &data, &size, NNG_FLAG_ALLOC) != 0) {
+      ADD_FAILURE() << "No answer to " << method;
+      return json();
+    }
+    projectairsim::ResponseSuccessMessage response;
+    response.Deserialize(std::string(data, size));
+    nng_free(data, size);
+    return response.GetResult();
+  };
+
+  // Act: a client puts it somewhere else
+  auto told = ask("GetGroundTruthKinematics", json::object());
+  EXPECT_EQ(told["accels"]["linear"]["x"], -40.0f);
+  EXPECT_EQ(told["accels"]["linear"]["z"], -1000.0f);
+  EXPECT_EQ(told["accels"]["angular"]["y"], -7.0f);
+  told["pose"]["position"]["z"] = -10.0f;
+  ask("SetGroundTruthKinematics", {{"kinematics", told}});
+
+  // Assert: the physics goes on without the hit, but it isn't forgotten
+  EXPECT_EQ(robot.GetKinematics().pose.position, Vector3(0, 0, -10));
+  EXPECT_EQ(robot.GetKinematics().accels.linear, truth.accels.linear);
+  EXPECT_EQ(robot.GetKinematics().accels.angular, truth.accels.angular);
+  EXPECT_EQ(ask("GetGroundTruthKinematics", json::object())["accels"],
+            told["accels"]);
+
+  // Accelerations that the client has chosen itself are taken as they are
+  told["accels"]["linear"]["z"] = 3.0f;
+  ask("SetGroundTruthKinematics", {{"kinematics", told}});
+  EXPECT_EQ(robot.GetKinematics().accels.linear, Vector3(-40, 0, 3));
+  EXPECT_EQ(ask("GetGroundTruthKinematics", json::object())["accels"],
+            told["accels"]);
+
+  nng_close(client);
+  service_manager.Stop();
 }
 
 TEST(Robot, TellsSubscribersHowItMovesAndWhatItsControllerThinks) {

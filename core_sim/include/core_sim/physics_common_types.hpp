@@ -81,11 +81,11 @@ struct Kinematics {
   Pose pose = Pose::Zero();
   Twist twist = Twist::Zero();
   Accelerations accels = Accelerations::Zero();
-  // If the robot hit something in this step: how much more its speed changed
-  // than accels tells, as an acceleration, and how much faster it turned than
-  // twist tells, around its own axes. Its accelerometer and its gyroscope feel
-  // that.
-  Vector3 contact_accel = Vector3::Zero();
+  // If the robot touched something in this step: how much more its speeds
+  // changed than accels tells, as accelerations, and how much faster it turned
+  // than twist tells, around its own axes. Its accelerometer and its gyroscope
+  // feel that.
+  Accelerations contact_accels = Accelerations::Zero();
   Vector3 contact_spin = Vector3::Zero();
 
   Kinematics() {}
@@ -93,6 +93,12 @@ struct Kinematics {
   Kinematics(const Pose& pose_val, const Twist& twist_val,
              const Accelerations& accels_val)
       : pose(pose_val), twist(twist_val), accels(accels_val) {}
+
+  // How its speeds really change, together with what the obstacles do
+  Accelerations GetTotalAccels() const {
+    return Accelerations(accels.linear + contact_accels.linear,
+                         accels.angular + contact_accels.angular);
+  }
 
   static const Kinematics Zero() {
     static const Kinematics zero_kin(Pose::Zero(), Twist::Zero(),

@@ -39,6 +39,30 @@ TEST(SimpleFlight, Constructor) {
   EXPECT_NE(firmware, nullptr);
 }
 
+// While it touches something, its speeds change in another way than the
+// accelerations tell that it would have in free air
+TEST(SimpleFlight, KnowsHowItsSpeedsReallyChange) {
+  using projectairsim::Vector3;
+  projectairsim::Kinematics kinematics;
+  kinematics.accels = {Vector3(1, 0, 9.5f), Vector3(0, -3, 0.5f)};
+  kinematics.contact_accels = {Vector3(-5, 0, -9.5f), Vector3(0, 3, -0.25f)};
+  simple_flight::Params params;
+  projectairsim::AirSimSimpleFlightBoard board(&params);
+  projectairsim::AirSimSimpleFlightEstimator estimator;
+  board.SetGroundTruthKinematics(&kinematics);
+  estimator.SetGroundTruthKinematics(&kinematics);
+
+  float felt[3];
+  board.ReadAccel(felt);
+  const auto state = estimator.GetKinematicsEstimated();
+
+  EXPECT_EQ(Vector3(felt[0], felt[1], felt[2]), Vector3(-4, 0, 0));
+  const auto& speed = state.linear_acceleration;
+  EXPECT_EQ(Vector3(speed[0], speed[1], speed[2]), Vector3(-4, 0, 0));
+  const auto& spin = state.angular_acceleration;
+  EXPECT_EQ(Vector3(spin[0], spin[1], spin[2]), Vector3(0, 0, 0.25f));
+}
+
 // Commands arrive on another thread than the simulation steps. A step must not
 // see the goal of one command together with the mode of another.
 TEST(SimpleFlight, GoalAndModeChangeTogether) {

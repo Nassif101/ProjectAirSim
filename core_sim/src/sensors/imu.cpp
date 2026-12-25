@@ -315,8 +315,8 @@ void Imu::Impl::AddMotion(TimeSec dt) {
   // But it always feels its weight at once, whatever carries the robot.
   if (dt > 0) {
     const float step = static_cast<float>(dt);
-    if (!kinematics.contact_accel.isZero(0.0f)) {
-      unfelt_speed_ += step * (acceleration + kinematics.contact_accel);
+    if (!kinematics.contact_accels.linear.isZero(0.0f)) {
+      unfelt_speed_ += step * (acceleration + kinematics.contact_accels.linear);
       acceleration.setZero();
     }
     const Vector3 felt = (1 - std::exp(-step / kHitTime)) * unfelt_speed_;

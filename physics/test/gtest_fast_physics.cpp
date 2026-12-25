@@ -1241,8 +1241,9 @@ class FeltAcceleration : public ::testing::Test {
     model_.StepPhysicsBody(kStep, body_);
 
     const auto& kinematics = robot_->GetKinematics();
-    felt_ += (kinematics.accels.linear + kinematics.contact_accel) * kStepSec;
-    hardest_ = std::max(hardest_, kinematics.contact_accel.norm());
+    felt_ += (kinematics.accels.linear + kinematics.contact_accels.linear) *
+             kStepSec;
+    hardest_ = std::max(hardest_, kinematics.contact_accels.linear.norm());
   }
 
   projectairsim::Vector3 Speed() const {
@@ -1388,7 +1389,7 @@ class Obstacle : public ::testing::Test {
     const auto& kinematics = robot_->GetKinematics();
     EXPECT_EQ(kinematics.accels.linear, Vector3::Zero());
     EXPECT_EQ(kinematics.accels.angular, Vector3::Zero());
-    EXPECT_EQ(kinematics.contact_accel, Vector3::Zero());
+    EXPECT_EQ(kinematics.contact_accels.linear, Vector3::Zero());
     EXPECT_NEAR(Nearest().first, 0.0f, 0.01f) << "Should lie on the ground";
     const Vector3 down = robot_->GetKinematics().pose.orientation.conjugate() *
                          Vector3(0, 0, 1);

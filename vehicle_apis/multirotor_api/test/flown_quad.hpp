@@ -98,7 +98,8 @@ class QuadBody {
     const Vector3 lift(0, 0, -thrust);
     auto& velocity = state.twist.linear;
     const Vector3 last_velocity = velocity;
-    state.contact_accel = state.contact_spin = Vector3::Zero();
+    state.contact_accels = microsoft::projectairsim::Accelerations::Zero();
+    state.contact_spin = Vector3::Zero();
     const float knocked = knock.norm();
     if (knocked > 0.0f) {
       attitude = attitude * Quaternion(Eigen::AngleAxisf(
@@ -121,7 +122,7 @@ class QuadBody {
       attitude = microsoft::projectairsim::TransformUtils::ToQuaternion(
           0, 0, Heading());
       velocity = spin = state.accels.linear = Vector3::Zero();
-      if (tells_hits) state.contact_accel = -last_velocity / kStep;
+      if (tells_hits) state.contact_accels.linear = -last_velocity / kStep;
     }
   }
 

@@ -141,7 +141,7 @@ void SensorEstimator::Start(const Kinematics& truth) {
   NavigationFilter::State state;
   state.position = truth.pose.position.cast<double>();
   state.velocity = truth.twist.linear.cast<double>();
-  state.acceleration = truth.accels.linear.cast<double>();
+  state.acceleration = truth.GetTotalAccels().linear.cast<double>();
   state.orientation = truth.pose.orientation.cast<double>().normalized();
   state.angular_velocity = truth.twist.angular.cast<double>();
   filter_.Start(now_, state);
@@ -187,11 +187,11 @@ void SensorEstimator::Update(const Kinematics& truth) {
 
 // Some physics make a robot level at once when it touches the ground. The
 // simulated IMU does not feel that, but a real one would. Some also stop it
-// without telling what the IMU feels then (contact_accel).
+// without telling what the IMU feels then (contact_accels).
 void SensorEstimator::AddUnfeltMotion(const Kinematics& truth) {
   const float dt = step_ * 1e-9f;
   const Vector3 change = truth.twist.linear - last_truth_.twist.linear -
-                         (truth.accels.linear + truth.contact_accel) * dt;
+                         truth.GetTotalAccels().linear * dt;
   const Vector3 felt_turn = (truth.twist.angular + truth.contact_spin) * dt;
   const Rotation felt = last_truth_.pose.orientation.cast<double>() *
                         ToRotation(felt_turn.cast<double>());
