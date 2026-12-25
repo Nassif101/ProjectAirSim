@@ -128,6 +128,17 @@ TEST(EarthUtils, HomeIsAtZeroUntilItIsSet) {
   EXPECT_FLOAT_EQ(geo_point.altitude, 30.0f);
 }
 
+TEST(EarthUtils, GoesOverTheDateLine) {
+  for (double side : {1.0, -1.0}) {
+    const HomeGeoPoint home(GeoPoint(-17, side * 179.999, 5));
+    const Vector3 place(0, static_cast<float>(side * 500), -10);
+    const GeoPoint geo_point = EarthUtils::NedToGeodetic(place, home);
+    EXPECT_NEAR(geo_point.longitude, -side * 179.9963, 1e-4);
+    EXPECT_LT((EarthUtils::GeodeticToNed(geo_point, home) - place).norm(),
+              0.01f);
+  }
+}
+
 TEST(EarthUtils, GeodeticToNedLeadsBackFromNedToGeodetic) {
   for (const GeoPoint& home :
        {GeoPoint(47.641468, -122.140165, 122), GeoPoint(-33.9, 170, 5),

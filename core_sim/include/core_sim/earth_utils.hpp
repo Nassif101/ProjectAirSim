@@ -115,7 +115,8 @@ class EarthUtils {
                                 x_rad * home_geo_point.sin_lat * sin_c));
 
       return GeoPoint(TransformUtils::ToDegrees<double>(lat_rad),
-                      TransformUtils::ToDegrees<double>(lon_rad),
+                      std::remainder(TransformUtils::ToDegrees<double>(lon_rad),
+                                     360.0),  // also beyond the date line
                       home_geo_point.geo_point.altitude - pos_ned.z());
     } else {
       return GeoPoint(home_geo_point.geo_point.latitude,

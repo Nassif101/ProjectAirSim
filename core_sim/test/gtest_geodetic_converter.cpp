@@ -591,8 +591,16 @@ TEST(GeodeticConverter, ComesBackToTheSamePlace) {
     converter.ned2Geodetic(4000.0, -3000.0, -500.0f, &latitude, &longitude,
                            &altitude);
     converter.geodetic2Ned(latitude, longitude, altitude, &north, &east, &down);
-    EXPECT_NEAR(north, 4000.0, 0.01);
-    EXPECT_NEAR(east, -3000.0, 0.01);
+    EXPECT_NEAR(north, 4000.0, 1e-4);
+    EXPECT_NEAR(east, -3000.0, 1e-4);
+    EXPECT_NEAR(down, -500.0, 0.001);
+
+    // The earth is 780 m below the flat world there
+    converter.ned2Geodetic(-60000.0, 80000.0, -500.0f, &latitude, &longitude,
+                           &altitude);
+    converter.geodetic2Ned(latitude, longitude, altitude, &north, &east, &down);
+    EXPECT_NEAR(north, -60000.0, 1e-3);
+    EXPECT_NEAR(east, 80000.0, 1e-3);
     EXPECT_NEAR(down, -500.0, 0.001);
   }
 }

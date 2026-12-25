@@ -161,12 +161,19 @@ void GeodeticConverter::ned2Geodetic(const double north, const double east,
                                      double* longitude, float* altitude) const {
   // Local NED position to geodetic coordinates
   double x, y, z;
-  ned2Ecef(north, east, down, &x, &y, &z);
-  ecef2Geodetic(x, y, z, latitude, longitude, altitude);
 
   // The earth curves away below the position, but the world of the simulator is
-  // flat. So a height is the same everywhere.
-  *altitude = home_altitude_ - down;
+  // flat. So a height is the same everywhere. This looks for the place in that
+  // height that geodetic2Ned() puts there. 100 km away from home every round
+  // gets about 8000 times closer.
+  const float height = home_altitude_ - down;
+  double tangent_down = down;
+  for (int i = 0; i < 3; ++i) {
+    ned2Ecef(north, east, static_cast<float>(tangent_down), &x, &y, &z);
+    ecef2Geodetic(x, y, z, latitude, longitude, altitude);
+    tangent_down += *altitude - height;
+  }
+  *altitude = height;
 }
 
 void GeodeticConverter::geodetic2Enu(const double latitude,
