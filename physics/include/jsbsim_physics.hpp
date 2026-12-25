@@ -18,6 +18,7 @@
 namespace microsoft {
 namespace projectairsim {
 
+class JSBSimConstantGroundCallback;
 class JSBSimUprightGroundCallback;
 
 // -----------------------------------------------------------------------------
@@ -78,10 +79,11 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   CollisionInfo collision_info_;
 
   const Obstacles* ground_ = nullptr;
+  JSBSimConstantGroundCallback* constant_ground_ = nullptr;  // JSBSim owns it
   RobotContacts contacts_;                // which it finds itself if told to
   uint64_t kinematics_version_ = 0;       // of the robot's, after the last step
   std::vector<Eigen::Vector3d> corners_;  // that others have told
-  const JSBSimUprightGroundCallback* wheel_ground_ = nullptr;  // JSBSim owns it
+  JSBSimUprightGroundCallback* wheel_ground_ = nullptr;  // JSBSim owns it
   bool is_upright_ = true;
 
   static constexpr float kGroundCollisionAxisTol = 0.01f;
@@ -94,6 +96,7 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   bool KnowsGround() const { return ground_ != nullptr && !ground_->IsEmpty(); }
   double GetDeepestWheel() const;
   std::vector<Eigen::Vector3d> GetCorners() const;
+  bool HasRoomFor(const std::vector<Eigen::Vector3d>& corners) const;
   bool IsTakeoffCommandActive() const;
   void SyncJSBSimStateToKinematics(const Kinematics& kinematics);
 

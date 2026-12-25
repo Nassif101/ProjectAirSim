@@ -3,6 +3,7 @@
 // MIT License. All rights reserved.
 // Tests for JSBSim physics.
 
+#include <random>
 #include <string>
 
 #include "FGFDMExec.h"
@@ -552,6 +553,35 @@ TEST_F(AirplaneAmongObstacles, DoesNotFlyThroughAWall) {
   EXPECT_LT(Velocity().norm(), 0.05f);
 }
 
+// Its wheels are not solid while it is upright. When it tips over at the wall,
+// they become solid, and they may be in the wall then.
+TEST_F(AirplaneAmongObstacles, StaysInFrontOfAWallWhenItTipsOver) {
+  AddGround(0);
+  AddBox("Wall", {20, -400, -80}, {22, 400, 0.5});
+  std::mt19937 random(9000);
+  const auto between = [&](float low, float high) {
+    return low + (high - low) * static_cast<float>(random() / 4294967296.0);
+  };
+  int tipped = 0;
+  for (int run = 0; run < 60; ++run) {
+    SCOPED_TRACE(run);
+    const float speed = between(8, 60), yaw = between(-1.2f, 1.2f);
+    const float roll = between(-0.9f, 0.9f), pitch = between(-0.4f, 0.5f);
+    const float height = 3 + 6 * std::abs(std::sin(roll)) + between(0, 8);
+    const Vector3 place(20 - between(6, 15), 0, -height);  // over the ground
+    Load("c310", "terrain", place, {0, 0, 0});
+    robot_->UpdateKinematics(MakeKinematics(
+        place, projectairsim::TransformUtils::ToQuaternion(roll, pitch, yaw),
+        {speed * std::cos(yaw), speed * std::sin(yaw), 0}));
+    Fly(9);
+    EXPECT_LT(Position().x(), 20.0f);
+    const Vector3 up =
+        robot_->GetKinematics().pose.orientation * Vector3(0, 0, -1);
+    tipped += up.z() > -0.5f;
+  }
+  EXPECT_GT(tipped, 3);
+}
+
 // Wherever the scene has its origin, and also without collisions
 TEST_F(AirplaneAmongObstacles, RollsOnTheGround) {
   std::vector<Vector3> ends;
@@ -586,6 +616,24 @@ TEST_F(AirplaneAmongObstacles, StartsWhereItWasPut) {
   }
 }
 
+// The scene is loaded and still paused
+TEST_F(AirplaneAmongObstacles, StandsWhereAScriptPutsItBeforeTheFirstStep) {
+  AddGround(0);
+  for (const std::string mode : {"constant", "terrain"})
+    for (float loaded_at : {-1.2f, -40.0f})
+      for (float put_to : {-1.2f, -3.0f}) {
+        SCOPED_TRACE(mode);
+        SCOPED_TRACE(loaded_at);
+        SCOPED_TRACE(put_to);
+        Load("c310", mode, {0, 0, loaded_at}, {0, 0, 0});
+        robot_->UpdateKinematics(MakeKinematics(
+            {0, 0, put_to}, projectairsim::Quaternion::Identity(), {0, 0, 0}));
+        Fly(5);
+        EXPECT_NEAR(Position().z(), -1.012f, 0.01f);
+        EXPECT_LT(Velocity().norm(), 0.05f);
+      }
+}
+
 TEST_F(AirplaneAmongObstacles, GoesOnFromWhereAScriptPutsIt) {
   AddGround(0);
   for (bool has_body : {true, false}) {
@@ -614,6 +662,28 @@ TEST_F(AirplaneAmongObstacles, GoesOnFromWhereAScriptPutsIt) {
   }
 }
 
+// JSBSim gets the attitude that it was given, whatever its nose points to
+TEST_F(AirplaneAmongObstacles, KeepsTheRollThatAScriptGivesIt) {
+  AddGround(0);
+  Load("c310", "constant", {0, 0, -500}, {0, 0, 0});
+  Step();
+  for (float pitch : {-1.5707963f, 0.5f, 1.5707963f})
+    for (float yaw : {0.0f, 0.7f, 2.0f, -2.5f}) {
+      const projectairsim::Quaternion attitude(
+          projectairsim::AngleAxis(yaw, Vector3::UnitZ()) *
+          projectairsim::AngleAxis(pitch, Vector3::UnitY()) *
+          projectairsim::AngleAxis(0.3f, Vector3::UnitX()));
+      robot_->UpdateKinematics(
+          MakeKinematics({0, 0, -500}, attitude, {0, 0, 0}));
+      Step();
+      // Project AirSim itself keeps the pitch 0.1 degrees away from 90
+      EXPECT_LT(
+          robot_->GetKinematics().pose.orientation.angularDistance(attitude),
+          0.002f)
+          << pitch << " " << yaw;
+    }
+}
+
 // The earth of JSBSim is round, but the world around the airplane is flat
 TEST_F(AirplaneAmongObstacles, StandsOnTheGroundFarAway) {
   AddGround(0);
@@ -634,6 +704,76 @@ TEST_F(AirplaneAmongObstacles, StandsOnTheGroundFarAway) {
     }
 }
 
+TEST_F(AirplaneAmongObstacles, FliesOnAfterASteepTurnIntoAValley) {
+  AddBox("Hill", {-20, -20, 0}, {20, 20, 300});
+  AddBox("Valley", {20, -9000, 200}, {9000, 9000, 300});
+  Load("c310", "constant", {0, 0, -30}, {60, 0, 12}, 1.4f);
+  // On its side, the wheels do not hold it at the height of the hill. Below
+  // that it levels out.
+  float roll = 1.4f, hardest = 0.0f;
+  bool is_low = false;
+  for (int i = 0; i < 1500; ++i) {
+    is_low = is_low || Position().z() > 5.0f;
+    robot_->GetJSBSimModel()->SetPropertyValue(
+        "fcs/aileron-cmd-norm",
+        std::clamp(2.0f * ((is_low ? 0.0f : 1.4f) - roll), -1.0f, 1.0f));
+    const Vector3 last = Velocity();
+    Step();
+    hardest = std::max(hardest, (Velocity() - last).norm());
+    roll = projectairsim::TransformUtils::ToRPY(
+               robot_->GetKinematics().pose.orientation)
+               .x();
+  }
+  EXPECT_TRUE(is_low);
+  EXPECT_LT(std::abs(roll), 0.5f);
+  EXPECT_LT(hardest, 0.3f);  // 10 g
+}
+
+TEST_F(AirplaneAmongObstacles, LandsOnAGroundThatComesLater) {
+  Load("c310", "terrain", {0, 0, 0}, {45, 0, 0});
+  Step();
+  AddGround(12);
+  Fly(18);
+  EXPECT_NEAR(Position().z(), 12.0f - 1.02f, 0.05f);
+}
+
+// Slides on its back, so all of it comes from the contacts
+TEST_F(AirplaneAmongObstacles, MovesFarAwayAsItsSpeedTells) {
+  AddBox("Ground", {-9e4, -9e4, 0}, {9e4, 9e4, 10});
+  Load("c310", "constant", {0, 0, -2}, {0, 0, 0}, 3.1f);
+  robot_->UpdateKinematics(MakeKinematics(
+      {30000, 0, -2},
+      projectairsim::TransformUtils::ToQuaternion(3.1f, 0.0f, 1.57f),
+      {0, 15, 0}));
+  Vector3d way(30000, 0, 0);
+  for (int i = 0; i < 4000; ++i) {
+    Step();
+    way += 0.003 * Velocity().cast<double>();
+  }
+  EXPECT_NEAR(Position().x(), way.x(), 0.1);
+  EXPECT_NEAR(Position().y(), way.y(), 0.1);
+  EXPECT_GT(Position().y(), 10.0f);
+}
+
+TEST_F(AirplaneAmongObstacles, StandsWhereverAScriptPutsItLater) {
+  AddBox("Start", {-300, -300, 0}, {300, 300, 300});
+  AddBox("Valley", {1000, -300, 100}, {2000, 300, 300});
+  AddBox("Hill", {3000, -300, -20}, {4000, 300, 300});
+  for (const char* ground_mode : {"constant", "terrain"}) {
+    Load("c310", ground_mode, {0, 0, -1.2f}, {0, 0, 0});
+    Fly(3);
+    for (const Vector3& place :
+         {Vector3(1500, 0, 100), Vector3(3500, 0, -20), Vector3(0, 0, 0)}) {
+      robot_->UpdateKinematics(
+          MakeKinematics(place - Vector3(0, 0, 1.2f),
+                         projectairsim::Quaternion::Identity(), {0, 0, 0}));
+      Fly(3);
+      EXPECT_NEAR(Position().z(), place.z() - 1.012f, 0.01f)
+          << ground_mode << " " << place.x();
+    }
+  }
+}
+
 TEST_F(AirplaneAmongObstacles, StandsOnARoof) {
   AddGround(0);
   AddBox("Roof", {-20, -20, -30}, {20, 20, -29});
@@ -642,6 +782,25 @@ TEST_F(AirplaneAmongObstacles, StandsOnARoof) {
   EXPECT_GT(Position().z(), -31.2f);
   EXPECT_LT(Position().z(), -30.5f);
   EXPECT_LT(Velocity().norm(), 0.05f);
+}
+
+// It lies lower than the origin of the scene. There is nothing in the gaps
+// between its slabs, and nothing beyond its end.
+TEST_F(AirplaneAmongObstacles, RollsOverTheJointsOfALowRunway) {
+  for (int i = 0; i < 12; ++i)
+    AddBox("Slab", {5.0 * i - 10, -50, 5}, {5.0 * i - 5.05, 50, 6});
+  for (bool has_body : {true, false}) {
+    SCOPED_TRACE(has_body);
+    Load("c310", "terrain", {0, 0, 3.98f}, {15, 0, 0}, 0.0f, has_body);
+    float highest = 5.0f;
+    while (Position().x() < 60.0f) {
+      Step();
+      highest = std::min(highest, Position().z());
+      ASSERT_LT(Velocity().norm(), 20.0f) << Position().x();
+    }
+    EXPECT_GT(highest, 3.9f);
+    EXPECT_GT(Position().z(), 4.5f) << "Should fall where the runway ends";
+  }
 }
 
 // The X8 has no places with which JSBSim lets it touch the ground
@@ -657,6 +816,17 @@ TEST_F(AirplaneAmongObstacles, LandsWithoutWheels) {
       0.0f, 0.01f)
       << "Should lie on its wing";
   EXPECT_GT(Position().x(), 5.0f);
+}
+
+TEST_F(AirplaneAmongObstacles, ComesToRestOnItsBack) {
+  AddGround(0);
+  for (const std::string model : {"Rascal110-JSBSim", "c310"}) {
+    SCOPED_TRACE(model);
+    Load(model, "constant", {0, 0, model == "c310" ? -5.0f : -1.0f}, {2, 0, 0},
+         3.1f, true, 0.2f);
+    Fly(30);
+    EXPECT_TRUE(Velocity().isZero(0.0f)) << Velocity().norm();
+  }
 }
 
 // Also when its wheels push at the same time, an accelerometer feels all that

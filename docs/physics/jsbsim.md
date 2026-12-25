@@ -144,7 +144,11 @@ Project AirSim builds a terrain-elevation callback when JSBSim initializes. The
 callback samples the robot's cached terrain elevation first, then the scene
 terrain callback, and finally falls back to the scene `home-geo-point.altitude`.
 That initial sample is used to set JSBSim's initial terrain elevation before
-`RunIC()`.
+`RunIC()`. In Unity and in the Project AirSim Runtime there is no such callback.
+There the initial height is the one of the first obstacle straight below the
+place where the airplane starts, also if that is a roof or a tree, and the home
+altitude if nothing is below. With `constant` it is looked up again whenever
+a script puts the airplane somewhere else.
 
 After initialization, the callback installed into JSBSim depends on
 `jsbsim-ground-mode`:
@@ -153,7 +157,7 @@ After initialization, the callback installed into JSBSim depends on
 | ---- | --------------- | ------------- |
 | `constant` | `JSBSimConstantGroundCallback` | The Project AirSim terrain callback is sampled once at initialization. During the simulation, JSBSim receives the same fixed terrain elevation for every `GetAGLevel()` query. Unreal terrain is not queried again for JSBSim ground height. |
 | `terrain` in Unreal | `JSBSimTerrainGroundCallback` | JSBSim calls back during `GetAGLevel()` queries. The callback converts JSBSim latitude/longitude to Project AirSim NED coordinates, samples the scene terrain elevation at that location, and updates JSBSim's terrain elevation before JSBSim computes AGL/contact data. If the sample is invalid, the last valid value is reused, then the home altitude fallback is used. |
-| `terrain` in Unity and in the runtime | `JSBSimObstacleGroundCallback` | Looks for the ground among the obstacles that the simulator knows, at the exact place of each wheel. JSBSim gets its height and its slope. Where nothing is below, the home altitude is used. |
+| `terrain` in Unity and in the runtime | `JSBSimObstacleGroundCallback` | Looks for the ground among the obstacles that the simulator knows, at the exact place of each wheel. JSBSim gets its height and its slope. Where nothing is below, nothing carries the wheels. |
 
 These callbacks feed JSBSim's internal ground-height calculations, including
 height-above-ground and contact-related state.
@@ -172,6 +176,11 @@ itself in every step, [as for drones](fast-physics.md#collisions):
 - The rest of the airplane is solid: the model that you see, the body box of the
   robot configuration, the wing and the contact points of the JSBSim model that
   are not wheels. It stops at walls and lies on the ground after a crash.
+- Nothing solid reaches down to the wheels: what the model and the body box have
+  below the centre of gravity does not count if the airplane has wheels. So it
+  goes through everything that is lower than its centre of gravity, like a kerb
+  or a box. With the ground height mode `terrain` the wheels climb such things,
+  with `constant` they do not notice them.
 - An airplane that is tilted by more than 60 degrees against the ground does not
   stand on its wheels any more. Then they are as solid as the rest.
 - An airplane without wheels, such as the Skywalker X8, lands on its body.

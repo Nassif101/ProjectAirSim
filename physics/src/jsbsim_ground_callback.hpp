@@ -12,6 +12,7 @@
 #include "core_sim/earth_utils.hpp"
 #include "core_sim/geodetic_converter.hpp"
 #include "input_output/FGGroundCallback.h"
+#include "models/FGGroundReactions.h"
 #include "models/FGPropagate.h"
 #include "obstacles.hpp"
 
@@ -22,6 +23,10 @@ class JSBSimConstantGroundCallback final
     : public JSBSim::FGDefaultGroundCallback {
  public:
   explicit JSBSimConstantGroundCallback(double terrain_elevation_asl_m);
+
+  void SetHeight(double terrain_elevation_asl_m) {
+    terrain_elevation_asl_m_ = terrain_elevation_asl_m;
+  }
 
   double GetAGLevel(double t, const JSBSim::FGLocation& location,
                     JSBSim::FGLocation& contact,
@@ -68,7 +73,6 @@ class JSBSimObstacleGroundCallback final
  private:
   const Obstacles* obstacles_;
   std::unique_ptr<GeodeticConverter> geodetic_converter_;
-  double home_altitude_;
   double deepest_wheel_;
 };
 
@@ -86,14 +90,19 @@ class JSBSimUprightGroundCallback final : public JSBSim::FGGroundCallback {
                     JSBSim::FGColumnVector3& w) const override;
   void SetTerrainElevation(double elevation) override;
 
-  // On the ground below it
-  bool IsUpright() const;
+  // Has to be called after every step. True if the wheels carry the airplane.
+  // When it is upright again, they do so as soon as all of them are out of the
+  // ground. The one of "constant" may be higher than the real one, and would
+  // throw it into the air from below.
+  bool UpdateWheels(const JSBSim::FGGroundReactions& wheels);
 
  private:
+  bool IsUpright() const;  // on the ground below it
   bool IsUprightOn(const JSBSim::FGColumnVector3& normal) const;
 
   std::unique_ptr<JSBSim::FGGroundCallback> ground_;
   const JSBSim::FGPropagate* airplane_;
+  bool carries_ = true;
 };
 
 }  // namespace projectairsim
