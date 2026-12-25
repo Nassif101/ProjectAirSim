@@ -51,8 +51,13 @@ class CollisionStepper {
     stand_.reset();
   }
 
-  // One for each obstacle that was in the way in the last step
+  // One for each obstacle that was in the way in the last step, and for each
+  // one in which the vehicle was
   const std::vector<Touch>& GetTouches() const { return touches_; }
+
+  // All obstacles that it had contacts with in the last step, also those that
+  // did not push. One can be there several times.
+  const std::vector<int>& GetContactOwners() const { return owners_; }
 
  private:
   struct Neighbor {
@@ -60,13 +65,17 @@ class CollisionStepper {
     Separation separation;  // from the vehicle at the start of the step
     bool is_apart = false;
     bool has_contacts = false;
+    // How the vehicle gets out if it is not apart. If this is zero it may leave
+    // in any direction.
+    Eigen::Vector3d way_out = Eigen::Vector3d::Zero();
   };
 
   // Where the vehicle stood still in the last step, and what held it there
   struct Stand {
     Pose pose;
     std::vector<Contact> contacts;
-    std::vector<int> owners;  // to which obstacle a contact belongs
+    std::vector<int> owners;    // to which obstacles these and others belong
+    std::vector<Touch> inside;  // for the obstacles in which it stands
   };
 
   // Is it still held there? Then it gets nowhere, so there is no need to look
@@ -104,12 +113,36 @@ class CollisionStepper {
   bool AddContacts(const Kinematics& cur, const Kinematics& next,
                    TimeSec dt_sec, std::vector<Contact>* contacts);
 
+  // Finds how the vehicle gets out of everything that it is in
+  void FindWaysOut();
+
+  // Adds the contacts that move it there
+  void AddWaysOut(const Eigen::Vector3d& position, const ContactFinder& finder,
+                  std::vector<Contact>* contacts);
+
+  // Is there nothing else in the way if the vehicle is moved down?
+  bool IsFreeBelow(double depth) const;
+
+  // From now on contacts only stop the vehicle and do not push it out any more.
+  // Returns false if none did.
+  bool StopsToPush(std::vector<Contact>* contacts);
+
+  // Adds those that were found for a neighbor
+  void Take(const std::vector<Contact>& found, Neighbor* neighbor,
+            std::vector<Contact>* contacts);
+
+  // Can a neighbor hold the vehicle in this direction? Not everything can that
+  // is beside something out of which the vehicle just gets.
+  bool IsInTheWay(const Neighbor& neighbor,
+                  const Eigen::Vector3d& normal) const;
+
   // Does it stay outside of everything that it was outside of?
   bool IsWayFree(const Kinematics& cur, const Kinematics& next,
                  TimeSec dt_sec) const;
 
   // Forbids every corner to cross the planes that are between the vehicle and
-  // its neighbors now. This is more than needed but simple.
+  // its neighbors now, or those to which it has to get if it is in something.
+  // This is more than needed but simple.
   std::vector<Contact> FindSimpleContacts(const Kinematics& cur, double range);
 
   void AddTouches(const Kinematics& cur, const Kinematics& next,
@@ -128,11 +161,14 @@ class CollisionStepper {
   Eigen::AlignedBox3d around_;    // the vehicle, and where it can get
   double range_ = 0.0;            // that a point of the vehicle can move
   std::vector<Neighbor*> close_;  // that the vehicle could reach
+  std::vector<WayOut> ways_out_;  // of what it is in, the deepest first
   std::vector<int> owners_;       // to which obstacle a contact belongs
   std::vector<Touch> touches_;
   std::optional<Stand> stand_;
   int solutions_left_ = 0;
+  int steps_out_ = 0;  // while it may still be lifted, as it was in something
   bool was_touching_ = false;  // in the step before
+  bool may_push_ = false;      // the vehicle out of what it is too close to
 };
 
 }  // namespace projectairsim

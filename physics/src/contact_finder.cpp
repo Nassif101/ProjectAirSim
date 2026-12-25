@@ -19,7 +19,6 @@ using Eigen::Vector3d;
 
 constexpr double kInfinity = std::numeric_limits<double>::infinity();
 constexpr double kNeededSkin = 1e-4;  // m, what must be left of the skin
-constexpr double kDeep = 0.05;     // m, only who was put there is so far inside
 constexpr double kFlatEnough = 0.7;  // to stand there, cosine of the slope
 constexpr double kGravity = 9.81;  // m/s^2
 constexpr double kRounding = 1e-6;  // m
@@ -186,15 +185,71 @@ std::vector<Vector3d> FindPlacesOverSide(const ConvexShape& shape,
 
 }  // namespace
 
+std::optional<WayOut> FindWayOut(const ConvexShape& vehicle,
+                                 const ConvexShape& obstacle, bool is_ground,
+                                 bool is_way_down_free) {
+  const auto look = [&](const Vector3d& direction) {
+    const double level = obstacle.FindHighest(direction) + obstacle.radius;
+    return WayOut{direction, level,
+                  level + vehicle.radius - vehicle.FindLowest(direction)};
+  };
+  std::optional<WayOut> best;
+  for (const auto& face : obstacle.faces) {
+    if (is_ground && face.normal.dot(kUp) < 0.1) continue;
+    const WayOut way = look(face.normal);
+    if (!best || way.depth < best->depth) best = way;
+  }
+  if (is_ground) return best;
+
+  // It may be shorter to where a side of the vehicle has passed the obstacle.
+  // But if that is a brick of a wall, this way leads into the next one. So it
+  // has to be a lot shorter.
+  std::optional<WayOut> best_own;
+  const bool is_flat = obstacle.faces.size() == 2;
+  for (const auto& face : vehicle.faces) {
+    // Where a triangle ends, the next one of the same wall often begins. So
+    // there is no way out along it.
+    constexpr double kAlong = 0.3;
+    if (is_flat && std::abs(face.normal.dot(best->direction)) < kAlong)
+      continue;
+    const WayOut way = look(-face.normal);
+    if (!best_own || way.depth < best_own->depth) best_own = way;
+  }
+  if (best_own &&
+      (!best || best->depth > kDeep || best_own->depth < 0.5 * best->depth)) {
+    best = best_own;
+  }
+  if (!best) return std::nullopt;
+
+  const bool leads_down = best->direction.dot(kUp) < -kFlatEnough;
+  if (best->depth > kDeep || (leads_down && !is_way_down_free)) {
+    // Somebody put it there. But if it looks out at the top it stands there
+    const auto* top = FindTop(obstacle, vehicle, 0.0);
+    if (!top) return std::nullopt;
+    return look(top->normal);
+  }
+  if (is_flat || leads_down) {
+    // A floor can be so thin that the way down is shorter, and a triangle does
+    // not even tell what is up. Whoever is well over it belongs there.
+    if (const auto* top = FindTop(obstacle, vehicle, 0.2))
+      return look(top->normal);
+  }
+  return best;
+}
+
 ContactFinder::ContactFinder(const ConvexShape& vehicle, const Affine3d& motion,
-                             const Vector3d& center, double range,
-                             TimeSec dt_sec, bool was_still)
+                             const Vector3d& center, const Vector3d& speed,
+                             const Vector3d& spin, double range, TimeSec dt_sec,
+                             bool gets_out)
     : start_(vehicle),
       motion_(motion),
       center_(center),
+      speed_(speed),
+      spin_(spin),
       range_(range),
+      dt_sec_(dt_sec),
+      gets_out_(gets_out),
       max_sag_(std::max(0.5 * kSkin, 2.0 * kGravity * dt_sec * dt_sec)),
-      was_still_(was_still),
       end_(GetMoment(1.0)) {
   for (int i = 0; i < 3; ++i) {
     const float size = std::abs(static_cast<float>(center[i]));
@@ -221,13 +276,25 @@ Vector3d ContactFinder::GetWay(const Moment& moment,
   return (1.0 - moment.part) * (motion_ * start - start);
 }
 
+double ContactFinder::GetSlip(const Vector3d& place,
+                              const Vector3d& normal) const {
+  const Vector3d speed = speed_ + spin_.cross(place - center_);
+  return (speed - normal.dot(speed) * normal).norm() * dt_sec_;
+}
+
 bool ContactFinder::FindHit(const ConvexShape& obstacle,
                             const Separation& at_start, bool is_held,
                             Hit* hit) const {
   constexpr int kMaxRounds = 50;
   constexpr double kClose = 1e-7;  // m
   const double radii = start_.radius + obstacle.radius;
-  const double needed = std::min(radii + kNeededSkin, at_start.gap - 1e-9);
+  // Whoever is even closer, because it just got out of something, must be able
+  // to turn there too. So it may use up a half of what is left.
+  constexpr double kLeast = 1e-6;  // m
+  const double room_at_start = at_start.gap - radii;
+  const double needed =
+      radii + std::min({kNeededSkin, std::max(0.5 * room_at_start, kLeast),
+                        room_at_start - 1e-9});
   const std::vector<Vector3d>& ends = end_.vehicle.points;
   *hit = Hit();
   hit->normal = at_start.normal;
@@ -250,7 +317,8 @@ bool ContactFinder::FindHit(const ConvexShape& obstacle,
       until = std::min(until, (height - needed) / (height - height_at_end));
     }
     if (until >= 1.0) {
-      const double enough = radii + kSkin + kTouching + GetGrain(hit->normal);
+      const double enough =
+          radii + kSkin + kTouching + 2.0 * GetGrain(hit->normal);
       if (is_held || lowest >= enough) return false;
       break;
     }
@@ -283,6 +351,28 @@ bool ContactFinder::FindHit(const ConvexShape& obstacle,
   hit->skin = is_edge ? kEdgeSkin : kSkin;
   const double level = obstacle.FindHighest(hit->normal) + radii;
   const double room = start_.FindLowest(hit->normal) - level;
+  constexpr double kHardlyMoves = 0.005;  // m/s
+  const double slip = GetSlip(hit->nearest, hit->normal);
+  const bool slides = slip > kHardlyMoves * dt_sec_;
+  bool is_side = !is_edge;
+  if (is_edge && !slides) {
+    // Whoever stands on a side must not fall into its skin when it looks like
+    // an edge for one step
+    constexpr double kAlmostSameDirection = 1.0 - 1e-5;
+    for (const auto& face : obstacle.faces)
+      is_side = is_side || face.normal.dot(hit->normal) > kAlmostSameDirection;
+  }
+  if (is_side) {
+    // Every lift gives the vehicle energy. Whoever rolls over the edge of a
+    // side touches the edge in one step and the side in the next. If the
+    // thicker skin of the side lifted it then, it would rock for ever. So only
+    // whoever slides is lifted, by less than what friction takes from it.
+    constexpr double kSlope = 0.1;
+    const double lift = gets_out_ ? kSkin : kSlope * slip / kRecovery;
+    hit->skin = std::clamp(room + kAllowedDepth + lift, kEdgeSkin, kSkin);
+  }
+  // Rounding must not use up what is left of it
+  hit->skin += GetGrain(hit->normal);
   const double closer = room + level - end_.vehicle.FindLowest(hit->normal);
   const bool is_slow = closer <= max_sag_;
   if (!is_through) {
@@ -290,8 +380,8 @@ bool ContactFinder::FindHit(const ConvexShape& obstacle,
     // corner would count before that, it would be in the way like a stone. And
     // an edge that comes close fast can still pass by. But whoever stands on
     // edges must feel them all the time.
-    const double touching = is_edge && !was_still_ ? hit->skin - kAllowedDepth
-                                                   : hit->skin + kTouching;
+    const double touching =
+        is_edge && slides ? hit->skin - kAllowedDepth : hit->skin + kTouching;
     if (gap >= touching + GetGrain(hit->normal) || (is_edge && !is_slow))
       return false;
   }
@@ -333,51 +423,14 @@ void ContactFinder::AddContacts(const ConvexShape& obstacle, const Hit& hit,
   }
 }
 
-void ContactFinder::AddContactsInside(const ConvexShape& obstacle,
-                                      bool is_ground,
-                                      std::vector<Contact>* contacts) const {
-  const double radii = start_.radius + obstacle.radius;
-  const ConvexShape::Face *side = nullptr, *own_side = nullptr;
-  double best_room = -kInfinity;
-  for (const auto& face : obstacle.faces) {
-    if (is_ground && face.normal.dot(kUp) < 0.1) continue;
-    const double room =
-        start_.FindLowest(face.normal) - obstacle.FindHighest(face.normal);
-    if (room <= best_room) continue;
-    best_room = room;
-    side = &face;
-  }
-  if (!is_ground) {
-    for (const auto& face : start_.faces) {
-      const double room =
-          start_.FindLowest(-face.normal) - obstacle.FindHighest(-face.normal);
-      // The sides of the obstacle have the most contacts
-      if (room <= best_room + 0.05 * kSkin) continue;
-      best_room = room;
-      own_side = &face;
-    }
-    const bool is_flat = obstacle.faces.size() == 2;
-    const double upwards = own_side ? -own_side->normal.dot(kUp)
-                           : side   ? side->normal.dot(kUp)
-                                    : 0.0;
-    if (best_room < radii - kDeep) {
-      // Somebody put it there. But if it looks out at the top it stands there
-      side = FindTop(obstacle, start_, 0.0);
-      own_side = nullptr;
-    } else if (is_flat || upwards < -kFlatEnough) {
-      // A floor can be so thin that the way down is shorter, and a triangle
-      // does not even tell what is up. Whoever is well over it belongs there.
-      if (const auto* top = FindTop(obstacle, start_, 0.2)) {
-        side = top;
-        own_side = nullptr;
-      }
-    }
-  }
+void ContactFinder::AddContactsOnWayOut(const ConvexShape& obstacle,
+                                        const Vector3d& direction,
+                                        std::vector<Contact>* contacts) const {
   const Moment moment{0.0, start_, Affine3d::Identity()};
-  if (own_side) {
-    AddContactsAtOwnSide(obstacle, *own_side, kSkin, moment, contacts);
-  } else if (side) {
+  if (const auto* side = FindSide(obstacle, direction)) {
     AddContactsAtSide(obstacle, *side, kSkin, moment, contacts);
+  } else if (const auto* own_side = FindSide(start_, -direction)) {
+    AddContactsAtOwnSide(obstacle, *own_side, kSkin, moment, contacts);
   }
 }
 

@@ -88,9 +88,6 @@ bool RobotContacts::Step(const BasePhysicsBody& body, const Kinematics& cur,
 }
 
 void RobotContacts::Report(const Vector3& position, Robot* robot) {
-  // It may leave an obstacle for a moment when it bounces or lands
-  constexpr TimeNano kSameTouch = 200000000;  // ns
-
   const TimeNano now = SimClock::Get()->NowSimNanos();
   for (const auto& touch : stepper_.GetTouches()) {
     const bool is_known = touched_.count(touch.obstacle) > 0;
@@ -100,11 +97,23 @@ void RobotContacts::Report(const Vector3& position, Robot* robot) {
         true, touch.normal.cast<float>(), touch.place.cast<float>(), position,
         0.0f, now, obstacles_->GetName(touch.obstacle), -1));
   }
+  // Whoever lies on several obstacles still touches those that carry nothing at
+  // the moment
+  for (int obstacle : stepper_.GetContactOwners()) {
+    const auto known = touched_.find(obstacle);
+    if (known != touched_.end()) known->second = now;
+  }
 
+  // It may leave an obstacle for a moment when it bounces or lands. But when
+  // somebody has put it somewhere else, it has left everything that it does not
+  // touch there.
+  constexpr TimeNano kSameTouch = 200000000;  // ns
+  const TimeNano longest = was_moved_ ? 0 : kSameTouch;
+  was_moved_ = false;
   if (touched_.empty()) return;
   for (auto touched = touched_.begin(); touched != touched_.end();) {
-    touched = now - touched->second > kSameTouch ? touched_.erase(touched)
-                                                 : std::next(touched);
+    touched = now - touched->second > longest ? touched_.erase(touched)
+                                              : std::next(touched);
   }
   if (touched_.empty()) robot->SetHasCollided(false);
 }

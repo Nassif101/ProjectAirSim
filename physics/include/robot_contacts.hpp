@@ -48,7 +48,10 @@ class RobotContacts {
             Kinematics* next);
 
   // To be called when somebody else has moved the robot
-  void Forget() { stepper_.Forget(); }
+  void Forget() {
+    stepper_.Forget();
+    was_moved_ = true;
+  }
 
   // Tells the robot when it begins to touch an obstacle and when nothing
   // touches it any more
@@ -58,6 +61,7 @@ class RobotContacts {
   const Obstacles* obstacles_ = nullptr;
   CollisionStepper stepper_;
   std::map<int, TimeNano> touched_;  // which obstacles, and when the last time
+  bool was_moved_ = false;           // by somebody else since the last report
 };
 
 }  // namespace projectairsim

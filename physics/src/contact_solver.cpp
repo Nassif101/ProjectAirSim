@@ -18,7 +18,6 @@ using Vector2 = Eigen::Vector2d;
 using Vector = Eigen::Vector3d;
 
 constexpr double kBounceSpeed = 0.3;    // m/s, slower hits do not bounce
-constexpr double kRecovery = 0.2;       // of the depth beyond that, per step
 constexpr double kMaxRecoverySpeed = 1.0;  // m/s
 constexpr double kStill = 1e-5;            // m/s
 constexpr double kCreeping = 1e-4;         // m/s
@@ -348,7 +347,9 @@ Motion SolvePushes(const Motion& free, double friction,
       fastest = speed_in;
       worst = i;
     }
-    if (worst == holds->size()) break;
+    // Those that contradict each other would go on like this for ever
+    constexpr size_t kMany = 32;
+    if (worst == holds->size() || chosen.size() >= kMany) break;
     choose(worst);
   }
   for (Hold& hold : *holds) {
@@ -360,14 +361,15 @@ Motion SolvePushes(const Motion& free, double friction,
 }
 
 // Finds the motion that takes the body out of everything at the speeds that the
-// holds ask for. Obstacles on two sides can ask for the opposite, so nothing is
-// quite hard here, and it goes where they press the least.
+// holds ask for. Obstacles on two sides can ask for the opposite. So these are
+// only wishes, and it goes where they press the least. But those without a wish
+// are hard limits.
 Motion FindWayOut(std::vector<Hold>* holds) {
   constexpr double kSoftness = 1e-3;
   for (auto& hold : *holds) {
     hold.press = hold.lift = 0.0;
     hold.rub.setZero();
-    hold.Begin(0.0, kSoftness);
+    hold.Begin(0.0, hold.goal > 0.0 ? kSoftness : kGive);
   }
   Motion motion = Motion::Zero();
   SolveWithFixedLifts(Motion::Zero(), holds, &motion);
@@ -486,15 +488,20 @@ bool SolveContacts(const Kinematics& cur, float mass_inv,
     (*contacts)[i].impulse = holds[i].Impulse();
 
   // Step 3 - Where the body is still too deep inside, move it out without
-  // giving it any speed
-  std::vector<Hold> deep;
+  // giving it any speed. This must not take it in anywhere else.
+  std::vector<Hold> deep, limits;
   for (size_t i = 0; i < holds.size(); ++i) {
     const double gap = (*contacts)[i].gap;
-    const double depth = -gap - holds[i].SpeedOut(way) * dt - kAllowedDepth;
+    const double gap_at_end = gap + holds[i].SpeedOut(way) * dt;
+    const double depth = -gap_at_end - kAllowedDepth;
+    Hold hold = holds[i];
+    hold.obstacle_out = 0.0;
     if (gap < 0.0 && depth > kTooDeep) {
-      deep.push_back(holds[i]);
-      deep.back().goal = std::min(kRecovery * depth / dt, kMaxRecoverySpeed);
-      deep.back().obstacle_out = 0.0;
+      hold.goal = std::min(kRecovery * depth / dt, kMaxRecoverySpeed);
+      deep.push_back(hold);
+    } else {
+      hold.goal = -std::max(gap_at_end, 0.0) / dt;
+      limits.push_back(hold);
     }
   }
   if (!in_the_way && deep.empty()) return false;
@@ -503,10 +510,13 @@ bool SolveContacts(const Kinematics& cur, float mass_inv,
   };
   Motion recovery = Motion::Zero();
   if (!deep.empty()) {
+    deep.insert(deep.end(), limits.begin(), limits.end());
     recovery = FindWayOut(&deep);
     // Obstacles on two sides can ask for a huge jump together
     const double fastest = get_fastest(recovery);
     if (fastest > kMaxRecoverySpeed) recovery *= kMaxRecoverySpeed / fastest;
+    // Between two of them it must not creep for ever
+    if (fastest < kStill) recovery.setZero();
   }
 
   // Step 4 - Take the step

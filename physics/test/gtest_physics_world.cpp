@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #include "core_sim/actor.hpp"
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/clock.hpp"
+#include "core_sim/environment.hpp"
 #include "core_sim/simulator.hpp"
 #include "ground_collision_host.hpp"
 #include "gtest/gtest.h"
@@ -275,6 +277,72 @@ TEST_F(RobotAmongObstacles, TellsWhenNothingTouchesItAnyMore) {
   ASSERT_EQ(events.size(), 2);
   EXPECT_EQ(events[0]["object_name"], "Box");
   EXPECT_EQ(events[1]["object_name"], "Floor");
+}
+
+TEST_F(RobotAmongObstacles, TellsANewTouchAfterAScriptHasMovedIt) {
+  world_.GetObstacles().Add("Floor", Box({-9, -9, 0}, {9, 9, 1}));
+  ASSERT_TRUE(world_.SetRobotBody("Drone1",
+                                  Box({-0.2, -0.2, -0.05}, {0.2, 0.2, 0.05})));
+  Put({0, 0, -0.2f});
+  Fly(1.0);
+  EXPECT_EQ(robot_->DrainStepEvents().size(), 1);
+
+  // It takes only 0.1 s until it lies there again
+  Put({0, 0, -0.1f});
+  Fly(0.03);
+  EXPECT_FALSE(robot_->GetCollisionInfo().has_collided);
+  Fly(1.0);
+  EXPECT_TRUE(robot_->GetCollisionInfo().has_collided);
+  EXPECT_EQ(robot_->DrainStepEvents().size(), 1);
+
+  // A script that puts it on the floor again and again does not end the touch
+  for (int i = 0; i < 100; ++i) {
+    auto kinematics = robot_->GetKinematics();
+    kinematics.pose.position.x() += 0.01f;
+    robot_->UpdateKinematics(kinematics);
+    Fly(0.006);
+  }
+  EXPECT_TRUE(robot_->GetCollisionInfo().has_collided);
+  EXPECT_EQ(robot_->DrainStepEvents().size(), 0);
+}
+
+TEST_F(RobotAmongObstacles, TellsNothingNewWhileItLiesOnSeveralThings) {
+  for (double x : {-9.0, 0.0})
+    for (double y : {-9.0, 0.0})
+      world_.GetObstacles().Add("Plate", Box({x, y, 0}, {x + 9, y + 9, 1}));
+  ASSERT_TRUE(world_.SetRobotBody("Drone1",
+                                  Box({-0.2, -0.2, -0.05}, {0.2, 0.2, 0.05})));
+  Put({0, 0, -0.1f});
+  Fly(1.0);
+  robot_->DrainStepEvents();
+
+  // A light wind from all sides moves its weight from one plate to the other
+  for (int i = 0; i < 3000; ++i) {
+    const float time = 0.003f * i;
+    projectairsim::Environment::wind_velocity = {2 * std::cos(0.7f * time),
+                                                 2 * std::sin(1.1f * time), 0};
+    robot_->UpdateEnvironment(3000000);
+    world_.SetWrenchesOnPhysicsBodies();
+    Fly(0.003);
+  }
+  projectairsim::Environment::wind_velocity = projectairsim::Vector3::Zero();
+  EXPECT_NEAR(robot_->GetKinematics().pose.position.x(), 0.0f, 1e-3f);
+  EXPECT_EQ(robot_->DrainStepEvents().size(), 0);
+}
+
+// It stays inside, because something deep in an obstacle can go where it wants
+TEST_F(RobotAmongObstacles, TellsOnceThatItIsInSomething) {
+  world_.GetObstacles().Add("Floor", Box({-9, -9, 0}, {9, 9, 1}));
+  world_.GetObstacles().Add("Crate", Box({-2, -2, -2}, {2, 2, 0}));
+  ASSERT_TRUE(world_.SetRobotBody("Drone1",
+                                  Box({-0.2, -0.2, -0.05}, {0.2, 0.2, 0.05})));
+  Put({0, 0, -0.2f});
+  Fly(3.0);
+  EXPECT_NEAR(Height(), 0.051, 1e-3);
+  std::multiset<std::string> names;
+  for (const auto& event : robot_->DrainStepEvents())
+    names.insert(event["object_name"].get<std::string>());
+  EXPECT_EQ(names, (std::multiset<std::string>{"Crate", "Floor"}));
 }
 
 TEST_F(RobotAmongObstacles, HasTheSizeOfItsBodyIfNobodyTellsItsShape) {

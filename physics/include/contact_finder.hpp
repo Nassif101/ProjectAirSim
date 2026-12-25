@@ -5,6 +5,7 @@
 #define PHYSICS_INCLUDE_CONTACT_FINDER_HPP_
 
 #include <Eigen/Geometry>
+#include <optional>
 #include <vector>
 
 #include "contact_solver.hpp"
@@ -21,6 +22,25 @@ constexpr double kSkin = 1e-3;  // m
 // Around edges and corners it is thinner. So whoever glides over a floor does
 // not touch the edges of the tiles or triangles that it consists of.
 constexpr double kEdgeSkin = 5e-4;  // m
+
+// Nobody gets this far into an obstacle by itself. Whoever is there was put
+// there.
+constexpr double kDeep = 0.05;  // m
+
+// How a vehicle gets out of an obstacle that it is in
+struct WayOut {
+  Eigen::Vector3d direction;
+  double level;  // how far the obstacle reaches in this direction
+  double depth;  // how far it is to there
+};
+
+// The ground lifts everybody, and other obstacles push the shortest way out.
+// But whoever was put deep into one of them may leave it in any direction, and
+// so may whoever could only get out downwards where the way down is not free.
+// There is no result for them.
+std::optional<WayOut> FindWayOut(const ConvexShape& vehicle,
+                                 const ConvexShape& obstacle, bool is_ground,
+                                 bool is_way_down_free);
 
 // Finds where a vehicle touches obstacles during a step. All its points go
 // straight from their places at the start to those at the end.
@@ -39,12 +59,14 @@ class ContactFinder {
   };
 
   // `motion` takes the vehicle from the start to the end. `center` is its
-  // centre of gravity at the start. Whatever happens to it, no point of it can
-  // move farther than `range` in this step. `was_still` tells that it had no
-  // speed at the start.
+  // centre of gravity, and `speed` and `spin` are how it moves there at the
+  // start, all seen from the world. Whatever happens to it, no point of it can
+  // move farther than `range` in this step. Whoever `gets_out` of something
+  // may be lifted to the usual height over a side even if it stands.
   ContactFinder(const ConvexShape& vehicle, const Eigen::Affine3d& motion,
-                const Eigen::Vector3d& center, double range, TimeSec dt_sec,
-                bool was_still = false);
+                const Eigen::Vector3d& center, const Eigen::Vector3d& speed,
+                const Eigen::Vector3d& spin, double range, TimeSec dt_sec,
+                bool gets_out);
 
   // Does the vehicle get into the skin of the obstacle? A vehicle that already
   // `is_held` by contacts there may stay in it, but not go through it.
@@ -56,11 +78,12 @@ class ContactFinder {
   void AddContacts(const ConvexShape& obstacle, const Hit& hit,
                    std::vector<Contact>* contacts) const;
 
-  // Adds the contacts that move a vehicle out of an obstacle. The ground lifts
-  // everybody, and other obstacles push the shortest way out. But whoever was
-  // put deep into one of them may leave it in any direction.
-  void AddContactsInside(const ConvexShape& obstacle, bool is_ground,
-                         std::vector<Contact>* contacts) const;
+  // Adds the contacts that move the vehicle in this direction until it is out
+  // of an obstacle that it is in. There are none if neither of the two has a
+  // side there.
+  void AddContactsOnWayOut(const ConvexShape& obstacle,
+                           const Eigen::Vector3d& direction,
+                           std::vector<Contact>* contacts) const;
 
  private:
   // The vehicle after a part of the step
@@ -74,6 +97,11 @@ class ContactFinder {
   // How far a point gets from there until the end of the step
   Eigen::Vector3d GetWay(const Moment& moment,
                          const Eigen::Vector3d& place) const;
+
+  // How far this place of the vehicle slides along a surface in this step.
+  // That is nothing if the vehicle stands there or rolls over it.
+  double GetSlip(const Eigen::Vector3d& place,
+                 const Eigen::Vector3d& normal) const;
 
   // Adds the contacts at a side of the obstacle or at one of the vehicle
   void AddContactsAtSide(const ConvexShape& obstacle,
@@ -100,9 +128,11 @@ class ContactFinder {
   const ConvexShape& start_;
   const Eigen::Affine3d motion_;
   const Eigen::Vector3d center_;
+  const Eigen::Vector3d speed_, spin_;  // at the start
   const double range_;
+  const TimeSec dt_sec_;
+  const bool gets_out_;
   const double max_sag_;  // so far gravity bends the skin in a step
-  const bool was_still_;
   Eigen::Vector3d grain_;
   Moment end_;
 };

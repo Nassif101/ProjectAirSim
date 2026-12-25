@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <random>
 #include <vector>
 
@@ -462,6 +463,43 @@ TEST_F(ContactSolver, FrictionDoesNotKeepItInAGroove) {
               3e-6);
 }
 
+TEST_F(ContactSolver, GetsOutOfOneThingWithoutGettingIntoAnother) {
+  std::vector<projectairsim::Contact> contacts(2);
+  contacts[0].normal = Vector(1, 0, 1).normalized();
+  contacts[1].normal = Vector(-1, 0, 0);  // a wall
+  const double way = std::sqrt(2.0) * 0.2 * (0.005 - 3e-4);
+  for (double gap : {0.0, 2e-4, -2e-4}) {
+    SCOPED_TRACE(gap);
+    Place(Vector::Zero(), Rotation::Identity(), Vector::Zero(), Vector::Zero());
+    contacts[0].gap = -0.005;
+    contacts[1].gap = gap;
+    auto next = Free(Vector::Zero());
+    Solve(&contacts, &next);
+    const double room = std::max(gap, 0.0);
+    EXPECT_NEAR(next.pose.position.x(), room, 1e-6);
+    EXPECT_NEAR(next.pose.position.z(), way - room, 3e-6) << "Goes up instead";
+  }
+}
+
+// It would never come to rest between them
+TEST_F(ContactSolver, DoesNotCreepWhereItIsPushedFromBothSides) {
+  std::vector<projectairsim::Contact> contacts(2);
+  contacts[0].normal = Vector(1, 0, 0);
+  contacts[1].normal = Vector(-1, 0, 0);
+  for (double more : {0.0, 1e-7, 1e-3}) {
+    SCOPED_TRACE(more);
+    Place(Vector::Zero(), Rotation::Identity(), Vector::Zero(), Vector::Zero());
+    contacts[0].gap = -0.005 - more;
+    contacts[1].gap = -0.005;
+    auto next = Free(Vector::Zero());
+    Solve(&contacts, &next);
+    if (more < 1e-6)
+      EXPECT_EQ(next.pose.position, state_.pose.position);
+    else
+      EXPECT_NEAR(next.pose.position.x(), 0.5 * 0.2 * more, 1e-6);
+  }
+}
+
 // What is left of the depth could add up when a body is pushed again and again
 TEST_F(ContactSolver, GetsOutGentlyWhereItDoesNotFit) {
   std::mt19937 random(3);
@@ -652,4 +690,26 @@ TEST_F(ContactSolver, StandsOnHundredsOfPlacesAsOnFour) {
       EXPECT_NEAR(Speed(results[1]).z(), -2.0 * restitution, 0.07);
     }
   }
+}
+
+// It cannot do what all of them want, and must not try for long
+TEST_F(ContactSolver, GivesUpWhereThingsCloseInFromAllSides) {
+  std::mt19937 random(5);
+  std::normal_distribution<double> any;
+  std::vector<projectairsim::Contact> contacts(1000);
+  for (auto& contact : contacts) {
+    const double x = any(random), y = any(random);
+    contact.normal = Vector(x, y, any(random)).normalized();
+    contact.arm = -0.2 * contact.normal;
+    contact.velocity = 0.5 * contact.normal;
+  }
+  surface_.friction = 0.5f;
+  Place(Vector::Zero(), Rotation::Identity(), Vector::Zero(), Vector::Zero());
+  const std::clock_t start = std::clock();
+  for (int i = 0; i < 20; ++i) {
+    auto next = Free(Weight());
+    EXPECT_TRUE(Solve(&contacts, &next));
+    EXPECT_LT(next.twist.linear.norm(), 1.0f);
+  }
+  EXPECT_LT(static_cast<double>(std::clock() - start) / CLOCKS_PER_SEC, 1.0);
 }
