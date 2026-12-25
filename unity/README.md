@@ -58,6 +58,24 @@ unity run unity/BlocksUnity -- \
 
 The app is written to `unity/BlocksUnity/Build`.
 
+## Several apps at the same time
+
+Each app needs its own two ports, which it takes from the command line as the
+Unreal version does. The usual ones are 8989 and 8990:
+
+```bash
+# macOS
+open -n Blocks.app --args -topicsport=9100 -servicesport=9101 -logFile ~/second.log
+```
+
+```python
+client = ProjectAirSimClient(port_topics=9100, port_services=9101)
+```
+
+If a port is already in use, the app writes this into its log and closes. Two
+apps without `-logFile` overwrite each other's log. Drones that fly with PX4 or
+ArduPilot need ports of their own too, in their robot files.
+
 ## Contents
 
 - `BlocksUnity/`: Unity example project, scenes, assets, and C# host code.

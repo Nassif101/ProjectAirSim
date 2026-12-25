@@ -3,6 +3,9 @@
 
 // MIT License. All rights reserved.
 
+using System;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -31,8 +34,19 @@ namespace UnityProjectAirSim
 
         void Awake()
         {
-            int topicsPort = LoadTopicsPort();
-            int servicesPort = LoadServicesPort();
+            int topicsPort, servicesPort;
+            try
+            {
+                topicsPort = ReadPort("topicsport", 8989);
+                servicesPort = ReadPort("servicesport", 8990);
+                CheckPortsAreFree(topicsPort, servicesPort);
+            }
+            catch (ArgumentException e)
+            {
+                Debug.LogError(e.Message);
+                Application.Quit(1);
+                return;
+            }
 
             // Load simulator and coresim scene
             PInvokeWrapper.LoadServer(topicsPort, servicesPort);
@@ -77,20 +91,44 @@ namespace UnityProjectAirSim
 
         void Update() { }
 
-        int LoadTopicsPort()
+        // From the command line, as in the Unreal version: -topicsport=8989
+        private static int ReadPort(string name, int usualPort)
         {
-            var topicsPort = 8989;
-            // TODO: read command line arg topicsport
-
-            return topicsPort;
+            var start = $"-{name}";
+            var args = Environment.GetCommandLineArgs();
+            for (int i = 1; i < args.Length; ++i)
+            {
+                if (!args[i].StartsWith(start, StringComparison.OrdinalIgnoreCase)) continue;
+                var value = args[i].Substring(start.Length).TrimStart('=');
+                if (value.Length == 0 && i + 1 < args.Length) value = args[i + 1];
+                if (int.TryParse(value, out var port) && port > 0 && port < 65536) return port;
+                throw new ArgumentException($"\"{value}\" is not a port for {start}.");
+            }
+            return usualPort;
         }
 
-        int LoadServicesPort()
+        // The simulator would stop the whole app without saying why
+        private static void CheckPortsAreFree(int topicsPort, int servicesPort)
         {
-            var servicesPort = 8990;
-            // TODO: read command line arg servicesport
-
-            return servicesPort;
+            if (topicsPort == servicesPort)
+            {
+                throw new ArgumentException("-topicsport and -servicesport must be different.");
+            }
+            foreach (var port in new[] { topicsPort, servicesPort })
+            {
+                var listener = new TcpListener(IPAddress.Any, port);
+                try
+                {
+                    listener.Start();
+                }
+                catch (SocketException)
+                {
+                    throw new ArgumentException(
+                        $"Port {port} is already in use, maybe by another simulator. Choose " +
+                        "others with -topicsport=<number> and -servicesport=<number>.");
+                }
+                listener.Stop();
+            }
         }
 
         public void LoadUnityScene()
