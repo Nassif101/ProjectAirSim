@@ -359,6 +359,21 @@ Motion SolvePushes(const Motion& free, double friction,
   return motion;
 }
 
+// Finds the motion that takes the body out of everything at the speeds that the
+// holds ask for. Obstacles on two sides can ask for the opposite, so nothing is
+// quite hard here, and it goes where they press the least.
+Motion FindWayOut(std::vector<Hold>* holds) {
+  constexpr double kSoftness = 1e-3;
+  for (auto& hold : *holds) {
+    hold.press = hold.lift = 0.0;
+    hold.rub.setZero();
+    hold.Begin(0.0, kSoftness);
+  }
+  Motion motion = Motion::Zero();
+  SolveWithFixedLifts(Motion::Zero(), holds, &motion);
+  return motion;
+}
+
 // Where the body hits something fast, it does not just stop. The obstacle also
 // gives back a part of the push. `way` has taken the body to the places that it
 // reaches in this step. Returns how it moves after that, and `holds` gets all
@@ -488,7 +503,7 @@ bool SolveContacts(const Kinematics& cur, float mass_inv,
   };
   Motion recovery = Motion::Zero();
   if (!deep.empty()) {
-    recovery = SolvePushes(Motion::Zero(), 0.0, &deep);
+    recovery = FindWayOut(&deep);
     // Obstacles on two sides can ask for a huge jump together
     const double fastest = get_fastest(recovery);
     if (fastest > kMaxRecoverySpeed) recovery *= kMaxRecoverySpeed / fastest;

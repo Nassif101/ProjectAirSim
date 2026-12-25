@@ -435,6 +435,29 @@ TEST_F(ContactSolver, GetsOutBitByBit) {
   EXPECT_NEAR(Gap(), 0.003 - get_next(0.002), 1e-6) << "Leaves already";
 }
 
+TEST_F(ContactSolver, GetsOutTheSameWayWhileItSlides) {
+  SetSize({0.2, 0.2, 0.05});
+  surface_.friction = 0.5f;
+  for (double speed : {0.0, 5.0}) {
+    Place({0, 0, -0.045}, Rotation::Identity(), {speed, 0, 0}, Vector::Zero());
+    Fly(kStep, Weight());
+    EXPECT_NEAR(-Gap(), 0.005 - 0.2 * (0.005 - 3e-4), 3e-6) << speed;
+  }
+}
+
+TEST_F(ContactSolver, FrictionDoesNotKeepItInAGroove) {
+  surface_.friction = 1.0f;
+  Place(Vector::Zero(), Rotation::Identity(), Vector::Zero(), Vector::Zero());
+  std::vector<projectairsim::Contact> contacts(2);
+  contacts[0].normal = Vector(1, 0, 1).normalized();
+  contacts[1].normal = Vector(-1, 0, 1).normalized();
+  contacts[0].gap = contacts[1].gap = -0.005;
+  auto next = Free(Vector::Zero());
+  Solve(&contacts, &next);
+  EXPECT_NEAR(next.pose.position.z(), std::sqrt(2.0) * 0.2 * (0.005 - 3e-4),
+              3e-6);
+}
+
 // What is left of the depth could add up when a body is pushed again and again
 TEST_F(ContactSolver, GetsOutGentlyWhereItDoesNotFit) {
   std::mt19937 random(3);
