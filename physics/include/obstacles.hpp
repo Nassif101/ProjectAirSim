@@ -5,6 +5,7 @@
 #define PHYSICS_INCLUDE_OBSTACLES_HPP_
 
 #include <Eigen/Geometry>
+#include <array>
 #include <atomic>
 #include <map>
 #include <memory>
@@ -20,13 +21,26 @@ namespace microsoft {
 namespace projectairsim {
 
 // A part of an obstacle that has no dents
-struct ObstaclePiece {
+class ObstaclePiece {
+ public:
+  ObstaclePiece(int obstacle, bool is_ground, ConvexShape shape);
+  // A triangle. A fine mesh has thousands of them around a vehicle, and few of
+  // them matter. So this makes their shapes when somebody asks for them.
+  ObstaclePiece(int obstacle, bool is_ground, int part,
+                const std::array<Eigen::Vector3d, 3>& corners);
+
+  const ConvexShape& GetShape() const;
+
   int obstacle;  // its number
-  int part;      // which triangle of its mesh or its heights, 0 if it has none
-  ConvexShape shape;
   // So large that nobody gets in from the side, or made of heights. It lifts
   // whoever is inside.
   bool is_ground;
+  int part = 0;             // which triangle of its mesh or its heights
+  Eigen::AlignedBox3d box;  // around it
+
+ private:
+  std::array<Eigen::Vector3d, 3> corners_;
+  mutable ConvexShape shape_;  // has no points before somebody asks for it
 };
 
 // The surface of the ground: heights on a grid. The four corners of a cell make

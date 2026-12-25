@@ -37,13 +37,6 @@ double GetReach(const ConvexShape& shape) {
   return reach;
 }
 
-AlignedBox3d GetBox(const ConvexShape& shape) {
-  AlignedBox3d box;
-  for (const Vector3d& point : shape.points) box.extend(point);
-  const Vector3d radius = Vector3d::Constant(shape.radius);
-  return AlignedBox3d(box.min() - radius, box.max() + radius);
-}
-
 // The part of its angular acceleration that is there because a body that spins
 // turns its own axis
 Vector3 GetTurnFromSpin(const BasePhysicsBody& body, const Kinematics& kin) {
@@ -222,21 +215,20 @@ void CollisionStepper::UpdateNeighbors(const Obstacles& obstacles,
   version_ = version;
   std::map<std::pair<int, int>, Separation> known;
   for (const Neighbor& neighbor : neighbors_) {
+    if (neighbor.separation.normal.isZero(0.0)) continue;  // it never was close
     known.emplace(std::make_pair(neighbor.piece.obstacle, neighbor.piece.part),
                   neighbor.separation);
   }
   neighbors_.clear();
   for (ObstaclePiece& piece : obstacles.Find(region_)) {
     const auto before = known.find({piece.obstacle, piece.part});
-    Neighbor neighbor;
-    neighbor.box = GetBox(piece.shape);
-    neighbor.piece = std::move(piece);
+    neighbors_.push_back({std::move(piece), Separation()});
+    Separation& separation = neighbors_.back().separation;
     if (before == known.end()) {
-      neighbor.separation.normal.setZero();
+      separation.normal.setZero();
     } else {
-      neighbor.separation = before->second;
+      separation = before->second;
     }
-    neighbors_.push_back(std::move(neighbor));
   }
 }
 
@@ -261,14 +253,14 @@ void CollisionStepper::FindClose(const Obstacles& obstacles,
   const double radius = reach_ + range_ + kSkin;
   bool is_placed = false;
   for (Neighbor& neighbor : neighbors_) {
-    if (neighbor.box.squaredExteriorDistance(position) > radius * radius)
+    if (neighbor.piece.box.squaredExteriorDistance(position) > radius * radius)
       continue;
     if (!is_placed)
       MoveShape(shape_, GetRotation(cur.pose), position, &shape_at_start_);
     is_placed = true;
 
     // The direction of the last step often shows already that it is far away
-    const ConvexShape& obstacle = neighbor.piece.shape;
+    const ConvexShape& obstacle = neighbor.piece.GetShape();
     Separation& separation = neighbor.separation;
     const double close = shape_.radius + obstacle.radius + kSkin + range_;
     if (shape_at_start_.FindLowest(separation.normal) -
@@ -305,7 +297,7 @@ bool CollisionStepper::IsWayFree(const Kinematics& cur, const Kinematics& next,
                       [&](const Neighbor* neighbor) {
                         ContactFinder::Hit hit;
                         return neighbor->is_apart &&
-                               finder.FindHit(neighbor->piece.shape,
+                               finder.FindHit(neighbor->piece.GetShape(),
                                               neighbor->separation, true, &hit);
                       });
 }
@@ -335,7 +327,7 @@ bool CollisionStepper::AddContacts(const Kinematics& cur,
   };
 
   for (Neighbor* neighbor : close_) {
-    const ConvexShape& obstacle = neighbor->piece.shape;
+    const ConvexShape& obstacle = neighbor->piece.GetShape();
     if (!neighbor->is_apart) {
       if (neighbor->has_contacts) continue;
       finder.AddContactsInside(obstacle, neighbor->piece.is_ground, &found);
@@ -367,7 +359,7 @@ bool CollisionStepper::AddContacts(const Kinematics& cur,
             : hit.time > earliest && hit.normal.dot(normal) < kSameDirection) {
       continue;
     }
-    finder.AddContacts(candidate.neighbor->piece.shape, hit, &found);
+    finder.AddContacts(candidate.neighbor->piece.GetShape(), hit, &found);
     if (candidate.neighbor->has_contacts) {
       // Those that are there already do not help
       found.erase(
@@ -395,7 +387,7 @@ std::vector<Contact> CollisionStepper::FindSimpleContacts(const Kinematics& cur,
   owners_.clear();
   for (const Neighbor* neighbor : close_) {
     if (!neighbor->is_apart) continue;
-    const ConvexShape& obstacle = neighbor->piece.shape;
+    const ConvexShape& obstacle = neighbor->piece.GetShape();
     const Vector3d& normal = neighbor->separation.normal;
     const double level = obstacle.FindHighest(normal) + obstacle.radius;
     for (const Vector3d& corner : shape_at_start_.points) {

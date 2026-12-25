@@ -94,6 +94,25 @@ ConvexShape TakePartNearby(const ConvexShape& shape, const AlignedBox3d& region,
   return around.contains(box) ? shape : CutShape(shape, around);
 }
 
+// Adds a triangle if it reaches into the region
+void AddTriangle(int obstacle, bool is_ground, int part,
+                 const std::array<Vector3d, 3>& corners,
+                 const AlignedBox3d& region, double huge,
+                 std::vector<ObstaclePiece>* found) {
+  AlignedBox3d box(corners[0]);
+  box.extend(corners[1]).extend(corners[2]);
+  if (!region.intersects(box)) return;
+  if (box.sizes().maxCoeff() <= huge) {
+    found->emplace_back(obstacle, is_ground, part, corners);
+    return;
+  }
+  auto shape = TakePartNearby(MakeTriangle(corners[0], corners[1], corners[2]),
+                              region, huge);
+  if (shape.points.empty()) return;
+  found->emplace_back(obstacle, is_ground, std::move(shape));
+  found->back().part = part;
+}
+
 Eigen::Vector2d GetPlace(const HeightField& field, int x, int y) {
   return field.place + Eigen::Vector2d(x, y).cwiseProduct(field.step);
 }
@@ -107,6 +126,28 @@ std::pair<int, int> FindCells(double low, double high, double step, int count) {
 }
 
 }  // namespace
+
+ObstaclePiece::ObstaclePiece(int obstacle, bool is_ground, ConvexShape shape)
+    : obstacle(obstacle),
+      is_ground(is_ground),
+      box(FindBox(shape)),
+      shape_(std::move(shape)) {}
+
+ObstaclePiece::ObstaclePiece(int obstacle, bool is_ground, int part,
+                             const std::array<Vector3d, 3>& corners)
+    : obstacle(obstacle),
+      is_ground(is_ground),
+      part(part),
+      box(corners[0]),
+      corners_(corners) {
+  box.extend(corners[1]).extend(corners[2]);
+}
+
+const ConvexShape& ObstaclePiece::GetShape() const {
+  if (shape_.points.empty())
+    shape_ = MakeTriangle(corners_[0], corners_[1], corners_[2]);
+  return shape_;
+}
 
 int Obstacles::Add(const std::string& name, const std::vector<Vector3d>& points,
                    double radius, const Eigen::Affine3d& place) {
@@ -311,7 +352,7 @@ std::vector<ObstaclePiece> Obstacles::FindPieces(const AlignedBox3d& region,
                 obstacle.place.translation(), &shape);
       shape = TakePartNearby(shape, region, huge);
       if (!shape.points.empty())
-        found.push_back({number, 0, std::move(shape), obstacle.is_ground});
+        found.emplace_back(number, obstacle.is_ground, std::move(shape));
     }
   }
   return found;
@@ -329,14 +370,14 @@ bool Obstacles::FindGround(const Vector3d& place, Ground* ground) const {
 
   ground->depth = kDeepest;
   for (const auto& piece : pieces) {
-    if (piece.shape.radius == 0.0) {
-      for (const auto& side : piece.shape.faces) {
-        const Vector3d& corner =
-            piece.shape.points[piece.shape.corners[side.first]];
+    const ConvexShape& shape = piece.GetShape();
+    if (shape.radius == 0.0) {
+      for (const auto& side : shape.faces) {
+        const Vector3d& corner = shape.points[shape.corners[side.first]];
         const double flatness = -side.normal.dot(down);
         const double depth = side.normal.dot(place - corner) / flatness;
         if (flatness > kSteepest && depth > -kNear && depth < ground->depth &&
-            IsOver(place, piece.shape, side)) {
+            IsOver(place, shape, side)) {
           *ground = {std::max(depth, 0.0), side.normal};
         }
       }
@@ -351,11 +392,10 @@ bool Obstacles::FindGround(const Vector3d& place, Ground* ground) const {
       const double depth = falling.points[0].z() - place.z();
       if (depth >= ground->depth) break;
       Separation apart;
-      const bool is_outside =
-          FindSeparation(falling, piece.shape, normal, &apart) &&
-          apart.gap > piece.shape.radius;
+      const bool is_outside = FindSeparation(falling, shape, normal, &apart) &&
+                              apart.gap > shape.radius;
       if (!is_outside && i == 0) break;
-      const double gap = is_outside ? apart.gap - piece.shape.radius : 0.0;
+      const double gap = is_outside ? apart.gap - shape.radius : 0.0;
       if (is_outside) normal = apart.normal;
       if (gap < kNear) {
         *ground = {depth, normal};
@@ -396,17 +436,10 @@ void Obstacles::FindTriangles(int number, const Obstacle& obstacle,
   }
 
   for (int part : mesh.tree.Find(own_region)) {
-    Vector3d corners[3];
-    AlignedBox3d box;
-    for (int i = 0; i < 3; ++i) {
+    std::array<Vector3d, 3> corners;
+    for (int i = 0; i < 3; ++i)
       corners[i] = obstacle.place * mesh.points[mesh.triangles[3 * part + i]];
-      box.extend(corners[i]);
-    }
-    if (!region.intersects(box)) continue;
-    auto shape = TakePartNearby(
-        MakeTriangle(corners[0], corners[1], corners[2]), region, huge);
-    if (!shape.points.empty())
-      found->push_back({number, part, std::move(shape), false});
+    AddTriangle(number, false, part, corners, region, huge, found);
   }
 }
 
@@ -436,16 +469,10 @@ void Obstacles::FindTrianglesOfField(int number, const Obstacle& obstacle,
                      corners[3].z())) {
         continue;
       }
-      for (int half = 0; half < 2; ++half) {
-        const Vector3d &a = corners[0], &b = corners[1 + half],
-                       &c = corners[2 + half];
-        AlignedBox3d box(a);
-        box.extend(b).extend(c);
-        if (!region.intersects(box)) continue;
-        auto shape = TakePartNearby(MakeTriangle(a, b, c), region, huge);
-        if (!shape.points.empty()) {
-          found->push_back({number, 2 * cell + half, std::move(shape), true});
-        }
+      for (int half : {0, 1}) {
+        AddTriangle(number, true, 2 * cell + half,
+                    {corners[0], corners[1 + half], corners[2 + half]}, region,
+                    huge, found);
       }
     }
   }

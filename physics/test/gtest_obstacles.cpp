@@ -133,13 +133,13 @@ TEST(Obstacles, FindsWhatIsNear) {
 
   auto near = obstacles.Find({Vector3d(8, 8, -1), Vector3d(10, 10, 0)});
   ASSERT_EQ(Numbers(near), std::vector<int>{house});
-  EXPECT_EQ(near[0].shape.faces.size(), 6u);
+  EXPECT_EQ(near[0].GetShape().faces.size(), 6u);
   EXPECT_EQ(obstacles.GetName(house), "House");
 
   // The radius belongs to it
   near = obstacles.Find({Vector3d(18, 0, -1), Vector3d(19.1, 1, 0)});
   ASSERT_EQ(Numbers(near), std::vector<int>{ball});
-  EXPECT_EQ(near[0].shape.radius, 1.0);
+  EXPECT_EQ(near[0].GetShape().radius, 1.0);
 
   near = obstacles.Find({Vector3d(-99, -99, -99), Vector3d(99, 99, 99)});
   EXPECT_EQ(Numbers(near), (std::vector<int>{house, ball, pole}));
@@ -251,8 +251,8 @@ TEST(Obstacles, PlacesAMeshSeveralTimes) {
           ++count;
         }
         if (is_next) {
-          EXPECT_EQ(found[next].shape.points, corners);
-          EXPECT_EQ(found[next].shape.faces.size(), 2u);
+          EXPECT_EQ(found[next].GetShape().points, corners);
+          EXPECT_EQ(found[next].GetShape().faces.size(), 2u);
           ++next;
         }
       }
@@ -292,9 +292,10 @@ TEST(Obstacles, HaveTheSameTrianglesForHeightsAsForAMesh) {
     for (size_t i = 0; i < found.size(); ++i) {
       EXPECT_EQ(found[i].obstacle, number);
       EXPECT_EQ(found[i].part, parts[same[i].part]);
-      EXPECT_EQ(found[i].shape.points, same[i].shape.points);
-      EXPECT_EQ(found[i].shape.faces.size(), 2u);
-      EXPECT_LT(found[i].shape.faces[0].normal.z(), 0.0) << "Should be the top";
+      EXPECT_EQ(found[i].GetShape().points, same[i].GetShape().points);
+      EXPECT_EQ(found[i].GetShape().faces.size(), 2u);
+      EXPECT_LT(found[i].GetShape().faces[0].normal.z(), 0.0)
+          << "Should be the top";
     }
     count += found.size();
   }
@@ -332,7 +333,8 @@ TEST(Obstacles, FindTheSameHeightsAsLookingAtAll) {
         parts.push_back(piece.part);
       for (const auto& piece : all) {
         AlignedBox3d box;
-        for (const Vector3d& corner : piece.shape.points) box.extend(corner);
+        for (const Vector3d& corner : piece.GetShape().points)
+          box.extend(corner);
         if (region.intersects(box)) expected.push_back(piece.part);
       }
       ASSERT_EQ(parts, expected);
@@ -389,8 +391,8 @@ TEST(Obstacles, ReturnsOnlyThePartNearbyOfHugeOnes) {
   for (const auto& piece : near) {
     for (const Vector3d& side : {Vector3d(1, 0, 0), Vector3d(0, 1, 0)}) {
       // Its edges must not be where the vehicle can be
-      const double low = piece.shape.FindLowest(side) - side.dot(center);
-      const double high = piece.shape.FindHighest(side) - side.dot(center);
+      const double low = piece.GetShape().FindLowest(side) - side.dot(center);
+      const double high = piece.GetShape().FindHighest(side) - side.dot(center);
       EXPECT_LT(low, -3.0);
       EXPECT_GT(low, -50.0);
       EXPECT_GT(high, 3.0);
@@ -398,9 +400,9 @@ TEST(Obstacles, ReturnsOnlyThePartNearbyOfHugeOnes) {
     }
   }
   // The triangle is above the ground
-  EXPECT_NEAR(near[0].shape.FindLowest(Vector3d::UnitZ()), -2, 1e-9);
-  EXPECT_NEAR(near[0].shape.FindHighest(Vector3d::UnitZ()), -2, 1e-9);
-  EXPECT_NEAR(near[1].shape.FindLowest(Vector3d::UnitZ()), -1, 1e-9);
+  EXPECT_NEAR(near[0].GetShape().FindLowest(Vector3d::UnitZ()), -2, 1e-9);
+  EXPECT_NEAR(near[0].GetShape().FindHighest(Vector3d::UnitZ()), -2, 1e-9);
+  EXPECT_NEAR(near[1].GetShape().FindLowest(Vector3d::UnitZ()), -1, 1e-9);
 }
 
 // Also with cells that are huge
@@ -418,8 +420,8 @@ TEST(Obstacles, KnowThatHeightsAreTheGround) {
     ASSERT_FALSE(near.empty());
     for (const auto& piece : near) {
       EXPECT_TRUE(piece.is_ground);
-      EXPECT_EQ(piece.shape.FindHighest(Vector3d::UnitZ()), -3.0);
-      const auto far = piece.shape.FindHighest(Vector3d::UnitX());
+      EXPECT_EQ(piece.GetShape().FindHighest(Vector3d::UnitZ()), -3.0);
+      const auto far = piece.GetShape().FindHighest(Vector3d::UnitX());
       EXPECT_LT(far, center.x() + 50.0) << "Should be only the part nearby";
     }
   }
@@ -616,18 +618,19 @@ TEST(Obstacles, CanMove) {
   const auto found =
       obstacles.Find({Vector3d(90, 40, -20), Vector3d(110, 60, 0)});
   ASSERT_EQ(Numbers(found), (std::vector<int>{box, ball, sail}));
-  EXPECT_NEAR(found[0].shape.FindLowest(Vector3d::UnitX()), 98, 1e-9);
-  EXPECT_NEAR(found[0].shape.FindHighest(Vector3d::UnitX()), 100, 1e-9);
-  EXPECT_NEAR(found[0].shape.FindHighest(Vector3d::UnitY()), 54, 1e-9);
-  EXPECT_NEAR(found[1].shape.points[0].x(), 100, 1e-9);
-  EXPECT_EQ(found[1].shape.radius, 1.0);
-  EXPECT_NEAR(found[2].shape.FindLowest(Vector3d::UnitX()), 99, 1e-9);
+  EXPECT_NEAR(found[0].GetShape().FindLowest(Vector3d::UnitX()), 98, 1e-9);
+  EXPECT_NEAR(found[0].GetShape().FindHighest(Vector3d::UnitX()), 100, 1e-9);
+  EXPECT_NEAR(found[0].GetShape().FindHighest(Vector3d::UnitY()), 54, 1e-9);
+  EXPECT_NEAR(found[1].GetShape().points[0].x(), 100, 1e-9);
+  EXPECT_EQ(found[1].GetShape().radius, 1.0);
+  EXPECT_NEAR(found[2].GetShape().FindLowest(Vector3d::UnitX()), 99, 1e-9);
   EXPECT_EQ(obstacles.GetName(box), "Box");
 
   // It moves from where it was made, not from where it was
   for (int i = 0; i < 3; ++i) EXPECT_TRUE(obstacles.Move(box, place));
   EXPECT_NEAR(obstacles.Find({Vector3d(90, 40, -20), Vector3d(110, 60, 0)})[0]
-                  .shape.FindHighest(Vector3d::UnitY()),
+                  .GetShape()
+                  .FindHighest(Vector3d::UnitY()),
               54, 1e-9);
 }
 
@@ -657,8 +660,8 @@ TEST(Obstacles, RefusesToMoveWhatMakesNoSense) {
   EXPECT_TRUE(obstacles.Move(sail, larger));
   const auto found = obstacles.Find({Vector3d(-9, -9, -9), Vector3d(9, 9, 9)});
   ASSERT_EQ(Numbers(found), (std::vector<int>{box, sail}));
-  EXPECT_NEAR(found[0].shape.FindHighest(Vector3d::UnitX()), 1, 1e-9);
-  EXPECT_NEAR(found[1].shape.FindHighest(Vector3d::UnitX()), 2, 1e-9);
+  EXPECT_NEAR(found[0].GetShape().FindHighest(Vector3d::UnitX()), 1, 1e-9);
+  EXPECT_NEAR(found[1].GetShape().FindHighest(Vector3d::UnitX()), 2, 1e-9);
 }
 
 TEST(Obstacles, FindsTheSameAfterManyChanges) {
@@ -761,7 +764,7 @@ TEST(Obstacles, CanChangeWhileSomebodyReads) {
     const auto near = obstacles.Find({Vector3d(0, 0, 0), Vector3d(1, 1, 1)});
     most = std::max(most, near.size());
     for (const auto& piece : near) {
-      ASSERT_FALSE(piece.shape.points.empty());
+      ASSERT_FALSE(piece.GetShape().points.empty());
       obstacles.GetName(piece.obstacle);
     }
   }

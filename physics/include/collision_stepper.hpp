@@ -53,8 +53,7 @@ class CollisionStepper {
  private:
   struct Neighbor {
     ObstaclePiece piece;
-    Eigen::AlignedBox3d box;  // around it
-    Separation separation;    // from the vehicle at the start of the step
+    Separation separation;  // from the vehicle at the start of the step
     bool is_apart = false;
     bool has_contacts = false;
   };
