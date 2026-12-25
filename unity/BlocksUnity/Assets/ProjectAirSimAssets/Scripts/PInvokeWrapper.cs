@@ -13,9 +13,11 @@ namespace UnityProjectAirSim
         private const string DLL_NAME = "sim_unity_wrapper";
 
         [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.U1)]
         public static extern bool LoadServer(int topicsPort, int servicesPort);
 
         [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.U1)]
         public static extern bool StartServer();
 
         [DllImport(DLL_NAME)]
@@ -75,6 +77,7 @@ namespace UnityProjectAirSim
                                                                  Int64 capturedTime);
 
         [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.U1)]
         public static extern bool IsCameraCaptureQueueFull(Int32 actorIndex,
                                                            Int32 sensorIndex);
 
@@ -123,12 +126,14 @@ namespace UnityProjectAirSim
         public static extern bool LidarHasSubscribers(Int32 actorIndex, Int32 sensorIndex);
 
         [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.U1)]
         public static extern bool CameraIsPoseUpdatePending(Int32 actorIndex, Int32 sensorIndex);
 
         [DllImport(DLL_NAME)]
         public static extern IntPtr CameraGetLookAtObject(Int32 actorIndex, Int32 sensorIndex);
 
         [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.U1)]
         public static extern bool CameraResetPose(Int32 actorIndex, Int32 sensorIndex, bool waitForPoseUpdate);
 
         [DllImport(DLL_NAME)]
