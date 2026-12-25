@@ -22,13 +22,6 @@ constexpr double kHuge = 50.0;     // m
 constexpr double kFarthest = 1e9;  // m, nobody needs anything there
 constexpr size_t kFew = 32;        // obstacles that need no tree
 
-AlignedBox3d FindBox(const ConvexShape& shape) {
-  AlignedBox3d box;
-  for (const Vector3d& point : shape.points) box.extend(point);
-  const Vector3d radius = Vector3d::Constant(shape.radius);
-  return AlignedBox3d(box.min() - radius, box.max() + radius);
-}
-
 AlignedBox3d MoveBox(const AlignedBox3d& box, const Eigen::Affine3d& place) {
   AlignedBox3d moved;
   for (int i = 0; i < 8; ++i)
@@ -87,7 +80,7 @@ bool IsRotation(const Eigen::Matrix3d& matrix) {
 // digits that they need
 ConvexShape TakePartNearby(const ConvexShape& shape, const AlignedBox3d& region,
                            double huge) {
-  const AlignedBox3d box = FindBox(shape);
+  const AlignedBox3d box = shape.GetBox();
   if (box.sizes().maxCoeff() <= huge) return shape;
   const AlignedBox3d around(region.min() - region.sizes(),
                             region.max() + region.sizes());
@@ -130,7 +123,7 @@ std::pair<int, int> FindCells(double low, double high, double step, int count) {
 ObstaclePiece::ObstaclePiece(int obstacle, bool is_ground, ConvexShape shape)
     : obstacle(obstacle),
       is_ground(is_ground),
-      box(FindBox(shape)),
+      box(shape.GetBox()),
       shape_(std::move(shape)) {}
 
 ObstaclePiece::ObstaclePiece(int obstacle, bool is_ground, int part,
@@ -139,8 +132,18 @@ ObstaclePiece::ObstaclePiece(int obstacle, bool is_ground, int part,
       is_ground(is_ground),
       part(part),
       box(corners[0]),
+      is_triangle_(true),
       corners_(corners) {
   box.extend(corners[1]).extend(corners[2]);
+}
+
+bool ObstaclePiece::operator==(const ObstaclePiece& other) const {
+  if (obstacle != other.obstacle || part != other.part ||
+      is_ground != other.is_ground || is_triangle_ != other.is_triangle_) {
+    return false;
+  }
+  return is_triangle_ ? corners_ == other.corners_
+                      : shape_.points == other.shape_.points;
 }
 
 const ConvexShape& ObstaclePiece::GetShape() const {
@@ -215,7 +218,7 @@ bool Obstacles::SetPlace(const Eigen::Affine3d& place,
       return false;
     ConvexShape moved;
     MoveShape(obstacle->shape, place.linear(), place.translation(), &moved);
-    box = FindBox(moved);
+    box = moved.GetBox();
     is_ground =
         box.sizes().head<2>().minCoeff() > kHuge && FindWidth(moved) > kHuge;
   }

@@ -22,7 +22,7 @@ constexpr int kMaxSolutions = 64;  // in one step
 constexpr int kMaxAttempts = 12;   // before a step is halved
 constexpr int kMaxHalvings = 6;
 constexpr double kMaxPush = 1.0;       // m/s, out of an obstacle
-constexpr double kAhead = 1.0;         // m, how far it looks beyond its reach
+constexpr double kLeastAhead = 0.25;   // m, how far it looks beyond its reach
 constexpr double kMaxTurn = 1.0;       // rad, in one step near an obstacle
 constexpr double kImpulseless = 1e-9;  // N s
 
@@ -78,6 +78,12 @@ bool IsSamePose(const Pose& a, const Pose& b) {
          (a.orientation.coeffs() - b.orientation.coeffs()).isZero(kNothing);
 }
 
+bool IsStanding(const Kinematics& kin, const Pose& pose) {
+  return kin.twist.linear.isZero(0.0f) && kin.twist.angular.isZero(0.0f) &&
+         kin.pose.position == pose.position &&
+         kin.pose.orientation.coeffs() == pose.orientation.coeffs();
+}
+
 }  // namespace
 
 void CollisionStepper::SetShape(const ConvexShape& shape) {
@@ -85,6 +91,7 @@ void CollisionStepper::SetShape(const ConvexShape& shape) {
   reach_ = GetReach(shape);
   neighbors_.clear();
   region_.setEmpty();
+  stand_.reset();
 }
 
 bool CollisionStepper::Step(const Obstacles& obstacles,
@@ -93,6 +100,8 @@ bool CollisionStepper::Step(const Obstacles& obstacles,
   was_touching_ = !touches_.empty();
   touches_.clear();
   if (!HasShape()) return false;
+  if (KeepsStanding(obstacles, body, cur, dt_sec, next)) return true;
+  stand_.reset();
   const Kinematics free = *next;
   solutions_left_ = kMaxSolutions;
   if (!Advance(obstacles, body, cur, dt_sec, 0, next)) {
@@ -108,6 +117,62 @@ bool CollisionStepper::Step(const Obstacles& obstacles,
   SetAccelsAfterContact(cur, free, body.GetInertiaInv(), stands_still, dt_sec,
                         next);
   return true;
+}
+
+bool CollisionStepper::KeepsStanding(const Obstacles& obstacles,
+                                     const BasePhysicsBody& body,
+                                     const Kinematics& cur, TimeSec dt_sec,
+                                     Kinematics* next) {
+  if (!stand_ || !IsStanding(cur, stand_->pose) ||
+      UpdateNeighbors(obstacles, cur.pose.position.cast<double>(), 0.0)) {
+    return false;
+  }
+  Kinematics held = *next;
+  if (!SolveContacts(cur, body.GetMassInv(), body.GetInertiaInv(),
+                     {body.GetRestitution(), body.GetFriction()}, dt_sec,
+                     &stand_->contacts, &held) ||
+      !IsStanding(held, cur.pose)) {
+    return false;
+  }
+  *next = held;
+  owners_ = stand_->owners;
+  AddTouches(cur, *next, stand_->contacts);
+  return true;
+}
+
+void CollisionStepper::RememberStand(const Kinematics& cur,
+                                     const Kinematics& next,
+                                     const std::vector<Contact>& contacts) {
+  // Whoever has just stopped here may be held by something that was only in the
+  // way of the motion that it had. And whoever was put into something stops
+  // there for one step before it is moved out.
+  if (!was_touching_ || !IsStanding(cur, cur.pose) ||
+      !IsStanding(next, cur.pose)) {
+    return;
+  }
+  stand_ = Stand{cur.pose, {}, {}};
+
+  // On a floor of small triangles there are hundreds. Those that carry it are
+  // enough, and those that would if something pushed it more to that side.
+  constexpr size_t kFew = 16;
+  std::vector<bool> is_needed(contacts.size(), contacts.size() <= kFew);
+  for (size_t i = 0; i < contacts.size(); ++i)
+    if (!contacts[i].impulse.isZero(0.0)) is_needed[i] = true;
+  for (int side = 0; side < 8 && contacts.size() > kFew; ++side) {
+    const double angle = side * M_PI / 4.0;
+    const Vector3d aside(std::cos(angle), std::sin(angle), 0.0);
+    const auto outermost =
+        std::max_element(contacts.begin(), contacts.end(),
+                         [&](const Contact& a, const Contact& b) {
+                           return a.arm.dot(aside) < b.arm.dot(aside);
+                         });
+    is_needed[outermost - contacts.begin()] = true;
+  }
+  for (size_t i = 0; i < contacts.size(); ++i) {
+    if (!is_needed[i]) continue;
+    stand_->contacts.push_back(contacts[i]);
+    stand_->owners.push_back(owners_[i]);
+  }
 }
 
 bool CollisionStepper::Advance(const Obstacles& obstacles,
@@ -129,6 +194,7 @@ bool CollisionStepper::Advance(const Obstacles& obstacles,
     const bool stands_still = is_hit && IsSamePose(cur.pose, next->pose);
     if (stands_still || !AddContacts(cur, *next, dt_sec, &contacts)) {
       AddTouches(cur, *next, contacts);
+      if (is_hit) RememberStand(cur, *next, contacts);
       return is_hit;
     }
     // The contacts are there and it still goes in, because it turns too much
@@ -197,22 +263,37 @@ bool CollisionStepper::AdvanceCarefully(const BasePhysicsBody& body,
   return true;
 }
 
-void CollisionStepper::UpdateNeighbors(const Obstacles& obstacles,
+bool CollisionStepper::UpdateNeighbors(const Obstacles& obstacles,
                                        const Vector3d& position, double range) {
   const Vector3d needed = Vector3d::Constant(reach_ + range + kSkin);
   const int version = obstacles.GetVersion();
   const bool is_inside =
       region_.contains(AlignedBox3d(position - needed, position + needed));
-  if (is_inside && version == version_) return;
+  if (is_inside && version == version_) return false;
 
   // Something may move at other moments in every run. Whoever does not touch it
   // still flies the same way each time, down to the last digit. So the region
   // stays, and what is known about the neighbors stays too.
   if (!is_inside) {
-    const Vector3d size = needed + Vector3d::Constant(kAhead);
+    // Farther ahead there is more to collect, but it lasts longer
+    const double ahead = std::max(kLeastAhead, 0.5 * reach_);
+    const Vector3d size = needed + Vector3d::Constant(ahead);
     region_ = AlignedBox3d(position - size, position + size);
   }
   version_ = version;
+  std::vector<ObstaclePiece> pieces = obstacles.Find(region_);
+  std::vector<const ObstaclePiece*> close_before, close_now;
+  for (const Neighbor& neighbor : neighbors_) {
+    if (around_.intersects(neighbor.piece.box))
+      close_before.push_back(&neighbor.piece);
+  }
+  for (const ObstaclePiece& piece : pieces)
+    if (around_.intersects(piece.box)) close_now.push_back(&piece);
+  const bool is_anything_new = !std::equal(
+      close_before.begin(), close_before.end(), close_now.begin(),
+      close_now.end(),
+      [](const ObstaclePiece* a, const ObstaclePiece* b) { return *a == *b; });
+
   std::map<std::pair<int, int>, Separation> known;
   for (const Neighbor& neighbor : neighbors_) {
     if (neighbor.separation.normal.isZero(0.0)) continue;  // it never was close
@@ -220,7 +301,7 @@ void CollisionStepper::UpdateNeighbors(const Obstacles& obstacles,
                   neighbor.separation);
   }
   neighbors_.clear();
-  for (ObstaclePiece& piece : obstacles.Find(region_)) {
+  for (ObstaclePiece& piece : pieces) {
     const auto before = known.find({piece.obstacle, piece.part});
     neighbors_.push_back({std::move(piece), Separation()});
     Separation& separation = neighbors_.back().separation;
@@ -230,6 +311,7 @@ void CollisionStepper::UpdateNeighbors(const Obstacles& obstacles,
       separation = before->second;
     }
   }
+  return is_anything_new;
 }
 
 void CollisionStepper::FindClose(const Obstacles& obstacles,
@@ -251,16 +333,20 @@ void CollisionStepper::FindClose(const Obstacles& obstacles,
   owners_.clear();
   UpdateNeighbors(obstacles, position, range_);
   const double radius = reach_ + range_ + kSkin;
-  bool is_placed = false;
+  around_.setEmpty();
   for (Neighbor& neighbor : neighbors_) {
-    if (neighbor.piece.box.squaredExteriorDistance(position) > radius * radius)
-      continue;
-    if (!is_placed)
+    const ObstaclePiece& piece = neighbor.piece;
+    if (piece.box.squaredExteriorDistance(position) > radius * radius) continue;
+    if (around_.isEmpty()) {
       MoveShape(shape_, GetRotation(cur.pose), position, &shape_at_start_);
-    is_placed = true;
+      const Vector3d way = Vector3d::Constant(range_ + kSkin);
+      const AlignedBox3d box = shape_at_start_.GetBox();
+      around_ = AlignedBox3d(box.min() - way, box.max() + way);
+    }
+    if (!around_.intersects(piece.box)) continue;
 
     // The direction of the last step often shows already that it is far away
-    const ConvexShape& obstacle = neighbor.piece.GetShape();
+    const ConvexShape& obstacle = piece.GetShape();
     Separation& separation = neighbor.separation;
     const double close = shape_.radius + obstacle.radius + kSkin + range_;
     if (shape_at_start_.FindLowest(separation.normal) -

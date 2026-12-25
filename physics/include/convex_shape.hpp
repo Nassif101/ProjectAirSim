@@ -32,6 +32,8 @@ struct ConvexShape {
   // Where the points begin and end in a direction
   double FindLowest(const Eigen::Vector3d& direction) const;
   double FindHighest(const Eigen::Vector3d& direction) const;
+
+  Eigen::AlignedBox3d GetBox() const;  // around it, with its radius
 };
 
 // The solid around the points. Leaves out what sticks out by less than a

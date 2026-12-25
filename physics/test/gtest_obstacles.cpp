@@ -381,8 +381,13 @@ TEST(Obstacles, HaveHolesInTheGround) {
 TEST(Obstacles, ReturnsOnlyThePartNearbyOfHugeOnes) {
   Obstacles obstacles;
   obstacles.Add("Ground", BoxCorners({-2e4, -2e4, -1}, {2e4, 2e4, 9}));
-  const int mesh = obstacles.AddMesh(
-      {{-2e4, -2e4, -2}, {2e4, -2e4, -2}, {0, 2e4, -2}}, {0, 1, 2});
+  const int mesh = obstacles.AddMesh({{-2e4, -2e4, -2},
+                                      {2e4, -2e4, -2},
+                                      {0, 2e4, -2},
+                                      {0, 2e4, 9e4},
+                                      {1, 2e4, 9e4},
+                                      {0, 3e4, 9e4}},
+                                     {3, 4, 5, 0, 1, 2});
   obstacles.Place("Triangle", mesh, Eigen::Affine3d::Identity());
 
   const Vector3d center(1000, 2000, -1), half(2, 2, 2);
@@ -399,6 +404,8 @@ TEST(Obstacles, ReturnsOnlyThePartNearbyOfHugeOnes) {
       EXPECT_LT(high, 50.0);
     }
   }
+  EXPECT_EQ(near[0].part, 1);
+  EXPECT_EQ(near[1].part, 0);
   // The triangle is above the ground
   EXPECT_NEAR(near[0].GetShape().FindLowest(Vector3d::UnitZ()), -2, 1e-9);
   EXPECT_NEAR(near[0].GetShape().FindHighest(Vector3d::UnitZ()), -2, 1e-9);

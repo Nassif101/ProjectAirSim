@@ -320,6 +320,13 @@ double ConvexShape::FindHighest(const Vector3d& direction) const {
   return -FindLowest(-direction);
 }
 
+Eigen::AlignedBox3d ConvexShape::GetBox() const {
+  Eigen::AlignedBox3d box;
+  for (const Vector3d& point : points) box.extend(point);
+  const Vector3d margin = Vector3d::Constant(radius);
+  return Eigen::AlignedBox3d(box.min() - margin, box.max() + margin);
+}
+
 ConvexShape MakeConvexShape(const std::vector<Vector3d>& points,
                             double radius) {
   ConvexShape shape;

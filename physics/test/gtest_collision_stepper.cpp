@@ -94,7 +94,7 @@ class CollisionStepperTest : public ::testing::Test {
 
   // A field of triangles, as wide as it is long
   template <typename GetPlace>
-  void AddField(int cells, const GetPlace& get_place) {
+  int AddField(int cells, const GetPlace& get_place) {
     std::vector<Vector3d> points;
     std::vector<int> corners;
     for (int i = 0; i <= cells; ++i)
@@ -106,8 +106,8 @@ class CollisionStepperTest : public ::testing::Test {
           corners.push_back(corner);
       }
     }
-    obstacles_.Place("Field", obstacles_.AddMesh(points, corners),
-                     Eigen::Affine3d::Identity());
+    return obstacles_.Place("Field", obstacles_.AddMesh(points, corners),
+                            Eigen::Affine3d::Identity());
   }
 
   // Square cells around the origin. `depth` tells how deep they are at a place.
@@ -193,8 +193,11 @@ class CollisionStepperTest : public ::testing::Test {
             spin + step_sec_ / parts * TurnsItself(0.5 * (spin + next_spin));
       }
     }
+    // Whoever stood still had no acceleration, so there the mean is a half
+    const bool stood = now_.accels.linear.isZero(0.0f);
+    next_spin += (stood ? 0.5 : 1.0) * step_sec_ * turn_;
     next.twist.angular = next_spin.cast<float>();
-    next.accels.angular = TurnsItself(next_spin).cast<float>();
+    next.accels.angular = (TurnsItself(next_spin) + turn_).cast<float>();
     next.contact_accel = next.contact_spin = Vector3::Zero();
     next.pose.position +=
         (now_.twist.linear + 0.5f * now_.accels.linear * dt) * dt;
@@ -287,6 +290,7 @@ class CollisionStepperTest : public ::testing::Test {
   std::vector<Solid> solids_;  // the same obstacles again, for Room
   Kinematics now_;
   Kinematics free_;  // the last step without obstacles
+  Vector3d turn_ = Vector3d::Zero();  // by the motors, as an acceleration
   bool is_hit_ = false;
   double start_energy_ = 0.0;
   double work_ = 0.0;       // of the motors and gravity
@@ -615,6 +619,157 @@ TEST_F(CollisionStepperTest, StandsStillOnTipsAndRidges) {
 }
 
 // Many obstacles that form one flat floor have to feel like a single one
+// On one large box, and on a floor of small triangles, where it has hundreds of
+// contacts
+TEST_F(CollisionStepperTest, StandsUntilSomethingChanges) {
+  int floor = 0;
+  const auto stand = [&](bool is_fine) {
+    obstacles_.Clear();
+    solids_.clear();
+    body_.SetFriction(0.5f);
+    turn_.setZero();
+    floor = is_fine ? AddField(40,
+                               [](int i, int k) {
+                                 return Vector3d(0.05 * i - 1, 0.05 * k - 1, 0);
+                               })
+                    : AddGround();
+    Start({0.013, 0.027, -0.102}, {0, 0, 0}, 0, 0, 0.3);
+    Hurry(0.5);
+    EXPECT_TRUE(StandsStill());
+    return Place();
+  };
+  for (bool is_fine : {false, true}) {
+    SCOPED_TRACE(is_fine);
+
+    // Friction holds it up to half of its weight
+    Vector3d place = stand(is_fine);
+    Hurry(0.3, {0.49 * kGravity, 0, 0});
+    EXPECT_EQ(Place(), place);
+    Hurry(0.3, {0.52 * kGravity, 0, 0});
+    EXPECT_NEAR(Speed().x(), 0.02 * kGravity * 0.3, 1e-3);
+    Hurry(0.5);
+    EXPECT_TRUE(StandsStill());
+    place = Place();
+    body_.SetFriction(0.3f);
+    Hurry(0.3, {0, 0.32 * kGravity, 0});
+    EXPECT_NEAR(Speed().y(), 0.02 * kGravity * 0.3, 1e-3);
+
+    place = stand(is_fine);
+    Hurry(0.3, {0, 0, -0.99 * kGravity});
+    EXPECT_EQ(Place(), place);
+    Hurry(0.3, {0, 0, -1.1 * kGravity});
+    EXPECT_NEAR(Speed().z(), -0.1 * kGravity * 0.3, 2e-3);
+
+    // It tips over when the push of the ground would have to be beside it
+    const double inertia = body_.GetInertia()(0, 0);
+    for (int i = 0; i < 16; ++i) {
+      const double angle = i * M_PI / 8;
+      const Vector3d aside(std::cos(angle), std::sin(angle), 0);
+      const double room = 0.25 / aside.cwiseAbs().maxCoeff();
+      const Vector3d most = body_.GetMass() * kGravity * room / inertia *
+                            aside.cross(Vector3d::UnitZ());
+      place = stand(is_fine);
+      turn_ = 0.98 * most;
+      Hurry(0.15);
+      EXPECT_EQ(Place(), place) << angle;
+      turn_ = 1.05 * most;
+      Hurry(0.15);
+      EXPECT_GT(now_.twist.angular.norm(), 0.1f) << angle;
+    }
+
+    // The world changes
+    place = stand(is_fine);
+    const int box = obstacles_.Add(
+        "Box", BoxCorners({-0.1, -0.1, -0.1}, {0.1, 0.1, 0.1}), 0.0,
+        Eigen::Affine3d(Eigen::Translation3d(place + Vector3d(0.4, 0.4, 0))));
+    Hurry(0.1);
+    EXPECT_EQ(Place(), place);
+    obstacles_.Move(
+        box,
+        Eigen::Affine3d(Eigen::Translation3d(place + Vector3d(0.36, 0, 0))));
+    Hurry(0.5);
+    EXPECT_LT(Place().x(), place.x() - 0.01) << "Should be pushed aside";
+    obstacles_.Remove(floor);
+    obstacles_.Remove(box);
+    Start(Place());
+    Hurry(0.3);
+    EXPECT_NEAR(Speed().z(), 0.3 * kGravity, 0.05);
+
+    // Somebody puts it somewhere else, or turns it so that it is in the floor
+    place = stand(is_fine);
+    now_.pose.position.z() -= 0.5f;
+    Hurry(0.1);
+    EXPECT_NEAR(Speed().z(), 0.1 * kGravity, 0.05);
+    place = stand(is_fine);
+    const Quaternion turned(AngleAxis(0.15f, Vector3::UnitX()));
+    now_.pose.orientation = turned;
+    Hurry(0.1);
+    EXPECT_GT(now_.pose.orientation.angularDistance(turned), 0.1f);
+  }
+}
+
+TEST_F(CollisionStepperTest, FeelsWhenTheFloorIsMovedOrReplaced) {
+  const auto get_place = [](int i, int k) {
+    return Vector3d(0.05 * i - 1, 0.05 * k - 1, 0);
+  };
+  const int floor = AddField(40, get_place);
+  Start({0.013, 0.027, -0.102});
+  Hurry(0.5);
+  ASSERT_TRUE(StandsStill());
+  const Vector3d place = Place();
+  ASSERT_EQ(stepper_.GetTouches().size(), 1u);
+  EXPECT_EQ(stepper_.GetTouches()[0].obstacle, floor);
+
+  const int other = AddField(40, get_place);
+  obstacles_.Remove(floor);
+  Hurry(0.01);
+  EXPECT_EQ(Place(), place);
+  ASSERT_EQ(stepper_.GetTouches().size(), 1u);
+  EXPECT_EQ(stepper_.GetTouches()[0].obstacle, other);
+
+  // By so little that the same triangles are around it
+  obstacles_.Move(other, Eigen::Affine3d(Eigen::Translation3d(0, 0, 0.002)));
+  Hurry(0.5);
+  EXPECT_TRUE(StandsStill());
+  EXPECT_NEAR(Place().z(), place.z() + 0.002, 5e-4);
+}
+
+// It stands with one half on small triangles and with the other one on a box
+TEST_F(CollisionStepperTest, TellsWhatItStandsOnAllTheTime) {
+  const int floor = AddField(
+      40, [](int i, int k) { return Vector3d(0.05 * i - 2, 0.05 * k - 1, 0); });
+  const int box = AddBox({0.0, -1, 0}, {1, 1, 1});
+  Start({0.0, 0.027, -0.102});
+  Hurry(0.5);
+  for (int i = 0; i < 10; ++i) {
+    Hurry(step_sec_);
+    ASSERT_TRUE(StandsStill());
+    double sum = 0.0;
+    ASSERT_EQ(stepper_.GetTouches().size(), 2u);
+    for (const auto& touch : stepper_.GetTouches()) {
+      EXPECT_TRUE(touch.obstacle == floor || touch.obstacle == box);
+      EXPECT_GE(touch.place.x() * (touch.obstacle == box ? 1 : -1), -1e-9);
+      sum += touch.impulse;
+    }
+    EXPECT_NE(stepper_.GetTouches()[0].obstacle,
+              stepper_.GetTouches()[1].obstacle);
+    EXPECT_GT(sum, 0.2 * 0.5 * body_.GetMass() * kGravity * step_sec_);
+  }
+}
+
+// A push so strong that it gets to the wall in the same step
+TEST_F(CollisionStepperTest, HitsWhatIsBesideItFromAStand) {
+  AddGround();
+  AddBox({0.255, -1, -1}, {0.265, 1, 0});
+  Start({0, 0, -0.102});
+  Hurry(0.5);
+  ASSERT_TRUE(StandsStill());
+  Hurry(step_sec_, {5000, 0, 0});
+  EXPECT_LT(Place().x(), 0.0045);
+  Hurry(0.1, {1000, 0, 0});
+  EXPECT_LT(Place().x(), 0.0045);
+}
+
 TEST_F(CollisionStepperTest, SlidesOverTilesWithoutAStumble) {
   body_.SetFriction(0.0f);
   std::mt19937 random{1};
@@ -1181,7 +1336,7 @@ TEST_F(CollisionStepperTest, IsNotChangedByWhatMovesElsewhere) {
       for (int k = 0; k < 6; ++k) points.push_back(center + 0.5 * vector());
       Add(points, 0.0);
     }
-    const int bird = obstacles_.Add("Bird", {{0, 0, 0}}, 1.0);
+    const int bird = obstacles_.Add("Bird", {{0, 0, 0}}, 0.1);
 
     Kinematics undisturbed;
     for (int steps_between : {0, 1, 7, 50}) {
@@ -1196,7 +1351,7 @@ TEST_F(CollisionStepperTest, IsNotChangedByWhatMovesElsewhere) {
         if (steps_between > 0 && i % steps_between == 0) {
           // Sometimes it is close, but it touches nothing
           place.translation() =
-              i % 2 == 0 ? Place() - Vector3d(0, 0, 2) : Vector3d(500, i, -50);
+              i % 2 == 0 ? Place() - Vector3d(0, 0, 0.6) : Vector3d(500, i, 0);
           ASSERT_TRUE(obstacles_.Move(bird, place));
         }
         Step({3 * std::sin(0.01 * i), 3 * std::cos(0.013 * i), 0});

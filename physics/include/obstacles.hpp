@@ -31,6 +31,9 @@ class ObstaclePiece {
 
   const ConvexShape& GetShape() const;
 
+  // Is it the same one, and at the same place?
+  bool operator==(const ObstaclePiece& other) const;
+
   int obstacle;  // its number
   // So large that nobody gets in from the side, or made of heights. It lifts
   // whoever is inside.
@@ -39,7 +42,8 @@ class ObstaclePiece {
   Eigen::AlignedBox3d box;  // around it
 
  private:
-  std::array<Eigen::Vector3d, 3> corners_;
+  bool is_triangle_ = false;
+  std::array<Eigen::Vector3d, 3> corners_;  // if it is a triangle
   mutable ConvexShape shape_;  // has no points before somebody asks for it
 };
 

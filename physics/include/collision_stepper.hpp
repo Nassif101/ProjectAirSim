@@ -5,6 +5,7 @@
 #define PHYSICS_INCLUDE_COLLISION_STEPPER_HPP_
 
 #include <Eigen/Geometry>
+#include <optional>
 #include <vector>
 
 #include "base_physics.hpp"
@@ -45,7 +46,10 @@ class CollisionStepper {
             const Kinematics& cur, TimeSec dt_sec, Kinematics* next);
 
   // To be called when somebody has put the vehicle somewhere else
-  void Forget() { touches_.clear(); }
+  void Forget() {
+    touches_.clear();
+    stand_.reset();
+  }
 
   // One for each obstacle that was in the way in the last step
   const std::vector<Touch>& GetTouches() const { return touches_; }
@@ -58,6 +62,22 @@ class CollisionStepper {
     bool has_contacts = false;
   };
 
+  // Where the vehicle stood still in the last step, and what held it there
+  struct Stand {
+    Pose pose;
+    std::vector<Contact> contacts;
+    std::vector<int> owners;  // to which obstacle a contact belongs
+  };
+
+  // Is it still held there? Then it gets nowhere, so there is no need to look
+  // at what is around it.
+  bool KeepsStanding(const Obstacles& obstacles, const BasePhysicsBody& body,
+                     const Kinematics& cur, TimeSec dt_sec, Kinematics* next);
+
+  // Remembers where it stands if it does
+  void RememberStand(const Kinematics& cur, const Kinematics& next,
+                     const std::vector<Contact>& contacts);
+
   bool Advance(const Obstacles& obstacles, const BasePhysicsBody& body,
                const Kinematics& cur, TimeSec dt_sec, int halvings,
                Kinematics* next);
@@ -66,8 +86,10 @@ class CollisionStepper {
   bool AdvanceCarefully(const BasePhysicsBody& body, const Kinematics& cur,
                         TimeSec dt_sec, Kinematics* next);
 
-  // Looks what is around the vehicle when it has left the old region
-  void UpdateNeighbors(const Obstacles& obstacles,
+  // Looks what is around the vehicle if it has left the old region or something
+  // has changed. Returns true if there is anything new that it could reach at
+  // the place where it was.
+  bool UpdateNeighbors(const Obstacles& obstacles,
                        const Eigen::Vector3d& position, double range);
 
   // Finds the neighbors that the vehicle could reach in this step
@@ -103,10 +125,12 @@ class CollisionStepper {
 
   // Of the current step
   ConvexShape shape_at_start_;
+  Eigen::AlignedBox3d around_;    // the vehicle, and where it can get
   double range_ = 0.0;            // that a point of the vehicle can move
   std::vector<Neighbor*> close_;  // that the vehicle could reach
   std::vector<int> owners_;       // to which obstacle a contact belongs
   std::vector<Touch> touches_;
+  std::optional<Stand> stand_;
   int solutions_left_ = 0;
   bool was_touching_ = false;  // in the step before
 };
