@@ -464,10 +464,12 @@ void TopicManager::Impl::Start() {
                   NULL /* no need to save pointer to the created listener */,
                   0 /*no special flags*/);
   if (rv != 0) {
-    auto errno_str = nng_strerror(rv);
-    log_.LogError(Constant::Component::topic_manager,
-                  "nng_listen failed with '%s'.", errno_str);
-    throw Error("Error binding topic socket.");
+    const std::string error_msg = "Cannot open port " + std::to_string(port_) +
+                                  ": " + nng_strerror(rv) + ".";
+    log_.LogError(Constant::Component::topic_manager, "%s", error_msg.c_str());
+    nng_close(topic_socket_);
+    topic_socket_ = NNG_SOCKET_INITIALIZER;
+    throw Error(error_msg);
   }
 
   log_.LogTrace(name_, "nng_listen success '%s'.", binding_str.str().c_str());

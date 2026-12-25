@@ -102,6 +102,9 @@ class ServiceManager::Impl {
 
   void CreateJob(nng_socket sock, ServiceManager::Impl* manager, Job* new_job);
 
+  // Closes the socket and frees the jobs that wait for its requests
+  void Close();
+
   static void ResetJob(Job* job);
 
   static void RunJob(Job* job);
@@ -133,7 +136,7 @@ class ServiceManager::Impl {
   int service_port_;
   nng_socket service_socket_;
   ClientAuthorization client_authorization_;
-  std::atomic<bool> is_alive_;
+  std::atomic<bool> is_alive_{false};
   // Requests arrive in other threads than the one that changes the methods
   std::mutex methods_lock_;
   std::condition_variable request_ended_;
@@ -234,9 +237,11 @@ void ServiceManager::Impl::Start() {
                           << service_port_;
   if ((rv = nng_listen(service_socket_, network_address_sstream.str().c_str(),
                        NULL, 0)) != 0) {
-    std::string error_msg =
-        "nng_listen failed with failure value:" + std::to_string(rv);
-    logger_.LogError(name_, error_msg.c_str());
+    const std::string error_msg = "Cannot open port " +
+                                  std::to_string(service_port_) + ": " +
+                                  nng_strerror(rv) + ".";
+    logger_.LogError(name_, "%s", error_msg.c_str());
+    Close();
     throw Error(error_msg);
   }
 
@@ -254,10 +259,14 @@ void ServiceManager::Impl::Start() {
 void ServiceManager::Impl::Stop() {
   std::unique_lock<std::shared_timed_mutex> exclusive_lock(
       service_manager_lock_);
+  if (!is_alive_) return;
   logger_.LogTrace(name_, "Stopping ServiceManager");
 
   is_alive_ = false;
+  Close();
+}
 
+void ServiceManager::Impl::Close() {
   auto error = nng_close(service_socket_);
   if (error != 0) {
     auto errno_str = nng_strerror(error);
