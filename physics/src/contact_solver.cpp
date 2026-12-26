@@ -17,12 +17,11 @@ using Matrix6 = Eigen::Matrix<double, 6, 6>;
 using Vector2 = Eigen::Vector2d;
 using Vector = Eigen::Vector3d;
 
-constexpr double kBounceSpeed = 0.3;    // m/s, slower hits do not bounce
-constexpr double kMaxRecoverySpeed = 1.0;  // m/s
-constexpr double kStill = 1e-5;            // m/s
-constexpr double kCreeping = 1e-4;         // m/s
-constexpr double kGive = 1e-8;             // of the speed that a push changes
-constexpr double kTooDeep = 1e-6;          // m, beyond the allowed depth
+constexpr double kBounceSpeed = 0.3;  // m/s, slower hits do not bounce
+constexpr double kStill = 1e-5;       // m/s
+constexpr double kCreeping = 1e-4;    // m/s
+constexpr double kGive = 1e-8;        // of the speed that a push changes
+constexpr double kTooDeep = 1e-6;     // m, beyond the allowed depth
 
 // How the body moves and turns: six numbers, scaled so that its mass and its
 // inertia are 1 in every direction. Then one vector per place and direction
@@ -231,7 +230,9 @@ bool SolveDirectly(const Motion& free, bool is_careful,
 // gives the body energy.
 void SolveWithFixedLifts(const Motion& free, std::vector<Hold>* holds,
                          Motion* motion) {
-  constexpr int kMaxSteps = 20;
+  // Mostly less than 10 are enough. But if this stops too early, the pushes do
+  // not explain the motion.
+  constexpr int kMaxSteps = 200;
   constexpr int kMaxTries = 30;
 
   for (int step = 0; step < kMaxSteps; ++step) {
@@ -496,7 +497,8 @@ bool SolveContacts(const Kinematics& cur, float mass_inv,
     const double depth = -gap_at_end - kAllowedDepth;
     Hold hold = holds[i];
     hold.obstacle_out = 0.0;
-    if (gap < 0.0 && depth > kTooDeep) {
+    if (depth > kTooDeep) {
+      // If a deep one wished for more, the others would hardly count beside it
       hold.goal = std::min(kRecovery * depth / dt, kMaxRecoverySpeed);
       deep.push_back(hold);
     } else {

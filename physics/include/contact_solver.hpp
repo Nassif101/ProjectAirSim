@@ -28,6 +28,7 @@ struct Contact {
 constexpr double kTouching = 1e-4;  // m, a smaller gap counts as none
 constexpr double kAllowedDepth = 3e-4;  // m, a body may stay this deep inside
 constexpr double kRecovery = 0.2;       // of the depth beyond that, per step
+constexpr double kMaxRecoverySpeed = 1.0;  // m/s, but not faster than this
 
 // How a body bounces off obstacles and rubs along them
 struct ContactSurface {

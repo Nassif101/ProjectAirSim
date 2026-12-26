@@ -96,7 +96,7 @@ they bounce and slide is in the robot file, not in a Physics Material.
 - **Things that move:** They are at the right place soon after they stop. While
   they move, they jump from place to place for the simulator and stand still in
   between. A vehicle moves out of their way with at most 1 m/s and does not get
-  their speed, so anything faster passes through it.
+  their speed, so anything faster than about 0.7 m/s may pass through it.
 
 ### Terrain
 

@@ -547,10 +547,9 @@ TEST_F(ContactFinderTest, PushesNobodyDownWhereTheWayIsNotFree) {
   FindInside(thick, false, false);
   EXPECT_TRUE(contacts_.empty());
 
-  // Here it looks out at the top
+  // Here it looks out at the top, but it is squeezed below it
   FindInside(MakeBox({-1, -1, -0.02}, {1, 1, 0}), false, false);
-  ASSERT_EQ(contacts_.size(), 4u);
-  ExpectNormals({0, 0, -1});
+  EXPECT_TRUE(contacts_.empty());
 
   // To the side it can still go
   FindInside(MakeBox({0.19, -5, -5}, {5, 5, 5}), false, false);

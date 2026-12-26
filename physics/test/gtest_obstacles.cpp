@@ -746,6 +746,9 @@ TEST(Obstacles, CanChangeWhileSomebodyReads) {
   Obstacles obstacles;
   const int mesh =
       obstacles.AddMesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {0, 1, 2});
+  // A mesh is forgotten with its last obstacle, so one stays
+  ASSERT_GE(obstacles.Place("Stays", mesh, Eigen::Affine3d::Identity()), 0);
+  const auto version = obstacles.GetVersion();
   HeightField field;
   field.count_x = field.count_y = 2;
   field.depths.assign(4, 0.5f);
@@ -758,16 +761,17 @@ TEST(Obstacles, CanChangeWhileSomebodyReads) {
           : i % 3 == 1
               ? obstacles.AddHeightField("Heights", field)
               : obstacles.Place("Mesh", mesh, Eigen::Affine3d::Identity()));
+      EXPECT_GE(numbers.back(), 0);
       if (numbers.size() > 50) {
         for (int number : numbers) obstacles.Remove(number);
         numbers.clear();
       }
     }
   });
-  while (obstacles.GetVersion() == 0) std::this_thread::yield();
+  while (obstacles.GetVersion() == version) std::this_thread::yield();
   size_t most = 0;
   // The other thread may need some time to start
-  for (int i = 0; i < 3000 || (most == 0 && i < 100000000); ++i) {
+  for (int i = 0; i < 3000 || (most <= 1 && i < 100000000); ++i) {
     const auto near = obstacles.Find({Vector3d(0, 0, 0), Vector3d(1, 1, 1)});
     most = std::max(most, near.size());
     for (const auto& piece : near) {
@@ -777,8 +781,8 @@ TEST(Obstacles, CanChangeWhileSomebodyReads) {
   }
   stop = true;
   engine.join();
-  EXPECT_GT(most, 0u);
-  EXPECT_LE(most, 51u + 17u) << "Heights have two triangles";
+  EXPECT_GT(most, 1u);
+  EXPECT_LE(most, 1u + 51u + 17u) << "Heights have two triangles";
 }
 
 }  // namespace projectairsim

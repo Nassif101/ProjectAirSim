@@ -27,6 +27,9 @@ constexpr double kEdgeSkin = 5e-4;  // m
 // there.
 constexpr double kDeep = 0.05;  // m
 
+const Eigen::Vector3d kUp(0.0, 0.0, -1.0);
+constexpr double kFlatEnough = 0.7;  // to stand on it, cosine of the slope
+
 // How a vehicle gets out of an obstacle that it is in
 struct WayOut {
   Eigen::Vector3d direction;

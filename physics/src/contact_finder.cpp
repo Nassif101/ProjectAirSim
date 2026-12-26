@@ -19,10 +19,8 @@ using Eigen::Vector3d;
 
 constexpr double kInfinity = std::numeric_limits<double>::infinity();
 constexpr double kNeededSkin = 1e-4;  // m, what must be left of the skin
-constexpr double kFlatEnough = 0.7;  // to stand there, cosine of the slope
 constexpr double kGravity = 9.81;  // m/s^2
 constexpr double kRounding = 1e-6;  // m
-const Vector3d kUp(0.0, 0.0, -1.0);
 
 // The side of a solid that looks in a direction, if there is one
 const ConvexShape::Face* FindSide(const ConvexShape& shape,
@@ -188,52 +186,69 @@ std::vector<Vector3d> FindPlacesOverSide(const ConvexShape& shape,
 std::optional<WayOut> FindWayOut(const ConvexShape& vehicle,
                                  const ConvexShape& obstacle, bool is_ground,
                                  bool is_way_down_free) {
+  const auto leads_down = [](const Vector3d& direction) {
+    return direction.dot(kUp) < -kFlatEnough;
+  };
   const auto look = [&](const Vector3d& direction) {
     const double level = obstacle.FindHighest(direction) + obstacle.radius;
     return WayOut{direction, level,
                   level + vehicle.radius - vehicle.FindLowest(direction)};
   };
-  std::optional<WayOut> best;
-  for (const auto& face : obstacle.faces) {
-    if (is_ground && face.normal.dot(kUp) < 0.1) continue;
-    const WayOut way = look(face.normal);
-    if (!best || way.depth < best->depth) best = way;
-  }
-  if (is_ground) return best;
-
-  // It may be shorter to where a side of the vehicle has passed the obstacle.
-  // But if that is a brick of a wall, this way leads into the next one. So it
-  // has to be a lot shorter.
-  std::optional<WayOut> best_own;
   const bool is_flat = obstacle.faces.size() == 2;
-  for (const auto& face : vehicle.faces) {
-    // Where a triangle ends, the next one of the same wall often begins. So
-    // there is no way out along it.
-    constexpr double kAlong = 0.3;
-    if (is_flat && std::abs(face.normal.dot(best->direction)) < kAlong)
-      continue;
-    const WayOut way = look(-face.normal);
-    if (!best_own || way.depth < best_own->depth) best_own = way;
-  }
-  if (best_own &&
-      (!best || best->depth > kDeep || best_own->depth < 0.5 * best->depth)) {
-    best = best_own;
-  }
-  if (!best) return std::nullopt;
+  const auto find_shortest = [&](const auto& is_allowed) {
+    std::optional<WayOut> best;
+    for (const auto& face : obstacle.faces) {
+      if (is_ground && face.normal.dot(kUp) < 0.1) continue;
+      if (!is_allowed(face.normal)) continue;
+      const WayOut way = look(face.normal);
+      if (!best || way.depth < best->depth) best = way;
+    }
+    if (is_ground) return best;
 
-  const bool leads_down = best->direction.dot(kUp) < -kFlatEnough;
-  if (best->depth > kDeep || (leads_down && !is_way_down_free)) {
-    // Somebody put it there. But if it looks out at the top it stands there
-    const auto* top = FindTop(obstacle, vehicle, 0.0);
-    if (!top) return std::nullopt;
-    return look(top->normal);
-  }
-  if (is_flat || leads_down) {
-    // A floor can be so thin that the way down is shorter, and a triangle does
-    // not even tell what is up. Whoever is well over it belongs there.
-    if (const auto* top = FindTop(obstacle, vehicle, 0.2))
+    // It may be shorter to where a side of the vehicle has passed the obstacle.
+    // But if that is a brick of a wall, this way leads into the next one. So it
+    // has to be a lot shorter.
+    std::optional<WayOut> best_own;
+    for (const auto& face : vehicle.faces) {
+      if (!is_allowed(-face.normal)) continue;
+      // Where a triangle ends, the next one of the same wall often begins. So
+      // there is no way out along it.
+      constexpr double kAlong = 0.3;
+      if (is_flat &&
+          std::abs(face.normal.dot(obstacle.faces[0].normal)) < kAlong) {
+        continue;
+      }
+      const WayOut way = look(-face.normal);
+      if (!best_own || way.depth < best_own->depth) best_own = way;
+    }
+    if (best_own &&
+        (!best || best->depth > kDeep || best_own->depth < 0.5 * best->depth)) {
+      best = best_own;
+    }
+    return best;
+  };
+
+  auto best = find_shortest([](const Vector3d&) { return true; });
+  if (!best || is_ground) return best;
+  const bool is_deep = best->depth > kDeep;
+  if (is_deep || leads_down(best->direction)) {
+    // A floor can be so thin that the way down is shorter. But whoever is well
+    // over it belongs there. If it is deep in it, somebody put it there, and
+    // then it is enough that it looks out at the top.
+    if (const auto* top = FindTop(obstacle, vehicle, is_deep ? 0.0 : 0.2))
       return look(top->normal);
   }
+  if (leads_down(best->direction) && !is_way_down_free) {
+    // Whoever looks out at the bottom is squeezed under it and stays there
+    const double height = vehicle.FindHighest(best->direction) -
+                          vehicle.FindLowest(best->direction) +
+                          2.0 * vehicle.radius;
+    const bool is_under_it = best->depth < height;
+    best = find_shortest([&](const Vector3d& direction) {
+      return !leads_down(direction) && !(is_under_it && leads_down(-direction));
+    });
+  }
+  if (!best || best->depth > kDeep) return std::nullopt;
   return best;
 }
 
@@ -385,7 +400,7 @@ bool ContactFinder::FindHit(const ConvexShape& obstacle,
     if (gap >= touching + GetGrain(hit->normal) || (is_edge && !is_slow))
       return false;
   }
-  hit->is_resting = !is_edge && is_slow && room > 0.0;
+  hit->is_resting = !is_edge && is_slow;
   hit->time = hit->part;
   if (hit->side) {
     // It counts from when it is over the side, not over its neighbour

@@ -108,8 +108,14 @@ class Simplex {
       const double t = (d4 - d3) / ((d4 - d3) + (d5 - d6));
       return Keep({{1, 1.0 - t}, {2, t}});
     }
+    // The corners of something long are far away. Their mean would lose the
+    // digits that the direction to something close needs.
+    const Vector3d normal = ab.cross(ac);
+    const double square = normal.squaredNorm();
+    const Vector3d nearest = normal * (normal.dot(a) / square);
     const double sum = va + vb + vc;
-    return Keep({{0, va / sum}, {1, vb / sum}, {2, vc / sum}});
+    const Vector3d mean = Keep({{0, va / sum}, {1, vb / sum}, {2, vc / sum}});
+    return square > 0.0 ? nearest : mean;
   }
 
   // Keeps all four corners if the origin is between them
@@ -398,6 +404,11 @@ bool FindSeparation(const ConvexShape& a, const ConvexShape& b,
   Vector3d way = guess.squaredNorm() > 1e-20 ? guess : Vector3d(0, 0, -1);
   Simplex simplex;
   double least = kInfinity;
+  // Any plane between both proves that they are apart, even if rounding spoils
+  // what the last rounds find. So the best one counts.
+  Simplex best;
+  Vector3d best_way = way;
+  double best_square = 0.0;  // of its gap
   for (int round = 0; round < kMaxRounds; ++round) {
     Corner corner{Vector3d::Zero(), 0, 0, 0.0};
     double low = kInfinity, high = -kInfinity;
@@ -417,23 +428,32 @@ bool FindSeparation(const ConvexShape& a, const ConvexShape& b,
     }
     corner.place = a.points[corner.a] - b.points[corner.b];
 
+    const double square = way.squaredNorm(), room = low - high;
+    // The places of a later round are better if both planes are as good
+    constexpr double kAsGood = 1.0 - 1e-9;
+    if (simplex.size() > 0 && room > 0.0 &&
+        room * room > kAsGood * best_square * square) {
+      best_square = room * room / square;
+      best_way = way;
+      best = simplex;
+    }
     // Is no corner nearer than the plane that has been found?
-    const double square = way.squaredNorm();
-    if (simplex.size() > 0 && square - (low - high) <= 1e-10 * square) break;
+    if (simplex.size() > 0 && square - room <= 1e-10 * square) break;
     if (simplex.Contains(corner)) break;
     simplex.Add(corner);
     way = simplex.FindNearest();
-    if (simplex.size() == 4 || way.squaredNorm() < 1e-18) return false;
+    if (simplex.size() == 4 || way.squaredNorm() < 1e-18) break;
     if (way.squaredNorm() >= least) break;
     least = way.squaredNorm();
   }
+  if (best.size() == 0) return false;
 
-  separation->normal = way.normalized();
+  separation->normal = best_way.normalized();
   separation->on_a.setZero();
   separation->on_b.setZero();
-  for (int i = 0; i < simplex.size(); ++i) {
-    separation->on_a += simplex[i].share * a.points[simplex[i].a];
-    separation->on_b += simplex[i].share * b.points[simplex[i].b];
+  for (int i = 0; i < best.size(); ++i) {
+    separation->on_a += best[i].share * a.points[best[i].a];
+    separation->on_b += best[i].share * b.points[best[i].b];
   }
   separation->gap =
       a.FindLowest(separation->normal) - b.FindHighest(separation->normal);
