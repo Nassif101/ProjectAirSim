@@ -5,11 +5,13 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using Unity.Collections;
 using UnityProjectAirSim;
 using UnityProjectAirSim.Config;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using System.Runtime.InteropServices;
 
@@ -20,8 +22,7 @@ namespace UnityProjectAirSim.Sensors
     {
         private int _simRobotIndex = -1;
         private int _simSensorIndex = -1;
-        private Camera _attachedCamera;
-        private CameraFiltersScript _shaderScript;
+        private Camera _attachedCamera;  // draws in the window
 
         private CameraCaptureConfig[] _captureSettings = { };
         private Int64 _captureInterval;  // ns
@@ -29,12 +30,9 @@ namespace UnityProjectAirSim.Sensors
         private Int64 _lastCaptureTime = -1;
         private Int64 _imageRequestTime = -1;
 
-        private Camera[] _captureCams = new Camera[(int)ImageType.Count];
-        private RenderTexture[] _renderTextures =
-            new RenderTexture[(int)ImageType.Count];
-
-        private Queue<ValueTuple<Thread, ImagePackingTaskAsync>> _imagePackingTasks =
-            new Queue<ValueTuple<Thread, ImagePackingTaskAsync>>();
+        private SensorPictures[] _pictures = { };
+        private readonly List<Thread> _imagePackingThreads = new List<Thread>();
+        private ImagePackingTaskAsync _imagePackingTask;
 
         private static bool IsDepthImage(CameraCaptureConfig cs) =>
                 cs.ImageType == ImageType.DepthPerspective ||
@@ -84,9 +82,8 @@ namespace UnityProjectAirSim.Sensors
                 {
                     captureSettings.FovDegrees = PInvokeWrapper.CameraGetFieldOfView(
                         _simRobotIndex, _simSensorIndex, (int)captureSettings.ImageType);
-                    var captureCam = _captureCams[(int)captureSettings.ImageType];
-                    if (captureCam) captureCam.fieldOfView = VerticalFov(captureSettings);
                 }
+                OpenPictures();
                 // TODO Apply the other settings: aperture, focal region, ...
             }
         }
@@ -103,7 +100,6 @@ namespace UnityProjectAirSim.Sensors
             _simSensorIndex =
                 PInvokeWrapper.GetSensorIndex(robotIndex, camSettings.Id);
             _attachedCamera = GetComponent<Camera>();
-            _shaderScript = gameObject.AddComponent<CameraFiltersScript>();
             _captureInterval = (Int64)Math.Round(camSettings.CaptureInterval * 1E6) * 1000;
 
             if (!camSettings.IsEnabled)
@@ -112,159 +108,87 @@ namespace UnityProjectAirSim.Sensors
                 return;
             }
 
-            foreach (var captureSettings in camSettings.CaptureSettings)
-            {
-                InitializeCapture(captureSettings);  // TODO: add other image types
-            }
-
             _captureSettings = camSettings.CaptureSettings;
-        }
+            _attachedCamera.nearClipPlane = SensorPictures.NearClipPlane;
+            _attachedCamera.farClipPlane = SensorPictures.FarClipPlane;
 
-        private void InitializeCapture(CameraCaptureConfig captureSettings)
-        {
-            _attachedCamera.enabled = true;
-            _attachedCamera.nearClipPlane =
-                0.01f;  // TODO Confirm if this matches Unreal default
-            _attachedCamera.farClipPlane =
-                10000.0f;  // TODO Confirm if this matches Unreal default
-
-            // Render captures after main Unity camera (higher depth renders later)
-            _attachedCamera.depth = Camera.main.depth + 1;
-
-            if (captureSettings.StreamingEnabled)
+            // Render after the main Unity camera, which has -1 (higher depth renders later)
+            _attachedCamera.depth = 0;
+            if (_captureSettings.Any(captureSettings => captureSettings.StreamingEnabled))
             {
                 _attachedCamera.tag = "MainCamera";
                 // Render streaming cams after non-streaming cams to show as main
                 // viewport
-                _attachedCamera.depth += 1;
+                _attachedCamera.depth = 1;
             }
 
-            if (captureSettings.CaptureEnabled)
-            {
-                // TODO: does the rendertexture format need to match the Texture2D
-                // format?
-                RenderTexture renderTexture;
-                if (IsDepthImage(captureSettings))
-                {
-                    renderTexture =
-                        new RenderTexture(captureSettings.Width, captureSettings.Height,
-                                          24, RenderTextureFormat.RFloat);
-                }
-                else if (captureSettings.PixelsAsFloat)
-                {
-                    renderTexture =
-                        new RenderTexture(captureSettings.Width, captureSettings.Height,
-                                          24, RenderTextureFormat.ARGBFloat);
-                }
-                else
-                {
-                    renderTexture =
-                        new RenderTexture(captureSettings.Width, captureSettings.Height,
-                                          24 /*16*/, RenderTextureFormat.ARGB32);
-                }
-                renderTexture.Create();
-
-                // TODO: handle other settings: gamma, etc
-                _attachedCamera.fieldOfView = VerticalFov(captureSettings);
-
-                _renderTextures[(int)captureSettings.ImageType] = renderTexture;
-                _captureCams[(int)captureSettings.ImageType]
-                = CreateHiddenCameraCopy(captureSettings);
-            }
+            OpenPictures();
         }
 
-        private Camera CreateHiddenCameraCopy(CameraCaptureConfig captureSettings)
+        // Images of the same size and angle share a hidden camera, which draws them together
+        private void OpenPictures()
         {
-            var camObj =
-                new GameObject(captureSettings.ImageType.ToString(), typeof(Camera));
+            foreach (var pictures in _pictures) Destroy(pictures.gameObject);
+
+            // As in the simulator, the last settings of a type count
+            var toDraw = _captureSettings
+                .GroupBy(captureSettings => captureSettings.ImageType)
+                .Select(sameType => sameType.Last())
+                .Where(captureSettings => captureSettings.CaptureEnabled && CanDraw(captureSettings))
+                .ToArray();
+            _pictures = toDraw
+                .GroupBy(captureSettings =>
+                    (captureSettings.Width, captureSettings.Height, captureSettings.FovDegrees))
+                .Select(sameView => OpenPictures(sameView.ToArray()))
+                .ToArray();
+
+            // TODO: handle other settings: gamma, etc
+            if (toDraw.Length > 0) _attachedCamera.fieldOfView = VerticalFov(toDraw.Last());
+        }
+
+        private SensorPictures OpenPictures(CameraCaptureConfig[] captureSettings)
+        {
+            var camObj = new GameObject("Pictures", typeof(Camera), typeof(SensorPictures));
             camObj.hideFlags = HideFlags.HideAndDontSave;
-            camObj.transform.parent = transform;
+            camObj.transform.SetParent(transform, false);
 
-            var newCamera = camObj.GetComponent<Camera>();
-            newCamera.CopyFrom(_attachedCamera);
-            newCamera.enabled = false;  // renders only when an image is due
-            // Smooth edges would mix the labels of two things to that of a third
-            newCamera.allowMSAA = captureSettings.ImageType == ImageType.Scene;
-            newCamera.targetTexture =
-                _renderTextures[(int)captureSettings.ImageType];
-            return newCamera;
+            var pictures = camObj.GetComponent<SensorPictures>();
+            pictures.Open(captureSettings, VerticalFov(captureSettings[0]));
+            return pictures;
         }
 
-        private Texture2D CopyRenderTextureToCPU(TextureFormat format,
-                                                 Rect captureRect)
+        // An image that cannot be right is not sent at all
+        private bool CanDraw(CameraCaptureConfig captureSettings)
         {
-            // Note: Texture2D allocation is not automatically garbage
-            // collected, needs to be manually destroyed when done using it
-            // to prevent memory leak.
-            var cpuTexture = new Texture2D((int)captureRect.width,
-                                           (int)captureRect.height, format, false);
-            cpuTexture.ReadPixels(captureRect, 0, 0);
-            return cpuTexture;
-        }
-
-        private void CaptureSingleFrame(CameraCaptureConfig captureSettings,
-                                        ref ImagePackingTaskAsync
-                                            imagePackingTask)
-        {
-            if (!captureSettings.CaptureEnabled)
+            var (type, width, height) =
+                (captureSettings.ImageType, captureSettings.Width, captureSettings.Height);
+            string problem = null;
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
             {
-                return;
+                problem = "the app runs without graphics";
+            }
+            else if (!Enum.IsDefined(typeof(ImageType), type) || type == ImageType.Count)
+            {
+                problem = "there is no such image type";
+            }
+            else if (width < 1 || height < 1 || Math.Max(width, height) > SystemInfo.maxTextureSize)
+            {
+                problem = $"{width} x {height} pixels are not possible";
+            }
+            else if (!(captureSettings.FovDegrees > 0 && captureSettings.FovDegrees < 180))
+            {
+                problem = $"{captureSettings.FovDegrees} degrees are not possible";
+            }
+            else if (!SystemInfo.IsFormatSupported(
+                SensorPictures.FormatOf(type),
+                GraphicsFormatUsage.Render | GraphicsFormatUsage.ReadPixels))
+            {
+                problem = $"this graphics card cannot draw {SensorPictures.FormatOf(type)}";
             }
 
-            var captureCam = _captureCams[(int)captureSettings.ImageType];
-            var renderTexture = _renderTextures[(int)captureSettings.ImageType];
-
-            _shaderScript.SetShaderEffect(captureCam, captureSettings);
-
-            var prevActiveRT = RenderTexture.active;
-            var prevCameraRT = captureCam.targetTexture;
-
-            // render to offscreen texture (readonly from CPU side)
-            RenderTexture.active = renderTexture;
-            captureCam.targetTexture = renderTexture;
-
-            captureCam.Render();
-
-            var captureRect =
-                new Rect(0, 0, captureSettings.Width, captureSettings.Height);
-            var captureResults = new CaptureResults { Settings = captureSettings };
-
-            if (IsDepthImage(captureSettings))
-            {
-                // Even though the render texture's format for the depth image is RFloat,
-                // we use RGBAFloat so that it gets read correctly into the Color struct.
-                captureResults.Texture =
-                    CopyRenderTextureToCPU(TextureFormat.RGBAFloat, captureRect);
-                captureResults.ImageDataForFloat = captureResults.Texture.GetPixelData<Color>(0);
-            }
-            else if (!captureSettings.Compress && !captureSettings.PixelsAsFloat)
-            {
-                captureResults.Texture =
-                    CopyRenderTextureToCPU(TextureFormat.RGBA32, captureRect);
-                captureResults.ImageData = captureResults.Texture.GetPixelData<Color32>(0);
-            }
-            else if (captureSettings.Compress && !captureSettings.PixelsAsFloat)
-            {
-                captureResults.Texture =
-                    CopyRenderTextureToCPU(TextureFormat.RGBA32, captureRect);
-                captureResults.PngImageData =
-                    captureResults.Texture.EncodeToPNG();  // Basically no background work here.
-            }
-            else if (!captureSettings.Compress && captureSettings.PixelsAsFloat)
-            {
-                captureResults.Texture =
-                    CopyRenderTextureToCPU(TextureFormat.RGBAFloat, captureRect);
-                captureResults.ImageDataForFloat = captureResults.Texture.GetPixelData<Color>(0);
-            }
-
-            imagePackingTask.CaptureResults[(int)captureSettings.ImageType] =
-                captureResults;
-
-            // restore state and cleanup
-            captureCam.targetTexture = prevCameraRT;
-            RenderTexture.active = prevActiveRT;
-
-            // TODO: do we need to destroy the cpu texture when finished?
+            if (problem == null) return true;
+            Debug.LogError($"[UnityCamera] No images of type {(int)type} from {name}: {problem}.");
+            return false;
         }
 
         public bool IsDue(Int64 simTime)
@@ -288,7 +212,7 @@ namespace UnityProjectAirSim.Sensors
             // The robot was just moved, so point the camera again
             transform.parent.GetComponent<UnityCameraGimbal>().Level();
             ApplyChanges();
-            DestroyFinishedTextures();
+            _imagePackingThreads.RemoveAll(thread => !thread.IsAlive);
 
             PInvokeWrapper.AddCameraRequestToCaptureQueue(
                 _simRobotIndex, _simSensorIndex, simTime);
@@ -304,46 +228,62 @@ namespace UnityProjectAirSim.Sensors
                 Published = published,
             };
 
-            foreach (var captureSettings in _captureSettings)
+            _imagePackingTask = imagePackingTask;  // starts in OnFetched, also after an error
+            try
             {
-                CaptureSingleFrame(captureSettings, ref imagePackingTask);
+                foreach (var pictures in _pictures)
+                {
+                    pictures.Draw();
+                    foreach (var captureSettings in pictures.Settings)
+                    {
+                        var capture = new CaptureResults(captureSettings);
+                        imagePackingTask.CaptureResults.Add(capture);
+                        capture.Request = AsyncGPUReadback.RequestIntoNativeArray(
+                            ref capture.Pixels, pictures.Picture(captureSettings.ImageType).rt);
+                    }
+                }
             }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+            }
+        }
 
-            var imagePackingThread =
-                new Thread(new ThreadStart(imagePackingTask.PackImages));
-            _imagePackingTasks.Enqueue((imagePackingThread, imagePackingTask));
+        public void OnFetched()
+        {
+            var imagePackingTask = _imagePackingTask;
+            if (imagePackingTask == null) return;
+            _imagePackingTask = null;
+
+            foreach (var capture in imagePackingTask.CaptureResults)
+            {
+                capture.HasError = capture.Request?.hasError ?? true;
+            }
+            var imagePackingThread = new Thread(imagePackingTask.PackImages);
+            _imagePackingThreads.Add(imagePackingThread);
             imagePackingThread.Start();
         }
 
         public void Finish()
         {
-            foreach (var (thread, _) in _imagePackingTasks) thread.Join(1000);
-            DestroyFinishedTextures();
-        }
-
-        // Has to be done on the main thread
-        private void DestroyFinishedTextures()
-        {
-            while (_imagePackingTasks.Count > 0 && !_imagePackingTasks.Peek().Item1.IsAlive)
-            {
-                var completedTask = _imagePackingTasks.Dequeue();
-                foreach (var captureResult in completedTask.Item2.CaptureResults)
-                {
-                    if (captureResult != null) Destroy(captureResult.Texture);
-                }
-            }
+            foreach (var thread in _imagePackingThreads) thread.Join(1000);
+            _imagePackingThreads.Clear();
         }
 
         private class CaptureResults
         {
-            public CameraCaptureConfig Settings;
-            public Texture2D Texture;
+            public readonly CameraCaptureConfig Settings;
+            public NativeArray<byte> Pixels;  // 4 bytes each, the lowest row comes first
+            public AsyncGPUReadbackRequest? Request;
+            public bool HasError;
 
-            // Only one of the following would be filled depending on the image type
-            public NativeArray<Color32>
-                ImageData;  // TODO: can use ReadOnly type instead
-            public NativeArray<Color> ImageDataForFloat;
-            public byte[] PngImageData;
+            public CaptureResults(CameraCaptureConfig settings)
+            {
+                Settings = settings;
+                Pixels = new NativeArray<byte>(
+                    settings.Width * settings.Height * 4, Allocator.Persistent,
+                    NativeArrayOptions.UninitializedMemory);
+            }
         }
 
         /// <summary>
@@ -352,8 +292,7 @@ namespace UnityProjectAirSim.Sensors
         /// </summary>
         private class ImagePackingTaskAsync
         {
-            public CaptureResults[] CaptureResults =
-                new CaptureResults[(int)ImageType.Count];
+            public readonly List<CaptureResults> CaptureResults = new List<CaptureResults>();
             public Int64 Timestamp;
             public Vector3 CamPos;
             public Quaternion CamRot;
@@ -363,19 +302,20 @@ namespace UnityProjectAirSim.Sensors
 
             private InteropImageMessage PackSingleCapture(CaptureResults capture)
             {
-                byte[] outImageData = new byte[] { };
-                var encoding = "BGR";
+                int width = capture.Settings.Width, height = capture.Settings.Height;
+                byte[] outImageData;
+                string encoding;
 
                 if (IsDepthImage(capture.Settings))
                 {
-                    outImageData = new byte[capture.ImageDataForFloat.Length * 2];
+                    var depth = capture.Pixels.Reinterpret<float>(sizeof(byte));
+                    outImageData = new byte[depth.Length * 2];
                     int dataIndex = 0;
-                    for (int y = capture.Settings.Height - 1; y >= 0; --y)
+                    for (int y = height - 1; y >= 0; --y)
                     {
-                        for (int x = 0; x < capture.Settings.Width; ++x)
+                        for (int x = 0; x < width; ++x)
                         {
-                            var i = y * capture.Settings.Width + x;
-                            var depthMeters = capture.ImageDataForFloat[i].r;
+                            var depthMeters = depth[y * width + x];
                             if (depthMeters == 0) depthMeters = float.PositiveInfinity;  // the sky
                             var half = Unity.Mathematics.math.f32tof16(depthMeters);
                             outImageData[dataIndex++] = (byte)half;
@@ -384,51 +324,30 @@ namespace UnityProjectAirSim.Sensors
                     }
                     encoding = "16FC1"; // 16-bit float, 1 channel for depth in m
                 }
-                else if (!capture.Settings.Compress &&
-                         !capture.Settings.PixelsAsFloat)
+                else if (capture.Settings.Compress)
                 {
-                    outImageData = new byte[capture.ImageData.Length * 3];
+                    // SRGB: the bytes are the final values already, for every type
+                    outImageData = ImageConversion.EncodeArrayToPNG(
+                        capture.Pixels.ToArray(), GraphicsFormat.R8G8B8A8_SRGB,
+                        (uint)width, (uint)height);
+                    encoding = "PNG";
+                }
+                else
+                {
+                    var colors = capture.Pixels.Reinterpret<Color32>(sizeof(byte));
+                    outImageData = new byte[colors.Length * 3];
                     int dataIndex = 0;
-                    for (int y = capture.Settings.Height - 1; y >= 0; --y)
+                    for (int y = height - 1; y >= 0; --y)
                     {
-                        for (int x = 0; x < capture.Settings.Width; ++x)
+                        for (int x = 0; x < width; ++x)
                         {
-                            var i = y * capture.Settings.Width + x;
-                            var c = capture.ImageData[i];
+                            var c = colors[y * width + x];
                             outImageData[dataIndex++] = c.b;
                             outImageData[dataIndex++] = c.g;
                             outImageData[dataIndex++] = c.r;
                         }
                     }
                     encoding = "BGR";
-                }
-                else if (capture.Settings.Compress &&
-                         !capture.Settings.PixelsAsFloat)
-                {
-                    outImageData = capture.PngImageData;
-                    encoding = "PNG";
-                }
-                else if (!capture.Settings.Compress &&
-                         capture.Settings.PixelsAsFloat)
-                {
-                    outImageData = new byte[capture.ImageDataForFloat.Length * 3];
-                    int dataIndex = 0;
-                    for (int y = capture.Settings.Height - 1; y >= 0; --y)
-                    {
-                        for (int x = 0; x < capture.Settings.Width; ++x)
-                        {
-                            var i = y * capture.Settings.Width + x;
-                            var c = capture.ImageDataForFloat[i];
-                            outImageData[dataIndex++] = (byte)(c.b * 255);
-                            outImageData[dataIndex++] = (byte)(c.g * 255);
-                            outImageData[dataIndex++] = (byte)(c.r * 255);
-                        }
-                    }
-                    encoding = "BGR";
-                }
-                else
-                {
-                    Console.WriteLine($"Unsupported combination of camera options.");
                 }
 
                 return new InteropImageMessage(
@@ -444,14 +363,18 @@ namespace UnityProjectAirSim.Sensors
                 var imageMessages = new InteropImageMessage[(int)ImageType.Count];
                 foreach (var capture in CaptureResults)
                 {
-                    if (capture == null) continue;
                     try
                     {
+                        if (capture.HasError) throw new Exception("The graphics card did not send it.");
                         imageMessages[(int)capture.Settings.ImageType] = PackSingleCapture(capture);
                     }
                     catch (Exception e)
                     {
-                        Debug.LogException(e);  // the other images are not lost
+                        Debug.LogError($"[UnityCamera] Lost an image of type {(int)capture.Settings.ImageType}: {e}");
+                    }
+                    finally
+                    {
+                        capture.Pixels.Dispose();
                     }
                 }
 

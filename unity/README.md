@@ -76,6 +76,31 @@ If a port is already in use, the app writes this into its log and closes. Two
 apps without `-logFile` overwrite each other's log. Drones that fly with PX4 or
 ArduPilot need ports of their own too, in their robot files.
 
+## Pictures and light
+
+The project draws with Unity's Universal Render Pipeline (URP). All its settings
+are made by a script, *Project AirSim > Convert To URP*. Run it again after an
+update of Unity or a change of the values in `ConvertToUrp.cs`.
+
+These switches of the app matter for pictures:
+
+| Switch | Effect |
+| ------ | ------ |
+| `-batchmode` | No window. Cameras work as usual. |
+| `-screen-quality light` | For weaker computers: fewer and shorter shadows, rougher edges in the colour picture. Distances, labels and directions stay the same. |
+| `-nographics` | No graphics card is needed. Cameras send nothing, everything else works. |
+
+- **Sun and sky:** The scene needs one *Directional Light*, the sun. Only its
+  direction and colour count. How bright sun and sky are, the look of the sky
+  and the exposure follow from the height of the sun above the horizon. Nothing
+  has to be baked. A scene without a sun keeps the light that you give it.
+- **Rooms:** The light of the sky also reaches the inside of buildings, as URP
+  does not calculate what walls keep out. Rooms are therefore too bright.
+- **Materials:** Materials for the built-in pipeline show up pink. Convert those
+  of your own world with *Window > Rendering > Render Pipeline Converter*.
+- **Distances:** They come as 16-bit floats. The steps are 2 mm at 3 m, 8 mm at
+  10 m and 6 cm at 100 m.
+
 ## Your own world
 
 The simulator looks for contacts itself, in every simulated step. Unity only

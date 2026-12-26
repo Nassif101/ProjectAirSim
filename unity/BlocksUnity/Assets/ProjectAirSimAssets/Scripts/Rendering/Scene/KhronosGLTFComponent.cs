@@ -17,6 +17,7 @@ using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityGLTF.Loader;
+using UnityProjectAirSim.Sensors;
 
 namespace UnityGLTF
 {
@@ -117,6 +118,7 @@ namespace UnityGLTF
         private void LoadCompleteAction(GameObject obj, ExceptionDispatchInfo exceptionDispatchInfo)
         {
             isLoadingComplete = true;
+            if (obj != null) Labels.Add(obj);
             onLoadComplete?.Invoke(obj, exceptionDispatchInfo);
         }
     }

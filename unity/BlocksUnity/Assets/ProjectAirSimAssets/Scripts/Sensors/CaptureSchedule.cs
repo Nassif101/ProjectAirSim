@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+using UnityEngine.Rendering;
 using UnityProjectAirSim.Robot;
 
 namespace UnityProjectAirSim.Sensors
@@ -28,6 +29,9 @@ namespace UnityProjectAirSim.Sensors
         /// The sensor calls published() once its result is on its way to the client.
         /// </summary>
         void Capture(Int64 simTime, Action published);
+
+        /// <summary>After everything that was asked from the graphics card has come.</summary>
+        void OnFetched() { }
 
         /// <summary>Waits for results that are still being worked on.</summary>
         void Finish();
@@ -165,6 +169,11 @@ namespace UnityProjectAirSim.Sensors
                         OnPublished(next);
                     }
                 }
+
+                // Fetch the images of all cameras together, so that the graphics card can work
+                // on the first while the next is prepared
+                AsyncGPUReadback.WaitAllRequests();
+                foreach (var sensor in moment.Sensors) sensor.OnFetched();
             }
 
             if (moment != null)

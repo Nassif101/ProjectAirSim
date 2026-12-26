@@ -277,8 +277,7 @@ namespace UnityProjectAirSim.Sensors
                 if (!didHit) continue;
 
                 // Get segmentation ID of the hit component
-                var hitObjName = hitInfo.collider.gameObject.name;
-                int segmentationId = CameraFiltersScript.GetSegmentationId(hitObjName);
+                int segmentationId = Labels.IdOf(hitInfo.collider.gameObject);
 
                 // Calculate relative location in world frame from sensor to hit point
                 Vector3 pointWorldFrame = hitInfo.point - transform.position;

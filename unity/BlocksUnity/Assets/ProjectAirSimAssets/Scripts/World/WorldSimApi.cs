@@ -167,7 +167,7 @@ namespace UnityProjectAirSim.World
             newObj.transform.rotation = UnityTransform.NEDToUnityEUN(pose.orientation);
             newObj.transform.localScale = new Vector3(scale.y, scale.z, scale.x);
             Obstacles.Add(newObj);
-            CameraFiltersScript.AddNewObject(name);
+            Labels.Add(newObj);
         }
 
 

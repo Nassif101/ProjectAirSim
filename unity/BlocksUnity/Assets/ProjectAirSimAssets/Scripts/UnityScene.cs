@@ -8,6 +8,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using UnityProjectAirSim.Config;
 using UnityProjectAirSim.Rendering.Scene;
@@ -24,8 +25,13 @@ namespace UnityProjectAirSim
     {
         private static List<GameObject> Robots = new List<GameObject>();
         GISRenderer GISRendererComponent;
+        private Camera _mainCamera;
 
-        void Awake() { }
+        void Awake()
+        {
+            SkyLight.Apply();
+            _mainCamera = Camera.main;
+        }
 
         // Start is called before the first frame update
         void Start() { }
@@ -69,6 +75,7 @@ namespace UnityProjectAirSim
             }
 
             Obstacles.SendAll();
+            TurnOffUnseenCameras();
 
             CaptureSchedule.Start();
 
@@ -92,6 +99,7 @@ namespace UnityProjectAirSim
                 Destroy(robot);
             }
             Robots.Clear();
+            _mainCamera.enabled = true;
 
             if (GISRendererComponent != null)
             {
@@ -106,26 +114,27 @@ namespace UnityProjectAirSim
             // TODO
         }
 
+        // The window shows only the camera that is drawn last. Without a window nobody would
+        // see any of them. The images for the clients come from other cameras.
+        private void TurnOffUnseenCameras()
+        {
+            var cameras = Robots.SelectMany(robot => robot.GetComponentsInChildren<Camera>())
+                .Where(camera => camera.enabled)
+                .Append(_mainCamera)
+                .OrderBy(camera => camera.depth)
+                .ToArray();
+            foreach (var camera in cameras)
+            {
+                camera.enabled = camera == cameras.Last() && !Application.isBatchMode;
+            }
+        }
+
         private void InitSegmentationIDs(SceneConfig sceneConfig)
         {
-            CameraFiltersScript.InitializeSegmentationIdsDict();
-
-            CameraFiltersScript.AreIdsMadeFromNames =
-                sceneConfig.Segmentation != null && sceneConfig.Segmentation.InitializeIds;
-            if (!CameraFiltersScript.AreIdsMadeFromNames) return;
-
-            // Re-initialize segmentation IDs as hash of their names
-            var renderers = FindObjectsOfType<Renderer>();
-            foreach (var r in renderers)
-            {
-                var objectName = r.gameObject.name;
-                // TODO Support use-owner-name to find root object name
-                // TODO Support ignore-existing to only set new IDs for un-set ones
-
-                var segId = CameraFiltersScript.CalculateSegmentationId(objectName);
-
-                bool result = CameraFiltersScript.SetSegmentationId(objectName, segId, false);
-            }
+            // Initialize segmentation IDs as hash of their names
+            // TODO Support use-owner-name to find root object name
+            // TODO Support ignore-existing to only set new IDs for un-set ones
+            Labels.Start(sceneConfig.Segmentation != null && sceneConfig.Segmentation.InitializeIds);
         }
     }
 }
