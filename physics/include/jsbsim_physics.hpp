@@ -28,7 +28,7 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
  public:
   JSBSimPhysicsBody() {}
   explicit JSBSimPhysicsBody(const Robot& robot);
-  ~JSBSimPhysicsBody() override {}
+  ~JSBSimPhysicsBody() override;
 
   void InitializeJSBSimPhysicsBody(const Robot& robot);
   double GetJSBSimDtSec() const { return jsbsim_dt_sec_; }
@@ -42,7 +42,6 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   bool WriteRobotData(const Kinematics& kinematics,
                       TimeNano external_time_stamp = -1);
 
-  bool IsStillGrounded();
   bool IsLandingCollision();
   bool NeedsCollisionResponse(const Kinematics& next_kin);
 
@@ -62,12 +61,15 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   // Changes a step of the airplane so that it stays out of all obstacles
   void AvoidObstacles(TimeSec dt_sec, Kinematics* next_kin);
 
+  // True once JSBSim produced a non-physical state. The body is then frozen
+  // at its last valid pose and JSBSim is no longer stepped.
+  bool HasDivergedState() const { return state_diverged_; }
+
  protected:
   friend class JSBSimPhysicsModel;
 
   Robot sim_robot_;
 
-  bool is_grounded_;
   Vector3 env_gravity_;
   float env_air_density_;
   Vector3 env_wind_velocity_;
@@ -83,25 +85,41 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   RobotContacts contacts_;                // which it finds itself if told to
   uint64_t kinematics_version_ = 0;       // of the robot's, after the last step
   std::vector<Eigen::Vector3d> corners_;  // that others have told
+  Eigen::Vector3d balance_;               // from where its places are told
   JSBSimUprightGroundCallback* wheel_ground_ = nullptr;  // JSBSim owns it
   bool is_upright_ = true;
+  int wheels_ = 0;  // that were out when it got its shape
 
   static constexpr float kGroundCollisionAxisTol = 0.01f;
-  static constexpr float kCollisionOffset = 0.001f;  // land with 1 mm air gap
+  // NED normal of the steepest slope treated as ground (45 deg)
+  static constexpr float kMaxGroundSlopeNormalZ = -0.7071f;
+  // How far a surface may be from JSBSim's ground and still be that ground
+  static constexpr float kGroundHeightTolerance = 0.5f;
 
  private:
   void EnsureJSBSimInitialized();
   void InitializeJSBSim();
   // The program that shows the world may not tell what is in it
   bool KnowsGround() const { return ground_ != nullptr && !ground_->IsEmpty(); }
+  double FindGroundAltitude(const Vector3& position);
+  int CountWheels() const;
   double GetDeepestWheel() const;
   std::vector<Eigen::Vector3d> GetCorners() const;
   bool HasRoomFor(const std::vector<Eigen::Vector3d>& corners) const;
   bool IsTakeoffCommandActive() const;
-  void SyncJSBSimStateToKinematics(const Kinematics& kinematics);
-
+  // `push` is what the obstacles add to its acceleration
+  void SyncJSBSimStateToKinematics(
+      const Kinematics& kinematics,
+      const Accelerations& push = Accelerations::Zero());
   // Lets the ground push as it does in the state in which JSBSim is now
-  void UpdateGroundForces();
+  void UpdateGroundForces(const Accelerations& push);
+  // Takes mass and inertia from JSBSim, which owns them (they change with fuel)
+  void UpdateMassPropertiesFromModel();
+  bool IsModelTouchingGround() const;
+  // Whether JSBSim's ground reactions hold the vehicle on the surface that was
+  // hit. False for models without contacts and for roofs and other objects that
+  // JSBSim's ground does not include.
+  bool IsHitOnModelGround() const;
   Kinematics GetKinematicsFromModel();
   Vector3 GetModelAngularAcceleration();
   Vector3 GetModelLinearAcceleration();
@@ -111,11 +129,16 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   Vector3 GetModelPosition();
   Vector3 GetModelCoordinates();
   void SetJSBSimAltitudeGrounded(float delta_altitude);
+  // Empty when JSBSim's state is usable, otherwise why it is not.
+  std::string CheckModelState() const;
+  void MarkStateDiverged(const std::string& reason);
+  Kinematics GetFrozenKinematics() const;
 
   Vector3d home_geopoint_;
   std::shared_ptr<JSBSim::FGFDMExec> model_;
   double jsbsim_dt_sec_ = kDefaultJSBSimDtSec;
   bool jsbsim_initialized_ = false;
+  bool state_diverged_ = false;
 };
 
 // -----------------------------------------------------------------------------
@@ -135,7 +158,7 @@ class JSBSimPhysicsModel {
                                         const Quaternion& orientation);
 
   Kinematics CalcNextKinematicsNoCollision(
-      TimeSec dt_sec, std::shared_ptr<JSBSimPhysicsBody>& fp_body);
+      TimeNano dt_nanos, std::shared_ptr<JSBSimPhysicsBody>& fp_body);
 
   Kinematics CalcNextKinematicsWithCollision(
       TimeSec dt_sec, std::shared_ptr<JSBSimPhysicsBody>& fp_body);

@@ -2,7 +2,7 @@
 
 Project AirSim supports multiple robots in the same simulation, including multiple robots of the same or different types.
 
-Each robot can also have it's own physics type that will run on the common simulation clock and interact with the same common environment, but the robots can not interact with each other. Only Unreal detects it when they touch, in Unity and in the Project AirSim Runtime they fly through each other. Also, multiple physics types for a single robot is not supported.
+Each robot can also have it's own physics type that will run on the common simulation clock and interact with the same common environment. In Unreal, robots with Fast Physics or JSBSim push each other when they touch, and any other robot is like a fixed object for them. In Unity and in the Project AirSim Runtime robots fly through each other. Also, multiple physics types for a single robot is not supported.
 
 ## How to use multiple robots
 

@@ -448,6 +448,7 @@ class Constant {
     static constexpr const char* angular_drag_coefficient =
         "angular-drag-coefficient";
     static constexpr const char* home_geo_point = "home-geo-point";
+    static constexpr const char* tile_server = "tile-server";
     static constexpr const char* wind = "wind";
     static constexpr const char* velocity = "velocity";
     static constexpr const char* height_exponent = "height-exponent";
@@ -499,6 +500,7 @@ class Constant {
         "unreal-vehicle-settings";
     static constexpr const char* parameter_index = "parameter-index";
     static constexpr const char* control_signal_index = "control-signal-index";
+    static constexpr const char* max_speed = "max-speed";
     static constexpr const char* steering_connected = "steering-connected";
     static constexpr const char* engine_connected = "engine";
     static constexpr const char* steering = "steering";

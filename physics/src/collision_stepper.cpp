@@ -368,6 +368,9 @@ void CollisionStepper::FindClose(const Obstacles& obstacles,
   const double max_speed = std::sqrt(2.0 * energy * body.GetMassInv());
   const double max_spin = std::sqrt(2.0 * energy * body.GetInertiaInv().norm());
   range_ = dt_sec * (max_speed + max_spin * reach_ + kMaxRecoverySpeed);
+  // Another vehicle that runs into it also moves it at once
+  const double way = (next.pose.position.cast<double>() - position).norm();
+  range_ = std::max(range_, way + dt_sec * kMaxRecoverySpeed);
   // Far from the origin its position is rounded, and skins are thicker by that
   range_ += std::ldexp(position.cwiseAbs().maxCoeff(), -21);
 
