@@ -97,6 +97,7 @@ namespace UnityProjectAirSim.Robot
                     // TODO Log warning
                 }
             }
+            IndoorLight.LightUp(this);
         }
 
         public void Initialize(RobotConfig robotConfig, string robotName,

@@ -56,6 +56,9 @@ namespace UnityProjectAirSim.World
             ApplySky(toSun, exposure * skyLight, exposure * GroundReflectance * groundLight);
         }
 
+        /// <summary>For a world inside a building at night. Only its lamps give light.</summary>
+        public static void TurnOff() => ApplySky(Vector3.up, 0, 0);
+
         private static void ApplySky(Vector3 toSun, float skyLight, float ground)
         {
             // The formula gives how bright the parts of the sky are compared with each other.

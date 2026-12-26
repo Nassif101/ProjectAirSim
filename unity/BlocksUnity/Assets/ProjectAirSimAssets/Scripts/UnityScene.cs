@@ -71,6 +71,8 @@ namespace UnityProjectAirSim
             var sceneConfig =
                 JsonConvert.DeserializeObject<SceneConfig>(sceneConfigJSON);
 
+            GeneratedWorld.Load();
+
             if (sceneConfig.Actors != null)
             {
                 foreach (var actorConfig in sceneConfig.Actors)
@@ -115,6 +117,7 @@ namespace UnityProjectAirSim
         {
             CaptureSchedule.Stop();
             Obstacles.Stop();
+            GeneratedWorld.Unload();
 
             foreach (var robot in Robots)
             {

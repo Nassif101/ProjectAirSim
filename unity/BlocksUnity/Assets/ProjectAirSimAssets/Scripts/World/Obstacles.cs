@@ -192,7 +192,8 @@ namespace UnityProjectAirSim.World
             foreach (var collider in Object.FindObjectsByType<Collider>(
                          FindObjectsInactive.Exclude))
             {
-                if (!Entries.ContainsKey(collider)) Add(collider);
+                if (!Entries.ContainsKey(collider) && !GeneratedWorld.Has(collider))
+                    Add(collider);
             }
             ConvexPoints.Clear();
         }

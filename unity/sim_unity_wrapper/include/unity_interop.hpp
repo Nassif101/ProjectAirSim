@@ -41,6 +41,23 @@ struct InteropVector3 {
   }
 };
 
+// The triangles of a model that have the same material. The arrays belong to
+// the world and stay there until the scene is unloaded.
+struct InteropWorldMesh {
+  const char* material;
+  int point_count;
+  const float* points;          // x, y and z of each
+  const float* normals;         // likewise
+  const float* picture_places;  // to the right and up, of each
+  int index_count;
+  const int* triangles;
+};
+
+struct InteropWorldGround {
+  const float* depths;          // of all points
+  const unsigned char* shares;  // of all materials for each point, 255 together
+};
+
 struct InteropQuaternion {
   float x;
   float y;

@@ -10,6 +10,26 @@ using UnityEngine;
 namespace UnityProjectAirSim
 {
 
+    /// <summary>Arrays that belong to the library, see unity_interop.hpp</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct InteropWorldMesh
+    {
+        public IntPtr material;
+        public Int32 pointCount;
+        public IntPtr points;
+        public IntPtr normals;
+        public IntPtr picturePlaces;
+        public Int32 indexCount;
+        public IntPtr triangles;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct InteropWorldGround
+    {
+        public IntPtr depths;
+        public IntPtr shares;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct InteropVector3
     {

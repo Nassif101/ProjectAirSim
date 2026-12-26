@@ -10,6 +10,7 @@ using UnityEngine;
 
 using UnityProjectAirSim;
 using UnityProjectAirSim.Config;
+using UnityProjectAirSim.World;
 
 namespace UnityProjectAirSim.Sensors
 {
@@ -344,7 +345,7 @@ namespace UnityProjectAirSim.Sensors
             {
                 var isOwn = _lidarSettings.DisableSelfHits &&
                             hitInfo.collider.transform.IsChildOf(transform.parent);
-                if (!isOwn) return true;
+                if (!isOwn && !Leaves.IsHole(hitInfo)) return true;
                 lidarBodyLoc = hitInfo.point + behind * rayDirectionVector;
             }
             return false;

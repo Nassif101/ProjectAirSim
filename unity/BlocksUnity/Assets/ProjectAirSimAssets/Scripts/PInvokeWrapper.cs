@@ -56,6 +56,30 @@ namespace UnityProjectAirSim
             Int32 actorIndex, InteropCollisionInfo collisionInfo);
 
         [DllImport(DLL_NAME)]
+        public static extern IntPtr GetWorldJSON();
+
+        [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool GetWorldMesh(Int32 model, Int32 look, Int32 mesh,
+                                               out InteropWorldMesh worldMesh);
+
+        [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool GetWorldGround(out InteropWorldGround worldGround);
+
+        [DllImport(DLL_NAME)]
+        public static extern float MakeWorldLight();
+
+        [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool GetWorldLight(Int32 thing, Int32 look, Int32 numberCount,
+                                                [Out] float[] light);
+
+        [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool GetWorldLightAt(float[] place, [Out] float[] light);
+
+        [DllImport(DLL_NAME)]
         public static extern void ClearObstacles();
 
         [DllImport(DLL_NAME)]

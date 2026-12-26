@@ -15,6 +15,8 @@
 #include "core_sim/message/image_message.hpp"
 #include "core_sim/sensors/camera.hpp"
 #include "core_sim/service_method.hpp"
+#include "core_sim/world/generated_world.hpp"
+#include "core_sim/world/world_light.hpp"
 #include "nng/nng.h"
 #include "physics_world.hpp"
 #include "tile_manager.hpp"
@@ -266,6 +268,122 @@ Eigen::Affine3d ToPlace(const UnityInterop::InteropVector3* columns) {
 }
 
 }  // namespace
+
+namespace {
+
+std::unique_ptr<projectairsim::WorldLight> world_light;
+
+const projectairsim::GeneratedWorld* GetWorld() {
+  return simserver ? simserver->GetScene().GetWorld().get() : nullptr;
+}
+
+template <typename Matrix>
+nlohmann::json ToJson(const Matrix& numbers) {
+  return std::vector<typename Matrix::Scalar>(numbers.data(),
+                                              numbers.data() + numbers.size());
+}
+
+nlohmann::json ToJson(const projectairsim::GeneratedWorld& world) {
+  nlohmann::json json = {{"is-indoors", world.is_indoors},
+                         {"models", nlohmann::json::array()},
+                         {"things", nlohmann::json::array()},
+                         {"lamps", nlohmann::json::array()}};
+  for (const auto& model : world.models) {
+    std::vector<size_t> mesh_counts;
+    for (const auto& look : model.looks) mesh_counts.push_back(look.size());
+    json["models"].push_back({{"name", model.name}, {"looks", mesh_counts}});
+  }
+  for (const auto& thing : world.things) {
+    json["things"].push_back({{"name", thing.name},
+                              {"model", thing.model},
+                              {"place", ToJson(thing.place)},
+                              {"turn", ToJson(thing.turn.coeffs())},
+                              {"size", thing.size}});
+  }
+  for (const auto& lamp : world.lamps) {
+    json["lamps"].push_back({{"place", ToJson(lamp.place)},
+                             {"color", ToJson(lamp.color)},
+                             {"lumens", lamp.lumens},
+                             {"reach", lamp.reach}});
+  }
+  json["ground"] = {{"place", ToJson(world.ground.place)},
+                    {"step", world.ground.step},
+                    {"count", world.ground.count},
+                    {"materials", world.ground.materials}};
+  return json;
+}
+
+}  // namespace
+
+const char* GetWorldJSON() {
+  static std::string text;  // what C# gets has to stay for a while
+  world_light.reset();      // that of the world before
+  const auto* world = GetWorld();
+  text = world != nullptr ? ToJson(*world).dump() : "";
+  return text.c_str();
+}
+
+bool GetWorldMesh(int model, int look, int mesh,
+                  UnityInterop::InteropWorldMesh* out_mesh) {
+  const auto* world = GetWorld();
+  const auto has = [](const auto& list, int index) {
+    return index >= 0 && index < static_cast<int>(list.size());
+  };
+  if (world == nullptr || out_mesh == nullptr || !has(world->models, model) ||
+      !has(world->models[model].looks, look) ||
+      !has(world->models[model].looks[look], mesh)) {
+    return false;
+  }
+  const auto& source = world->models[model].looks[look][mesh];
+  out_mesh->material = source.material.c_str();
+  out_mesh->point_count = static_cast<int>(source.points.size());
+  out_mesh->points = source.points.data()->data();
+  out_mesh->normals = source.normals.data()->data();
+  out_mesh->picture_places = source.picture_places.data()->data();
+  out_mesh->index_count = static_cast<int>(source.triangles.size());
+  out_mesh->triangles = source.triangles.data();
+  return true;
+}
+
+bool GetWorldGround(UnityInterop::InteropWorldGround* out_ground) {
+  const auto* world = GetWorld();
+  if (world == nullptr || out_ground == nullptr || world->ground.depths.empty())
+    return false;
+  out_ground->depths = world->ground.depths.data();
+  out_ground->shares = world->ground.shares.data();
+  return true;
+}
+
+float MakeWorldLight() {
+  const auto* world = GetWorld();
+  if (world == nullptr || world->lamps.empty()) return 0.0f;
+  world_light = std::make_unique<projectairsim::WorldLight>(*world);
+  return world_light->GetBrightness();
+}
+
+bool GetWorldLight(int thing, int look, int number_count, float* light) {
+  const auto* world = GetWorld();
+  if (world_light == nullptr || world == nullptr || light == nullptr ||
+      thing < 0 || thing >= static_cast<int>(world->things.size())) {
+    return false;
+  }
+  const auto& looks = world->models[world->things[thing].model].looks;
+  if (look < 0 || look >= static_cast<int>(looks.size())) return false;
+  const auto lights = world_light->GetLight(thing, look);
+  if (static_cast<int>(3 * lights.size()) != number_count) return false;
+  for (const Eigen::Vector3f& color : lights)
+    light = std::copy(color.data(), color.data() + 3, light);
+  return true;
+}
+
+bool GetWorldLightAt(const float* place, float* light) {
+  if (world_light == nullptr || place == nullptr || light == nullptr)
+    return false;
+  const projectairsim::WorldLight::LightFromAround around =
+      world_light->GetLightAt(Eigen::Vector3f(place).cast<double>());
+  std::copy(around.data(), around.data() + around.size(), light);
+  return true;
+}
 
 void ClearObstacles() {
   if (simserver != nullptr) simserver->GetPhysicsWorld()->ClearObstacles();

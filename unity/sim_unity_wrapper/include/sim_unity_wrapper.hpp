@@ -63,8 +63,41 @@ extern "C" EXPORT void SetActuatedTransformCallback(
 
 extern "C" EXPORT void SetRobotHasCollided(int actor_index, bool has_collided);
 
+// The world that the simulator has made itself for the scene, as JSON: its
+// models, things, lamps and ground, but without their meshes and heights. It is
+// empty if the scene has no such world. All places are in NED coordinates, and
+// turns are quaternions with w at the end, see
+// core_sim/world/generated_world.hpp.
+extern "C" EXPORT const char* GetWorldJSON();
+
+// Tells where one mesh of a model of this world is. Returns false if there is
+// no such mesh.
+extern "C" EXPORT bool GetWorldMesh(int model, int look, int mesh,
+                                    UnityInterop::InteropWorldMesh* out_mesh);
+
+extern "C" EXPORT bool GetWorldGround(
+    UnityInterop::InteropWorldGround* out_ground);
+
+// Works out the light that the surfaces in a building throw on each other, see
+// core_sim/world/world_light.hpp. That can take a second. Returns how much
+// light there is where it is brightly lit, in lux. That is 0 without lamps.
+extern "C" EXPORT float MakeWorldLight();
+
+// What gets to each point of a thing: red, green and blue in lux, for all
+// meshes of this look one after the other. Returns false if these are not as
+// many numbers as `light` has room for.
+extern "C" EXPORT bool GetWorldLight(int thing, int look, int number_count,
+                                     float* light);
+
+// What gets to something small at a place. There are 12 numbers. The first
+// three are the red, green and blue that all of its sides get. A side also gets
+// the next three times how much it faces to the north, and so on for the east
+// and down.
+extern "C" EXPORT bool GetWorldLightAt(const float* place, float* light);
+
 // The following functions tell what robots can hit. Points are in global NED
-// coordinates. All obstacles are gone when a scene is unloaded.
+// coordinates. All obstacles are gone when a scene is unloaded, or before that
+// with ClearObstacles. What the simulator has made itself stays.
 extern "C" EXPORT void ClearObstacles();
 
 // Adds the solid around some points, made thicker by a radius. `columns` are
