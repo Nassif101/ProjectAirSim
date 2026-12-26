@@ -1736,6 +1736,52 @@ TEST(VehicleCollision, StationaryVehicleIsPushedAway) {
   EXPECT_GT(pair.GetVelocity(pair.second).x(), 5.0f);
 }
 
+TEST(VehicleCollision, HitAddsNoEnergy) {
+  VehiclePair pair(false, {10.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f});
+  projectairsim::Robot* const robots[] = {&pair.first, &pair.second};
+  // The energy of both, after the hit if there was one
+  const auto get_energy = [&robots]() {
+    float energy = 0.0f;
+    for (const auto* robot : robots) {
+      const auto state = robot->GetCollisionBodyState();
+      auto kinematics = state.kinematics;
+      const auto impulse = robot->GetCollisionImpulse();
+      if (impulse)
+        projectairsim::ApplyCollisionImpulse(*impulse, state.properties,
+                                             kinematics);
+      const auto& spin = kinematics.twist.angular;
+      const projectairsim::Vector3 momentum =
+          state.properties.inertia_inv.inverse() * spin;
+      energy += 0.5f * (kinematics.twist.linear.squaredNorm() /
+                            state.properties.mass_inv +
+                        spin.dot(momentum));
+    }
+    return energy;
+  };
+
+  for (float friction : {0.0f, 0.5f, 1.0f}) {
+    for (float y : {-0.5f, 0.0f, 0.5f}) {
+      for (float z : {-0.2f, 0.0f, 0.2f}) {
+        SCOPED_TRACE(::testing::Message() << friction << " " << y << " " << z);
+        for (auto* robot : robots) {
+          auto properties = robot->GetCollisionBodyState().properties;
+          properties.friction = friction;
+          robot->SetCollisionBodyProperties(properties);
+          robot->ClearCollisionImpulse();
+        }
+        const float before = get_energy();
+        projectairsim::ExchangeCollisionImpulse(
+            pair.first, pair.second, {-1.0f, 0.0f, 0.0f},
+            {0.5f, y, -100.0f + z}, pair.position_1, pair.position_2);
+        const auto impulse = pair.first.GetCollisionImpulse();
+        ASSERT_TRUE(impulse.has_value());
+        EXPECT_LT(get_energy(), before);
+        if (friction == 0.0f) EXPECT_EQ(impulse->impulse.y(), 0.0f);
+      }
+    }
+  }
+}
+
 TEST(VehicleCollision, RepeatedReportsApplyOneImpulse) {
   VehiclePair pair(true, {15.0f, 0.0f, 0.0f}, {-15.0f, 0.0f, 0.0f});
   pair.Hit();
