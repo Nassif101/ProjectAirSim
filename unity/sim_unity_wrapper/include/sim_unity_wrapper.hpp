@@ -235,8 +235,15 @@ extern "C" EXPORT void SetSetWeatherVisualEffectsParamCallback(
 extern "C" EXPORT void SetResetWeatherEffectsCallback(
     bool (*reset_weather_effects_func)());
 
-extern "C" EXPORT void SetSetSunPositionFromDateTimeCallback(bool (
-    *set_sun_pos_func)(const char* datetime, const char* format, bool is_dst));
+// The function has to move the sun to where GetSunAndMoon() has it. It is
+// called when a client sets the time of day, with the seconds of the simulation
+// after which it has to be moved again. If they are negative, it stays there.
+extern "C" EXPORT void SetMoveSunCallback(
+    bool (*move_sun_func)(float update_interval));
+
+// Gives the directions in NED to the sun (3 numbers) and to the moon (3), and
+// how much of the moon is lit up. Returns false if nobody has set the time.
+extern "C" EXPORT bool GetSunAndMoon(float* numbers);
 
 extern "C" EXPORT void SetSetCloudShadowStrengthCallback(
     bool (*set_cloud_shadow_strength_func)(float strength));

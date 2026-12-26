@@ -39,10 +39,11 @@ namespace UnityProjectAirSim.Editor
             MakeMaterial("wood_dark", 0.4f, picture: "wood_dark", size: new Vector2(2.0f, 2.0f));
             MakeMaterial("wood_cut", 0.1f, new Color(1.0f, 0.95f, 0.8f), "wood",
                          new Vector2(1.8f, 1.8f));
-            MakeGround("forest_floor", 0.1f, new Vector2(1.5f, 1.5f));
-            MakeGround("moss", 0.05f, new Vector2(2.0f, 2.0f));
+            MakeGround("forest_floor", 0.1f, new Vector2(1.5f, 1.5f),
+                       new Color(0.88f, 0.92f, 1.00f));
+            MakeGround("moss", 0.05f, new Vector2(2.0f, 2.0f), new Color(0.76f, 0.88f, 0.74f));
             MakeGround("soil", 0.05f, new Vector2(2.1f, 2.1f));
-            MakeGround("grass", 0.1f, new Vector2(2.0f, 2.0f));
+            MakeGround("grass", 0.1f, new Vector2(2.0f, 2.0f), new Color(0.80f, 0.96f, 0.82f));
 
             // Cloth with one colour, with the weave of a picture
             var weave = new Vector2(0.27f, 0.27f);
@@ -93,13 +94,15 @@ namespace UnityProjectAirSim.Editor
         }
 
         // For the terrain, and as a material for what lies beyond its edge
-        private static void MakeGround(string name, float smoothness, Vector2 size)
+        private static void MakeGround(string name, float smoothness, Vector2 size,
+                                       Color? colour = null)
         {
-            MakeMaterial(name, smoothness, picture: name, size: size);
+            MakeMaterial(name, smoothness, colour, name, size);
             Save(new TerrainLayer
             {
                 diffuseTexture = GetPicture(name + ".jpg"),
                 normalMapTexture = GetPicture(name + "_normal.jpg", isNormal: true),
+                diffuseRemapMax = (colour ?? Color.white).linear,
                 tileSize = size,
                 smoothness = smoothness
             }, name + ".terrainlayer");

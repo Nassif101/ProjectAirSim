@@ -42,6 +42,7 @@ add_executable(
     gtest_imu_errors.cpp
     gtest_imu_gyroscope.cpp
     gtest_airspeed.cpp
+    gtest_time_of_day.cpp
     gtest_wind.cpp
     gtest_world_generator.cpp
     gtest_world_light.cpp

@@ -24,6 +24,7 @@ add_library(
     string_utils.cpp
     math_utils.cpp
     geodetic_converter.cpp
+    time_of_day.cpp
     wind.cpp
     world/floor_plan.cpp
     world/forest_world.cpp

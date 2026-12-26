@@ -59,7 +59,11 @@ namespace UnityProjectAirSim
         void Start() { }
 
         // Update is called once per frame
-        void Update() { Obstacles.Update(); }
+        void Update()
+        {
+            Obstacles.Update();
+            TimeOfDay.Update();
+        }
 
         // LateUpdate is called once per frame after everything else has moved
         void LateUpdate() { CaptureSchedule.CaptureDue(); }
@@ -117,6 +121,7 @@ namespace UnityProjectAirSim
         {
             CaptureSchedule.Stop();
             Obstacles.Stop();
+            TimeOfDay.Stop();
             GeneratedWorld.Unload();
 
             foreach (var robot in Robots)

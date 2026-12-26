@@ -91,8 +91,10 @@ void MakeGaps(const RobotPlaces& robots, WorldSettings* settings,
   world->ground = MakeGround(
       area, 40.0, 129, [](double, double) { return 0.0; }, {"grass", "soil"},
       [&](double north, double east) {
+        // Some grass is left everywhere, or the patches would look like shadows
         const double soil =
-            RiseBetween(0.2, 0.6, patches.GetRough(north / 7.0, east / 7.0, 3));
+            0.6 *
+            RiseBetween(0.1, 0.8, patches.GetRough(north / 4.0, east / 4.0, 4));
         return std::vector<double>{1.0 - soil, soil};
       });
   world->area.min() << area.min(), -10.0;

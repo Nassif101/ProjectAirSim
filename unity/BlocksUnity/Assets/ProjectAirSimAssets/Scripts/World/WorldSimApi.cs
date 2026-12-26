@@ -42,8 +42,8 @@ namespace UnityProjectAirSim.World
         delegate bool ResetWeatherEffectsDelegate();
         ResetWeatherEffectsDelegate ResetWeatherEffectsDelegateInstance = ResetWeatherEffects;
 
-        delegate bool SetSunPositionFromDateTimeDelegate(string dateTimeStr, string format, bool isDst);
-        SetSunPositionFromDateTimeDelegate SetSunPositionFromDateTimeDelegateInstance = SetSunPositionFromDateTime;
+        delegate bool MoveSunDelegate(float updateInterval);
+        MoveSunDelegate MoveSunDelegateInstance = MoveSun;
 
         delegate bool SetCloudShadowStrengthDelegate(float strength);
         SetCloudShadowStrengthDelegate SetCloudShadowStrengthDelegateInstance = SetCloudShadowStrength;
@@ -77,8 +77,8 @@ namespace UnityProjectAirSim.World
             PInvokeWrapper.SetResetWeatherEffectsCallback(
                 Marshal.GetFunctionPointerForDelegate(ResetWeatherEffectsDelegateInstance));
 
-            PInvokeWrapper.SetSetSunPositionFromDateTimeCallback(
-                Marshal.GetFunctionPointerForDelegate(SetSunPositionFromDateTimeDelegateInstance));
+            PInvokeWrapper.SetMoveSunCallback(
+                Marshal.GetFunctionPointerForDelegate(MoveSunDelegateInstance));
 
             PInvokeWrapper.SetSetCloudShadowStrengthCallback(
                 Marshal.GetFunctionPointerForDelegate(SetCloudShadowStrengthDelegateInstance));
@@ -217,10 +217,14 @@ namespace UnityProjectAirSim.World
             return true;
         }
 
-        public static bool SetSunPositionFromDateTime(string dateTimeStr, string format, bool isDst)
+        public static bool MoveSun(float updateInterval)
         {
-            Debug.LogWarning("SetSunPositionFromDateTime not implemented.");
-            return false;
+            bool hasSun = false;
+            GameThreadDispatcher.RunCommandOnGameThread(
+                () => hasSun = TimeOfDay.Start(updateInterval), waitForCompletion: true);
+            if (!hasSun)
+                Debug.LogWarning("The time of day changes nothing in a world without sun.");
+            return hasSun;
         }
 
         public static bool SetCloudShadowStrength(float strength)

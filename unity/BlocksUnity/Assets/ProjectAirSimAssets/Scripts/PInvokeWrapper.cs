@@ -222,7 +222,11 @@ namespace UnityProjectAirSim
         public static extern void SetResetWeatherEffectsCallback(IntPtr resetWeatherEffectsPtr);
 
         [DllImport(DLL_NAME)]
-        public static extern void SetSetSunPositionFromDateTimeCallback(IntPtr setSunPositionFromDateTimePtr);
+        public static extern void SetMoveSunCallback(IntPtr moveSunPtr);
+
+        [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool GetSunAndMoon([Out] float[] numbers);
 
         [DllImport(DLL_NAME)]
         public static extern void SetSetCloudShadowStrengthCallback(IntPtr setCloudShadowStrengthPtr);

@@ -8,13 +8,17 @@
 #include <algorithm>
 #include <iostream>
 #include <iterator>
+#include <mutex>
+#include <optional>
 
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/clock.hpp"
+#include "core_sim/error.hpp"
 #include "core_sim/geodetic_converter.hpp"
 #include "core_sim/message/image_message.hpp"
 #include "core_sim/sensors/camera.hpp"
 #include "core_sim/service_method.hpp"
+#include "core_sim/time_of_day.hpp"
 #include "core_sim/world/generated_world.hpp"
 #include "core_sim/world/world_light.hpp"
 #include "nng/nng.h"
@@ -930,26 +934,111 @@ void SetResetWeatherEffectsCallback(bool (*reset_weather_effects_unity)()) {
                               reset_weather_effects_handler);
 }
 
-void SetSetSunPositionFromDateTimeCallback(bool (*set_sun_pos_unity)(
-    const char* datetime, const char* format, bool is_dst)) {
+namespace {
+
+// The clients set it and Unity reads it
+std::mutex time_of_day_mutex;
+std::optional<projectairsim::TimeOfDay> time_of_day;
+
+TimeNano GetSimTime() { return projectairsim::SimClock::Get()->NowSimNanos(); }
+
+// Nothing changes if this is not possible
+bool SetTimeOfDay(const projectairsim::TimeOfDay& time, float update_interval,
+                  bool (*move_sun)(float)) {
+  std::optional<projectairsim::TimeOfDay> before;
+  {
+    std::lock_guard<std::mutex> lock(time_of_day_mutex);
+    before = time_of_day;
+    time_of_day = time;
+  }
+  if (move_sun(update_interval)) return true;
+
+  std::lock_guard<std::mutex> lock(time_of_day_mutex);
+  time_of_day = before;
+  return false;
+}
+
+projectairsim::TimeOfDay ReadTimeOfDay(const projectairsim::GeoPoint& place,
+                                       const std::string& text,
+                                       const std::string& format, bool is_dst,
+                                       float speed) {
+  projectairsim::TimeOfDay time(place);
+  if (!time.Set(text, format, is_dst, GetSimTime(), speed)) {
+    throw projectairsim::Error("'" + text + "' is no time like '" + format +
+                               "'.");
+  }
+  return time;
+}
+
+}  // namespace
+
+void SetMoveSunCallback(bool (*move_sun)(float update_interval)) {
   if (simserver == nullptr) {
     // TODO Log warning
     return;
   }
 
-  std::function<bool(const std::string&, const std::string&, bool)>
-      set_sun_pos_wrapper = [set_sun_pos_unity](const std::string& datetime,
-                                                const std::string& format,
-                                                bool is_dst) {
-        return set_sun_pos_unity(datetime.c_str(), format.c_str(), is_dst);
-      };
-
   auto& scene = simserver->GetScene();
-  auto set_sun_pos_method = projectairsim::ServiceMethod(
-      "SetSunPositionFromDateTime", {"datetime", "format", "is_dst"});
-  auto set_sun_pos_handler =
-      set_sun_pos_method.CreateMethodHandler(set_sun_pos_wrapper);
-  scene.RegisterServiceMethod(set_sun_pos_method, set_sun_pos_handler);
+  const auto place = scene.GetHomeGeoPoint().geo_point;
+  {
+    // The scene before had its own time
+    std::lock_guard<std::mutex> lock(time_of_day_mutex);
+    time_of_day.reset();
+  }
+
+  std::function<bool(const std::string&, const std::string&, bool)> set_sun =
+      [=](const std::string& datetime, const std::string& format, bool is_dst) {
+        return SetTimeOfDay(ReadTimeOfDay(place, datetime, format, is_dst, 0),
+                            -1, move_sun);
+      };
+  projectairsim::ServiceMethod set_sun_method("SetSunPositionFromDateTime",
+                                              {"datetime", "format", "is_dst"});
+  scene.RegisterServiceMethod(set_sun_method,
+                              set_sun_method.CreateMethodHandler(set_sun));
+
+  std::function<bool(bool, const std::string&, bool, float, float, bool)>
+      set_time = [=](bool status, const std::string& datetime, bool is_dst,
+                     float clock_speed, float update_interval, bool moves_sun) {
+        if (status) {
+          return SetTimeOfDay(
+              ReadTimeOfDay(place, datetime, projectairsim::TimeOfDay::kFormat,
+                            is_dst, clock_speed),
+              moves_sun ? std::max(update_interval, 0.0f) : -1, move_sun);
+        }
+
+        // The sun stays where it is
+        auto time = [] {
+          std::lock_guard<std::mutex> lock(time_of_day_mutex);
+          return time_of_day;
+        }();
+        if (!time) return true;
+        time->Stop(GetSimTime());
+        return SetTimeOfDay(*time, -1, move_sun);
+      };
+  projectairsim::ServiceMethod set_time_method(
+      "SetTimeOfDay", {"status", "datetime", "is_dst", "clock_speed",
+                       "update_interval", "move_sun"});
+  scene.RegisterServiceMethod(set_time_method,
+                              set_time_method.CreateMethodHandler(set_time));
+
+  std::function<std::string()> get_time = [] {
+    std::lock_guard<std::mutex> lock(time_of_day_mutex);
+    return time_of_day ? time_of_day->GetText(GetSimTime()) : std::string();
+  };
+  projectairsim::ServiceMethod get_time_method("GetSimTimeofDay", {});
+  scene.RegisterServiceMethod(get_time_method,
+                              get_time_method.CreateMethodHandler(get_time));
+}
+
+bool GetSunAndMoon(float* numbers) {
+  std::lock_guard<std::mutex> lock(time_of_day_mutex);
+  if (!time_of_day) return false;
+
+  const auto sky = time_of_day->GetSunAndMoon(GetSimTime());
+  std::copy_n(sky.to_sun.data(), 3, numbers);
+  std::copy_n(sky.to_moon.data(), 3, numbers + 3);
+  numbers[6] = sky.lit_moon;
+  return true;
 }
 
 void SetSetCloudShadowStrengthCallback(

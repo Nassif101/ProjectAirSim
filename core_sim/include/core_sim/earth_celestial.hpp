@@ -74,7 +74,8 @@ class EarthCelestial {
     h = h + astroRefraction(h);  // altitude correction for refraction
 
     CelestialLocalCoord coord;
-    coord.azimuth = TransformUtils::ToDegrees(azimuth(H, phi, c.declination));
+    coord.azimuth =
+        TransformUtils::ToDegrees(azimuth(H, phi, c.declination)) + 180.0;
     coord.altitude = TransformUtils::ToDegrees(h);
     coord.distance = c.distance;
     coord.parallacticAngle = TransformUtils::ToDegrees(pa);
