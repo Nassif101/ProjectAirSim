@@ -14,6 +14,9 @@ namespace projectairsim {
 // its ground and all things that stay where they are, with their names
 void AddWorld(const GeneratedWorld& world, Obstacles* obstacles);
 
+// What vehicles can hit of somebody that looks like this, seen from its place
+std::vector<ConvexShape> MakeShapes(const WorldModel& model);
+
 }  // namespace projectairsim
 }  // namespace microsoft
 

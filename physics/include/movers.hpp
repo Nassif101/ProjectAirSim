@@ -11,6 +11,7 @@
 
 #include "base_physics.hpp"
 #include "convex_shape.hpp"
+#include "core_sim/actor/env_actor.hpp"
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/clock.hpp"
 #include "momentum_exchange.hpp"
@@ -35,13 +36,19 @@ class Movers {
   void AddRobot(const Robot& robot, std::shared_ptr<const BasePhysicsBody> body,
                 const ConvexShape& shape);
 
+  // The same for somebody who goes on whatever is there, such as a person on
+  // the way through the world. The shapes are seen from its place. Returns
+  // false if they are no solids.
+  bool AddActor(const EnvActor& actor, std::vector<ConvexShape> shapes);
+
   void Clear();
 
   // To be called after somebody has cleared the obstacles
   void ForgetObstacles();
 
   // To be called when all robots know where they get to alone in this step.
-  // Those who would hit each other on the way push each other.
+  // Those who would hit each other on the way push each other. All actors have
+  // to be where they are at the end of the step.
   void Meet(TimeSec dt_sec);
 
   // To be called after the step of each one, so the others know where it is
@@ -57,21 +64,30 @@ class Movers {
     Eigen::Affine3d start = Eigen::Affine3d::Identity();  // of the step
     bool can_be_pushed = true;  // or else it is an obstacle
   };
+  struct MovingActor {
+    EnvActor actor;
+    std::vector<ConvexShape> shapes;
+    int number = -1;  // among the obstacles
+  };
 
   void Replace(MovingRobot robot);
+  void MoveActors();
 
   // Tells the obstacles when a robot has another shape, such as an airplane
   // with its wheels out. Returns false for one that has no shape yet.
   bool UpdateShape(MovingRobot* robot);
 
-  // Tells where an obstacle gets to in this step
-  void SetEnd(const MovingRobot& robot, const Eigen::Affine3d& end);
+  // Tells where an obstacle gets to in this step. It reaches so far from its
+  // place.
+  void SetMotion(int number, double reach, const Eigen::Affine3d& start,
+                 const Eigen::Affine3d& end);
   MomentumExchange::Body GetBody(const MovingRobot& robot,
                                  const Kinematics& now,
                                  const Kinematics& plan) const;
 
   Obstacles* obstacles_;
   std::vector<MovingRobot> robots_;
+  std::vector<MovingActor> actors_;
   std::vector<MomentumExchange::Rest> rests_;
   TimeSec dt_sec_ = 0.0f;
 };

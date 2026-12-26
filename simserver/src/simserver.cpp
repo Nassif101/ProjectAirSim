@@ -11,10 +11,11 @@
 #include <string>
 
 #include "arducopter_api.hpp"
+#include "core_sim/actor/env_actor.hpp"
 #include "core_sim/simulator.hpp"
+#include "jsbsim_api.hpp"
 #include "manual_controller_api.hpp"
 #include "matlab_controller_api.hpp"
-#include "jsbsim_api.hpp"
 #include "mavlink_api.hpp"
 #include "physics_world.hpp"
 #include "tile_manager.hpp"
@@ -292,6 +293,11 @@ void SimServer::LoadPhysicsWorld(Scene& scene) {
       // Load sim robot into physics world
       physics_world_->AddRobot(sim_robot);
     }
+  }
+
+  for (const auto& actor : scene.GetEnvActors()) {
+    if (actor.get().GetType() == ActorType::kEnvActor)
+      physics_world_->AddActor(static_cast<const EnvActor&>(actor.get()));
   }
 
   physics_world_->SetWorld(scene.GetWorld());

@@ -30,6 +30,7 @@ using Eigen::Matrix3d;
 using Eigen::Quaterniond;
 using Eigen::Vector3d;
 using projectairsim::ConvexShape;
+using projectairsim::EnvActor;
 using projectairsim::Kinematics;
 using projectairsim::Robot;
 
@@ -60,14 +61,18 @@ class RobotsThatMeet : public ::testing::Test {
   }
 
   // Robots with these masses and the names Drone1, Drone2, ... The one with the
-  // number `rover` has a wheel.
-  void Load(const std::vector<double>& masses, int rover = -1) {
+  // number `rover` has a wheel, and the one with the number `landed` is held
+  // where it starts.
+  void Load(const std::vector<double>& masses, int rover = -1, int landed = -1,
+            const nlohmann::json& actors = nlohmann::json::array()) {
     auto config = nlohmann::json::parse(physics_test_config);
+    config["environment-actors"] = actors;
     const auto drone = config["actors"][0];
     config["actors"].clear();
     for (size_t i = 0; i < masses.size(); ++i) {
       auto other = drone;
       other["name"] = "Drone" + std::to_string(i + 1);
+      other["start-landed"] = static_cast<int>(i) == landed;
       for (auto& link : other["robot-config"]["links"]) {
         auto& inertial = link["inertial"];
         inertial["mass"] = masses[i] * inertial["mass"].get<double>();
@@ -97,8 +102,34 @@ class RobotsThatMeet : public ::testing::Test {
       world_.AddRobot(*robots_.back());
       GetEnvironment(robots_.size() - 1).env_info.air_density = 0.0f;
     }
+    actors_.clear();
+    for (const auto& actor : simulator_.GetScene().GetEnvActors()) {
+      actors_.push_back(dynamic_cast<EnvActor*>(&actor.get()));
+      world_.AddActor(*actors_.back());
+    }
     clock_ = std::make_shared<Clock>();
     projectairsim::SimClock::Get(clock_);
+  }
+
+  // Somebody with the name Person1 who is at these places at these times, 100 m
+  // above the origin
+  static nlohmann::json MakePerson(const std::vector<double>& times,
+                                   const std::vector<double>& north,
+                                   const std::vector<double>& down = {}) {
+    const std::vector<double> zeros(times.size(), 0.0);
+    nlohmann::json path = {{"name", "Way"}, {"time_sec", times}};
+    for (const char* key :
+         {"pose_y", "pose_roll", "pose_pitch", "pose_yaw", "velocity_linear_x",
+          "velocity_linear_y", "velocity_linear_z"})
+      path[key] = zeros;
+    path["pose_x"] = north;
+    path["pose_z"] = std::vector<double>(times.size(), -100.0);
+    for (size_t i = 0; i < down.size(); ++i) path["pose_z"][i] = down[i] - 100;
+    nlohmann::json person = {{"type", "env_actor"}, {"name", "Person1"}};
+    person["origin"] = {{"xyz", "0 0 -100"}, {"rpy-deg", "0 0 0"}};
+    person["env-actor-config"]["script"] = {{"loop", true},
+                                            {"trajectory", path}};
+    return nlohmann::json::array({person});
   }
 
   void AddBox(const std::string& name, const Vector3d& low,
@@ -150,6 +181,8 @@ class RobotsThatMeet : public ::testing::Test {
   void Fly(double seconds) {
     for (int i = 0; i < std::lround(seconds / kStep); ++i) {
       clock_->Step();
+      for (EnvActor* actor : actors_)
+        actor->UpdateKinematics(1e-9 * clock_->NowSimNanos());
       world_.StepPhysicsWorld(3000000);
     }
   }
@@ -210,6 +243,7 @@ class RobotsThatMeet : public ::testing::Test {
   projectairsim::Simulator simulator_;
   projectairsim::PhysicsWorld world_;
   std::vector<Robot*> robots_;
+  std::vector<EnvActor*> actors_;
   std::vector<ConvexShape> shapes_;
   std::shared_ptr<Clock> clock_;
 };
@@ -287,7 +321,7 @@ TEST_F(RobotsThatMeet, KeepWhatTheyHaveTogether) {
     for (int step = 0; step < 300; ++step) {
       Fly(kStep);
       for (int a = 0; a < count; ++a)
-        for (int b = 0; b < a; ++b) ASSERT_GT(Room(a, b), -0.001) << step;
+        for (int b = 0; b < a; ++b) ASSERT_GT(Room(a, b), 0.003) << step;
       const double energy_after = std::get<2>(get_all((step + 1.5) * kStep));
       EXPECT_LT(energy_after, 1.001 * energy_before) << step;
       energy_before = energy_after;
@@ -455,6 +489,20 @@ TEST_F(RobotsThatMeet, PushOneThatStands) {
   EXPECT_LT(Place(0).x(), start + 3.0);
 }
 
+// One that starts landed is held at its place, but only until it is hit
+TEST_F(RobotsThatMeet, PushOneThatHasLanded) {
+  Load({1, 1}, -1, 0);
+  SetBodies({0.5, 0.5, 0.2});
+  const Vector3d start = Place(0);
+  Put(1, start - Vector3d(2.5, 0, 0));
+  Fly(0.3);
+  ASSERT_EQ(Place(0), start);
+  Put(1, start - Vector3d(1.5, 0, 0), {5, 0, 0});
+  Fly(0.3);
+  EXPECT_GT(Speed(0).x(), 2.0);
+  EXPECT_NEAR(Speed(0).x() + Speed(1).x(), 5.0, 1e-3);
+}
+
 // Nobody can push robots with wheels, because they do not look for obstacles
 // themselves. But they push others.
 TEST_F(RobotsThatMeet, CannotPushARover) {
@@ -463,10 +511,12 @@ TEST_F(RobotsThatMeet, CannotPushARover) {
   for (int i : {0, 1}) GetEnvironment(i).env_info.gravity.setZero();
   Put(0, {0, 0, -100});
   Put(1, {1.5, 0, -100}, {-4, 0, 0});
-  Fly(0.5);
+  for (int step = 0; step < 170; ++step) {
+    Fly(kStep);
+    ASSERT_GT(Room(0, 1), 0.0) << step;
+  }
   EXPECT_LT(Speed(0).x(), -4.0);
   EXPECT_NEAR(Speed(1).x(), -4.0, 1e-3);
-  EXPECT_GT(Room(0, 1), 0.0);
   const auto events = robots_[0]->DrainStepEvents();
   ASSERT_EQ(events.size(), 1u);
   EXPECT_EQ(events[0]["object_name"], "Drone2");
@@ -489,11 +539,19 @@ TEST_F(RobotsThatMeet, AreNotHitByOneThatIsPutElsewhere) {
 TEST_F(RobotsThatMeet, PartIfTheyStartInEachOther) {
   Load({1, 1});
   SetBodies({0.5, 0.5, 0.2});
-  Put(0, {0, 0, -100});
-  Put(1, {0.1, 0.05, -100.1});
-  Fly(2.0);
-  EXPECT_GT(Room(0, 1), 0.0);
-  EXPECT_LT((Speed(0) - Speed(1)).norm(), 3.0) << "They part slowly";
+  const Quaterniond tilted(AngleAxisd(0.7, Vector3d(1, 0.4, 0).normalized()));
+  for (const auto& attitudes :
+       {std::make_pair(Quaterniond::Identity(), Quaterniond::Identity()),
+        std::make_pair(Quaterniond::Identity(), tilted),
+        std::make_pair(tilted, Quaterniond::Identity())}) {
+    SCOPED_TRACE(attitudes.first.w() + 2 * attitudes.second.w());
+    Put(0, {0, 0, -100}, {0, 0, 0}, {0, 0, 0}, attitudes.first);
+    Put(1, {0.1, 0.05, -100.3}, {0, 0, 0}, {0, 0, 0}, attitudes.second);
+    ASSERT_LT(Room(0, 1), -0.05);
+    Fly(2.0);
+    EXPECT_GT(Room(0, 1), 0.0);
+    EXPECT_LT((Speed(0) - Speed(1)).norm(), 3.0) << "They part slowly";
+  }
 }
 
 TEST_F(RobotsThatMeet, StillDoAfterTheObstaclesWereCleared) {
@@ -504,6 +562,15 @@ TEST_F(RobotsThatMeet, StillDoAfterTheObstaclesWereCleared) {
   Put(1, {1.5, 0, -100});
   Fly(0.6);
   EXPECT_GT(Speed(1).x(), 2.0);
+
+  Load({1, 1}, 0);  // the same for a rover
+  SetBodies({0.5, 0.5, 0.2});
+  for (int i : {0, 1}) GetEnvironment(i).env_info.gravity.setZero();
+  world_.ClearObstacles();
+  Put(0, {0, 0, -100}, {5, 0, 0});
+  Put(1, {1.5, 0, -100});
+  Fly(0.6);
+  EXPECT_GT(Speed(1).x(), 5.0);
 }
 
 // The one who does not touch anybody flies as if it was alone
@@ -523,4 +590,95 @@ TEST_F(RobotsThatMeet, ChangeNothingForOthers) {
   EXPECT_EQ(ends[0].pose.orientation.coeffs(),
             ends[1].pose.orientation.coeffs());
   EXPECT_EQ(ends[0].twist.linear, ends[1].twist.linear);
+}
+
+// People and all others who move on their own path go on whatever is there
+TEST_F(RobotsThatMeet, ArePushedByThoseWhoGoTheirOwnWay) {
+  Load({1}, -1, -1, MakePerson({0, 4, 8}, {-3, 3, -3}));
+  SetBodies({0.5, 0.5, 0.2});
+  ASSERT_TRUE(world_.SetActorBody("Person1", {Box({0.25, 0.25, 0.9})}));
+  GetEnvironment(0).env_info.gravity.setZero();
+  Put(0, {0, 0, -100});
+  double nearest = 1.0;
+  for (int step = 0; step < 1000; ++step) {
+    Fly(kStep);
+    const double person = actors_[0]->GetKinematics().pose.position.x();
+    nearest = std::min(nearest, Place(0).x() - person - 0.75);
+  }
+  EXPECT_GT(nearest, 0.0) << "They never get into each other";
+  EXPECT_LT(nearest, 0.01) << "They have met";
+  EXPECT_GT(Speed(0).x(), 1.49);
+  EXPECT_LT(Speed(0).x(), 1.8);
+  const auto events = robots_[0]->DrainStepEvents();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0]["object_name"], "Person1");
+}
+
+TEST_F(RobotsThatMeet, BounceOffThoseWhoGoTheirOwnWay) {
+  Load({1}, -1, -1, MakePerson({0, 1}, {0, 0}));
+  SetBodies({0.5, 0.5, 0.2});
+  // Of two solids, of which only the second one is in the way
+  ASSERT_TRUE(
+      world_.SetActorBody("Person1", {{{0, 0, 5}}, Box({0.25, 0.25, 0.9})}));
+  GetEnvironment(0).env_info.gravity.setZero();
+  Put(0, {2, 0, -100}, {-5, 0, 0});
+  Fly(0.6);
+  EXPECT_GT(Speed(0).x(), 0.4);
+  EXPECT_EQ(actors_[0]->GetKinematics().pose.position.x(), 0.0f);
+}
+
+// Nobody is in the way of those who are somewhere else all of a sudden
+TEST_F(RobotsThatMeet, AreNotHitByThoseWhoJump) {
+  // Its path ends above the robot and starts again below it
+  const auto starts_again =
+      MakePerson({0, 0.1, 0.2, 0.3}, {0, 3, 3, 0}, {0.27, 0.27, -0.27, -0.27});
+  // Its path gets to the other side within a step
+  const auto is_too_fast = MakePerson({0, 0.15, 0.153, 0.3}, {-3, -3, 3, 3});
+  for (const auto& person : {starts_again, is_too_fast}) {
+    Load({1}, -1, -1, person);
+    SetBodies({0.1, 0.1, 0.1});
+    ASSERT_TRUE(world_.SetActorBody("Person1", {Box({0.05, 0.05, 0.05})}));
+    GetEnvironment(0).env_info.gravity.setZero();
+    Put(0, {0, 0, -100});
+    Fly(1.0);
+    EXPECT_EQ(robots_[0]->DrainStepEvents().size(), 0u);
+    EXPECT_EQ(Place(0), Vector3d(0, 0, -100));
+  }
+}
+
+// The simulator does not know the body of an actor until somebody tells it
+TEST_F(RobotsThatMeet, FlyThroughActorsWithoutABody) {
+  Load({1}, -1, -1, MakePerson({0, 1}, {0, 0}));
+  SetBodies({0.5, 0.5, 0.2});
+  EXPECT_FALSE(world_.SetActorBody("Person2", {Box({0.25, 0.25, 0.9})}));
+  EXPECT_FALSE(world_.SetActorBody("Person1", {}));
+  EXPECT_FALSE(world_.SetActorBody("Person1", {{{0, 0, NAN}}}));
+  GetEnvironment(0).env_info.gravity.setZero();
+  Put(0, {2, 0, -100}, {-5, 0, 0});
+  Fly(0.6);
+  EXPECT_EQ(robots_[0]->DrainStepEvents().size(), 0u);
+  EXPECT_NEAR(Speed(0).x(), -5.0, 1e-6);
+}
+
+// The body of those who belong to a world is that of their model
+TEST_F(RobotsThatMeet, HitThePeopleOfAWorld) {
+  Load({1}, -1, -1, MakePerson({0, 1}, {0, 0}));
+  SetBodies({0.5, 0.5, 0.2});
+  projectairsim::GeneratedWorld world;
+  world.models.resize(2);
+  world.models[1].solids.push_back({{{0, 0, -0.8}, {0, 0, 0.8}}, 0.25});
+  world.movers.resize(1);
+  world.movers[0].name = "Person1";
+  world.movers[0].model = 1;
+  world_.SetWorld(std::make_shared<projectairsim::GeneratedWorld>(world));
+  GetEnvironment(0).env_info.gravity.setZero();
+  for (int i = 0; i < 2; ++i) {
+    Put(0, {2, 0, -100}, {-5, 0, 0});
+    Fly(0.6);
+    EXPECT_GT(Speed(0).x(), 0.4);
+    const auto events = robots_[0]->DrainStepEvents();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0]["object_name"], "Person1");
+    world_.ClearObstacles();  // they stay
+  }
 }

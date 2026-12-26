@@ -37,6 +37,14 @@ void AddGround(const WorldGround& ground, Obstacles* obstacles) {
 
 }  // namespace
 
+std::vector<ConvexShape> MakeShapes(const WorldModel& model) {
+  std::vector<ConvexShape> shapes;
+  for (const WorldSolid& solid : model.solids) {
+    shapes.push_back(MakeConvexShape(solid.points, solid.radius));
+  }
+  return shapes;
+}
+
 void AddWorld(const GeneratedWorld& world, Obstacles* obstacles) {
   AddGround(world.ground, obstacles);
   for (const WorldThing& thing : world.things) {

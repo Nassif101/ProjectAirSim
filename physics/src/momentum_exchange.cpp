@@ -50,94 +50,42 @@ std::optional<Separation> FindRoom(const ConvexShape& a, const ConvexShape& b,
   return std::nullopt;
 }
 
-// The side of a solid that looks the most in a direction, or nullptr if it has
-// no sides
-const ConvexShape::Face* FindSide(const ConvexShape& shape,
-                                  const Vector3d& direction) {
-  const ConvexShape::Face* side = nullptr;
-  for (const auto& face : shape.faces)
-    if (!side || face.normal.dot(direction) > side->normal.dot(direction))
-      side = &face;
-  return side;
-}
-
 // How two solids lie to each other
 struct Nearness {
-  // Where they touch, or would do so if they came closer
-  struct Place {
-    Vector3d on_a;
-    double level;  // how far b reaches there
-  };
   double room = 0.0;  // between them, negative if they are in each other
   Vector3d normal = Vector3d::UnitZ();  // from b to a
-  std::vector<Place> places;
+  Vector3d on_a = Vector3d::Zero();     // where a is the closest or deepest
+  double level = 0.0;                   // how far b reaches there
 };
 
 // `apart` tells how far they are from each other if they are
 Nearness FindNearness(const ConvexShape& a, const ConvexShape& b,
                       const std::optional<Separation>& apart) {
-  constexpr double kAlmostAsClose = 5e-3;  // m
   const double radii = a.radius + b.radius;
-  Nearness nearness;
   if (apart) {
-    nearness.room = apart->gap - radii;
-    nearness.normal = apart->normal;
-    nearness.places.push_back(
-        {apart->on_a, apart->normal.dot(apart->on_a) - apart->gap});
-  } else {
-    // The shortest way out is over a side of one of them
-    double depth = std::numeric_limits<double>::infinity();
-    for (const ConvexShape* shape : {&b, &a}) {
-      for (const auto& face : shape->faces) {
-        const Vector3d out = shape == &a ? -face.normal : face.normal;
-        const double way = b.FindHighest(out) - a.FindLowest(out);
-        if (way >= depth) continue;
-        depth = way;
-        nearness.normal = out;
-      }
-    }
-    if (std::isfinite(depth)) nearness.room = -depth - radii;
+    return {apart->gap - radii, apart->normal, apart->on_a,
+            apart->normal.dot(apart->on_a) - apart->gap};
   }
 
-  // There may be more such places, where the other one is over that side of a
-  // or of b which is flatter there
-  const Vector3d& normal = nearness.normal;
-  const auto *side_a = FindSide(a, -normal), *side_b = FindSide(b, normal);
-  if (!side_a || !side_b) return nearness;
-  const bool is_on_a = -side_a->normal.dot(normal) > side_b->normal.dot(normal);
-  const Column column = is_on_a ? Column(a, *side_a) : Column(b, *side_b);
-  const double lowest = a.FindLowest(normal), highest = b.FindHighest(normal);
-  const auto add_place = [&](const Vector3d& point) {
-    const double height = normal.dot(point);
-    if (is_on_a) {
-      nearness.places.push_back({point + (lowest - height) * normal, height});
-    } else {
-      nearness.places.push_back({point, highest});
+  // The shortest way out is over a side of one of them. The corner of the other
+  // one that is the deepest behind that side has to get out there.
+  Nearness nearness;
+  double depth = std::numeric_limits<double>::infinity();
+  for (const ConvexShape* shape : {&b, &a}) {
+    for (const auto& face : shape->faces) {
+      const Vector3d out = shape == &a ? -face.normal : face.normal;
+      const double highest = b.FindHighest(out), lowest = a.FindLowest(out);
+      if (highest - lowest >= depth) continue;
+      depth = highest - lowest;
+      const ConvexShape& other = shape == &a ? b : a;
+      const Vector3d corner = *std::min_element(
+          other.points.begin(), other.points.end(),
+          [&](const Vector3d& one, const Vector3d& another) {
+            return face.normal.dot(one) < face.normal.dot(another);
+          });
+      nearness = {-depth - radii, out,
+                  shape == &a ? corner - depth * out : corner, highest};
     }
-  };
-  const ConvexShape& other = is_on_a ? b : a;
-  const double farthest = std::max(nearness.room, 0.0) + kAlmostAsClose;
-  std::vector<Vector3d> outline;
-  for (const auto& face : other.faces) {
-    if ((is_on_a ? 1.0 : -1.0) * face.normal.dot(normal) <= 0.0) continue;
-    outline.clear();
-    for (int i = 0; i < face.count; ++i)
-      outline.push_back(other.points[other.corners[face.first + i]]);
-    column.Clip(radii, &outline);
-    for (const Vector3d& point : outline) {
-      const double height = normal.dot(point);
-      const double room = is_on_a ? lowest - height : height - highest;
-      if (room - radii < farthest) add_place(point);
-    }
-  }
-  if (nearness.places.empty()) {
-    // Then its corner that is the deepest has to do
-    const Vector3d inwards = is_on_a ? normal : -normal;
-    add_place(
-        *std::max_element(other.points.begin(), other.points.end(),
-                          [&](const Vector3d& one, const Vector3d& another) {
-                            return inwards.dot(one) < inwards.dot(another);
-                          }));
   }
   return nearness;
 }
@@ -366,19 +314,16 @@ bool MomentumExchange::FindNewSpots() {
     if (!is_in_it) MoveShape(a.shape, way.linear(), way.translation(), &shape);
     const Nearness nearness = FindNearness(
         shape, b.shape, FindRoom(shape, b.shape, way * a.center - b.center));
-    if (!is_in_it && nearness.room >= std::min(pair.room, 0.0) - kDeeper)
-      continue;
-    found.clear();
-    for (const auto& place : nearness.places) {
-      const Vector3d start = is_in_it ? place.on_a : way.inverse() * place.on_a;
-      Contact contact;
-      contact.arm = start - a.center;
-      contact.normal = nearness.normal;
-      contact.gap = nearness.normal.dot(start) - place.level - a.shape.radius -
-                    b.shape.radius - kSkin;
-      found.push_back(contact);
-    }
-    if (AddSpots(i, found, kSkin)) is_any_new = true;
+    const double limit = is_in_it ? 0.0 : std::min(pair.room, 0.0) - kDeeper;
+    if (nearness.room >= limit) continue;
+    const Vector3d start =
+        is_in_it ? nearness.on_a : way.inverse() * nearness.on_a;
+    Contact contact;
+    contact.arm = start - a.center;
+    contact.normal = nearness.normal;
+    contact.gap = nearness.normal.dot(start) - nearness.level - a.shape.radius -
+                  b.shape.radius - kSkin;
+    if (AddSpots(i, {contact}, kSkin)) is_any_new = true;
   }
   return is_any_new;
 }

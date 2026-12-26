@@ -47,7 +47,18 @@ class PhysicsWorld {
   // SetWorld() does.
   Obstacles& GetObstacles() { return obstacles_; }
 
-  // Adds the world that the simulator has made for a scene. Can be nullptr.
+  // Adds somebody who moves on its own path. Robots can hit it when its body is
+  // known: SetWorld() tells it for those who belong to the world, and the
+  // program that shows the others has to call SetActorBody().
+  void AddActor(const EnvActor& actor);
+
+  // Its body are the solids around these groups of points, seen from its place.
+  // Returns false if there is no such actor or if they are no solids.
+  bool SetActorBody(const std::string& actor_id,
+                    const std::vector<std::vector<Eigen::Vector3d>>& solids);
+
+  // Adds the world that the simulator has made for a scene, after its actors.
+  // Can be nullptr.
   void SetWorld(std::shared_ptr<const GeneratedWorld> world);
 
   // Forgets all obstacles but those of SetWorld() and those that move
@@ -80,6 +91,9 @@ class PhysicsWorld {
   void Stop();
 
  protected:
+  // Returns nullptr if there is none with this name
+  const EnvActor* FindActor(const std::string& actor_id) const;
+
   // Finds the model that moves a body, or nullptr if it is of another kind
   template <typename Model>
   Model* FindModel(const BasePhysicsBody& body) {
@@ -92,6 +106,7 @@ class PhysicsWorld {
   Obstacles obstacles_;
   Movers movers_{&obstacles_};
   std::vector<Robot> robots_;
+  std::vector<EnvActor> actors_;
   std::vector<std::shared_ptr<BasePhysicsBody>> physics_bodies_;
   std::vector<BasePhysicsBody*> physics_bodies_ref_;
   std::unordered_map<PhysicsType, ModelVariant> physics_models_;

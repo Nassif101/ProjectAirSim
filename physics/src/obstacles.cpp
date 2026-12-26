@@ -313,12 +313,6 @@ bool Obstacles::SetMotion(int obstacle, const Eigen::Affine3d& start,
   return true;
 }
 
-void Obstacles::Hide(int obstacle) {
-  Eigen::Affine3d nowhere = Eigen::Affine3d::Identity();
-  nowhere.translation().setConstant(kNowhere);
-  SetMotion(obstacle, nowhere, nowhere);
-}
-
 bool Obstacles::IsMoving(int obstacle) const {
   std::lock_guard<std::mutex> lock(mutex_);
   return moving_.count(obstacle) > 0;

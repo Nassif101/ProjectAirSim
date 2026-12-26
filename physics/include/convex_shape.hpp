@@ -56,33 +56,6 @@ void MoveShape(const ConvexShape& shape, const Eigen::Matrix3d& rotation,
 // and capsules stay whole.
 ConvexShape CutShape(const ConvexShape& shape, const Eigen::AlignedBox3d& box);
 
-// Everything over a side of a solid, up to `margin` beyond its edges
-class Column {
- public:
-  Column(const ConvexShape& shape, const ConvexShape::Face& side);
-
-  // Puts a lid on it, so it ends there
-  void Close(const Eigen::Vector3d& upwards, double place);
-
-  bool Contains(const Eigen::Vector3d& point, double margin) const;
-
-  // After which part of its straight way does something get into it? Tells
-  // infinity if it never does.
-  double FindEntry(const Eigen::Vector3d& from, const Eigen::Vector3d& to,
-                   double margin) const;
-
-  // Leaves only the part of a polygon that lies in it. A polygon of two corners
-  // is a line.
-  void Clip(double margin, std::vector<Eigen::Vector3d>* polygon) const;
-
- private:
-  struct Wall {
-    Eigen::Vector3d outwards;
-    double place;
-  };
-  std::vector<Wall> walls_;
-};
-
 // A plane between two solids
 struct Separation {
   Eigen::Vector3d normal;  // from b to a

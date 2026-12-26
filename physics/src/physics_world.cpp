@@ -122,9 +122,36 @@ bool PhysicsWorld::SetRobotBody(const std::string& robot_id,
   return false;
 }
 
+void PhysicsWorld::AddActor(const EnvActor& actor) { actors_.push_back(actor); }
+
+const EnvActor* PhysicsWorld::FindActor(const std::string& actor_id) const {
+  for (const EnvActor& actor : actors_)
+    if (actor.GetID() == actor_id) return &actor;
+  return nullptr;
+}
+
+bool PhysicsWorld::SetActorBody(
+    const std::string& actor_id,
+    const std::vector<std::vector<Eigen::Vector3d>>& solids) {
+  const EnvActor* actor = FindActor(actor_id);
+  if (actor == nullptr) return false;
+  std::vector<ConvexShape> shapes;
+  for (const auto& points : solids) {
+    for (const auto& point : points)
+      if (!point.allFinite()) return false;
+    shapes.push_back(MakeConvexShape(points));
+  }
+  return movers_.AddActor(*actor, std::move(shapes));
+}
+
 void PhysicsWorld::SetWorld(std::shared_ptr<const GeneratedWorld> world) {
   world_ = std::move(world);
   ClearObstacles();
+  if (world_ == nullptr) return;
+  for (const WorldMover& mover : world_->movers) {
+    if (const EnvActor* actor = FindActor(mover.name))
+      movers_.AddActor(*actor, MakeShapes(world_->models[mover.model]));
+  }
 }
 
 void PhysicsWorld::ClearObstacles() {
@@ -136,6 +163,7 @@ void PhysicsWorld::ClearObstacles() {
 void PhysicsWorld::RemoveAllBodiesAndModels() {
   movers_.Clear();
   robots_.clear();
+  actors_.clear();
   physics_bodies_.clear();
   physics_bodies_ref_.clear();
   physics_models_.clear();

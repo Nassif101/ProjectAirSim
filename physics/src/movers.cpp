@@ -52,13 +52,31 @@ void Movers::Replace(MovingRobot robot) {
   robots_.push_back(std::move(robot));
 }
 
+bool Movers::AddActor(const EnvActor& actor, std::vector<ConvexShape> shapes) {
+  const int number = obstacles_->AddMoving(actor.GetID(), shapes);
+  if (number < 0) return false;
+  const auto known = std::find_if(actors_.begin(), actors_.end(),
+                                  [&](const MovingActor& other) {
+                                    return other.actor.GetID() == actor.GetID();
+                                  });
+  if (known != actors_.end()) {
+    obstacles_->Remove(known->number);
+    actors_.erase(known);
+  }
+  actors_.push_back({actor, std::move(shapes), number});
+  return true;
+}
+
 void Movers::Clear() {
   for (const MovingRobot& robot : robots_) obstacles_->Remove(robot.number);
+  for (const MovingActor& actor : actors_) obstacles_->Remove(actor.number);
   robots_.clear();
+  actors_.clear();
 }
 
 void Movers::ForgetObstacles() {
   for (MovingRobot& robot : robots_) robot.number = -1;
+  for (MovingActor& actor : actors_) actor.number = -1;
 }
 
 bool Movers::UpdateShape(MovingRobot* robot) {
@@ -73,20 +91,31 @@ bool Movers::UpdateShape(MovingRobot* robot) {
   return robot->number >= 0;
 }
 
+void Movers::MoveActors() {
+  for (MovingActor& actor : actors_) {
+    if (actor.number < 0)
+      actor.number = obstacles_->AddMoving(actor.actor.GetID(), actor.shapes);
+    double reach = 0.0;
+    for (const ConvexShape& shape : actor.shapes)
+      reach = std::max(reach, shape.GetReach());
+    const EnvActor::Way way = actor.actor.GetLastWay();
+    SetMotion(actor.number, reach, GetPlace(way.start), GetPlace(way.end));
+  }
+}
+
 void Movers::Meet(TimeSec dt_sec) {
   dt_sec_ = dt_sec;
-  if (robots_.size() < 2) return;  // there is nobody to meet
+  MoveActors();
+  if (robots_.size() < 2) return;  // no two robots can meet
   MomentumExchange exchange(dt_sec, std::move(rests_));
   std::vector<const MovingRobot*> those_in_it;
   for (MovingRobot& robot : robots_) {
     if (!UpdateShape(&robot)) continue;
     const Kinematics& now = robot.robot.GetKinematics();
     robot.start = GetPlace(now.pose);
-    const bool was_obstacle = !robot.can_be_pushed;
     robot.can_be_pushed =
         robot.contacts != nullptr && robot.contacts->GetPlan();
     if (robot.can_be_pushed) {
-      if (was_obstacle) obstacles_->Hide(robot.number);
       exchange.Add(GetBody(robot, now, *robot.contacts->GetPlan()));
       those_in_it.push_back(&robot);
       continue;
@@ -100,7 +129,7 @@ void Movers::Meet(TimeSec dt_sec) {
     end.translation() += way.cast<double>();
     if (!turn.isZero(0.0f))
       end.rotate(AngleAxisd(turn.norm(), turn.normalized().cast<double>()));
-    SetEnd(robot, end);
+    SetMotion(robot.number, robot.shape.GetReach(), robot.start, end);
   }
 
   for (const MomentumExchange::Hit& hit : exchange.Solve()) {
@@ -117,19 +146,20 @@ void Movers::FinishStepOf(const BasePhysicsBody& body) {
   if (robots_.size() < 2) return;
   for (const MovingRobot& robot : robots_) {
     if (robot.body.get() == &body && !robot.can_be_pushed)
-      SetEnd(robot, GetPlace(robot.robot.GetKinematics().pose));
+      SetMotion(robot.number, robot.shape.GetReach(), robot.start,
+                GetPlace(robot.robot.GetKinematics().pose));
   }
 }
 
-void Movers::SetEnd(const MovingRobot& robot, const Affine3d& end) {
-  const Affine3d& start = robot.start;
+void Movers::SetMotion(int number, double reach, const Affine3d& start,
+                       const Affine3d& end) {
   const double angle =
       AngleAxisd(end.linear() * start.linear().transpose()).angle();
-  const double way = (end.translation() - start.translation()).norm() +
-                     angle * robot.shape.GetReach();
+  const double way =
+      (end.translation() - start.translation()).norm() + angle * reach;
   // Nobody was between both places if somebody has put it there
   const bool has_flown = way < kFastest * dt_sec_;
-  obstacles_->SetMotion(robot.number, has_flown ? start : end, end);
+  obstacles_->SetMotion(number, has_flown ? start : end, end);
 }
 
 MomentumExchange::Body Movers::GetBody(const MovingRobot& robot,

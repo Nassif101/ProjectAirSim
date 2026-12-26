@@ -49,6 +49,78 @@ const ConvexShape::Face* FindTop(const ConvexShape& solid,
   return top;
 }
 
+// Everything over a side of a solid, up to `margin` beyond its edges
+class Column {
+ public:
+  Column(const ConvexShape& shape, const ConvexShape::Face& side) {
+    walls_.reserve(side.count);
+    for (int i = 0; i < side.count; ++i) {
+      const Vector3d& from = shape.points[shape.corners[side.first + i]];
+      const Vector3d& to =
+          shape.points[shape.corners[side.first + (i + 1) % side.count]];
+      const Vector3d outwards = (to - from).cross(side.normal).normalized();
+      walls_.push_back({outwards, outwards.dot(from)});
+    }
+  }
+
+  // Puts a lid on it, so it ends there
+  void Close(const Vector3d& upwards, double place) {
+    walls_.push_back({upwards, place});
+  }
+
+  bool Contains(const Vector3d& point, double margin) const {
+    for (const Wall& wall : walls_)
+      if (wall.outwards.dot(point) - wall.place > margin) return false;
+    return true;
+  }
+
+  // After which part of its straight way does something get into it? Tells
+  // infinity if it never does.
+  double FindEntry(const Vector3d& from, const Vector3d& to,
+                   double margin) const {
+    double enters = 0.0, leaves = 1.0;
+    for (const Wall& wall : walls_) {
+      const double beyond = wall.outwards.dot(from) - wall.place - margin;
+      const double beyond_at_end = wall.outwards.dot(to) - wall.place - margin;
+      if (beyond > 0.0 && beyond_at_end > 0.0) return kInfinity;
+      if (beyond > 0.0)
+        enters = std::max(enters, beyond / (beyond - beyond_at_end));
+      if (beyond_at_end > 0.0)
+        leaves = std::min(leaves, beyond / (beyond - beyond_at_end));
+    }
+    return enters <= leaves ? enters : kInfinity;
+  }
+
+  // Leaves only the part of a polygon that lies in it. A polygon of two corners
+  // is a line.
+  void Clip(double margin, std::vector<Vector3d>* polygon) const {
+    std::vector<Vector3d> rest;
+    for (const Wall& wall : walls_) {
+      rest.clear();
+      const size_t count = polygon->size();
+      for (size_t k = 0; k < count; ++k) {
+        const Vector3d &a = (*polygon)[k], &b = (*polygon)[(k + 1) % count];
+        const double beyond_a = wall.outwards.dot(a) - wall.place - margin;
+        const double beyond_b = wall.outwards.dot(b) - wall.place - margin;
+        if (beyond_a <= 0.0) rest.push_back(a);
+        const bool is_way_back = count == 2 && k == 1;
+        if (!is_way_back && ((beyond_a < 0.0 && beyond_b > 0.0) ||
+                             (beyond_a > 0.0 && beyond_b < 0.0))) {
+          rest.push_back(a + (b - a) * (beyond_a / (beyond_a - beyond_b)));
+        }
+      }
+      polygon->swap(rest);
+    }
+  }
+
+ private:
+  struct Wall {
+    Vector3d outwards;
+    double place;
+  };
+  std::vector<Wall> walls_;
+};
+
 // The corners of the side of a solid that looks the most in a direction
 std::vector<Vector3d> GetOutline(const ConvexShape& shape,
                                  const Vector3d& direction) {
