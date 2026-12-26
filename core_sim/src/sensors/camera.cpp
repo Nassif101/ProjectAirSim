@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <queue>
@@ -73,7 +74,7 @@ class Camera::Impl : public SensorImpl {
 
   const Transform& GetOrigin() const;
 
-  TimeNano GetCapturedImagesTimestamp();
+  bool HasImagesFor(TimeNano request_time, int64_t request);
 
   json GetImages(std::vector<int> image_type_ids);
 
@@ -128,7 +129,8 @@ class Camera::Impl : public SensorImpl {
 
   void PublishInfo(int image_type);
 
-  void PublishImages(std::map<ImageType, ImageMessage>&& images);
+  void PublishImages(std::map<ImageType, ImageMessage>&& images,
+                     int64_t request_count);
 
   bool GetCaptureQueueFrontImageTime(TimeNano* timestamp);
 
@@ -144,7 +146,7 @@ class Camera::Impl : public SensorImpl {
 
   bool HasSubscribers(int iimage_type) const;
 
-  TimeNano GetImageRequestTime() const;
+  int64_t GetImageRequestCount() const;
 
  private:
   void OnSubscribed(const Topic& topic, bool is_subscribed);
@@ -253,13 +255,13 @@ class Camera::Impl : public SensorImpl {
   Onnx onnx_;                   // Onnx-related data
 #endif
 
-  std::atomic<TimeNano> image_request_time =
-      -1;  // Sim time of the latest GetImages() request
+  std::atomic<int64_t> image_request_count = 0;  // GetImages() requests so far
 
   std::queue<TimeNano> capture_queue;  // Queue of image capture times
   std::map<ImageType, ImageMessage>
       captured_images;  // Mapping from image type to image captured from scene
                         // render
+  int64_t answered_requests = 0;  // How many of them captured_images answer
 
   std::atomic<bool> pose_update_pending =
       false;                       // Camera has a new pose ready to apply
@@ -327,8 +329,10 @@ void Camera::BeginUpdate() {
   static_cast<Camera::Impl*>(pimpl.get())->BeginUpdate();
 }
 
-void Camera::PublishImages(std::map<ImageType, ImageMessage>&& images) {
-  static_cast<Camera::Impl*>(pimpl.get())->PublishImages(std::move(images));
+void Camera::PublishImages(std::map<ImageType, ImageMessage>&& images,
+                           int64_t request_count) {
+  static_cast<Camera::Impl*>(pimpl.get())
+      ->PublishImages(std::move(images), request_count);
 }
 
 void Camera::AddRequestToCaptureQueue(TimeNano time_stamp) {
@@ -339,8 +343,8 @@ bool Camera::HasSubscribers(int iimage_type) const {
   return static_cast<Camera::Impl*>(pimpl.get())->HasSubscribers(iimage_type);
 }
 
-TimeNano Camera::GetImageRequestTime() const {
-  return static_cast<Camera::Impl*>(pimpl.get())->GetImageRequestTime();
+int64_t Camera::GetImageRequestCount() const {
+  return static_cast<Camera::Impl*>(pimpl.get())->GetImageRequestCount();
 }
 
 bool Camera::IsCaptureQueueFull() const {
@@ -503,15 +507,14 @@ const CameraSettings& Camera::Impl::GetCameraSetting() const {
   return camera_settings;
 }
 
-TimeNano Camera::Impl::GetCapturedImagesTimestamp() {
+bool Camera::Impl::HasImagesFor(TimeNano request_time, int64_t request) {
   std::lock_guard<std::mutex> lock(update_lock_);
-  if (!captured_images.empty()) {
-    // All image timestamps in a pack of captured_images should be the same, so
-    // just return the timestamp from the first one
-    return captured_images.begin()->second.GetTimestamp();
-  } else {
-    return -1;
-  }
+  if (captured_images.empty()) return false;
+  // A clock that runs on during a step makes images that answer a request look
+  // older than it. So the time only tells something if nobody counts.
+  if (answered_requests != kAnyRequest) return answered_requests >= request;
+  // All image timestamps in a pack of captured_images should be the same
+  return captured_images.begin()->second.GetTimestamp() >= request_time;
 }
 
 json Camera::Impl::GetImages(std::vector<int> image_type_ids) {
@@ -531,17 +534,17 @@ json Camera::Impl::GetImages(std::vector<int> image_type_ids) {
       image_generation_override.Add(iimage_type);
   }
 
-  // Wait until the captured image's timestamp is past the time at the
-  // GetImages request.
+  // Wait for images that were captured after this request. Their time alone
+  // does not tell it: it stands still in a pause.
   t_start = std::chrono::steady_clock::now();
   t_now = SimClock::Get()->NowSimNanos();
-  image_request_time = t_now;
+  const int64_t request = ++image_request_count;
 
   // logger_.LogVerbose(name_,
   //                    "[%s] Waiting to receive captured_images newer than "
   //                    "when GetImages request was received at simtime=%ld.",
   //                    id_.c_str(), t_now);
-  while (GetCapturedImagesTimestamp() < t_now) {
+  while (!HasImagesFor(t_now, request)) {
     if (!IsUpdating()) throw Error("The scene was stopped.");
 
     // Check for timeout condition
@@ -565,12 +568,6 @@ json Camera::Impl::GetImages(std::vector<int> image_type_ids) {
           captured_images.find(static_cast<ImageType>(img_type_int));
       if (it_image != captured_images.end()) {
         const ImageMessage& image_msg = (*it_image).second;
-        // Confirm every image in this pack has the new-enough timestamp
-        if (image_msg.GetTimestamp() < t_now) {
-          logger_.LogWarning(name_,
-                             "[%s] Image found with mismatched old timestamp.",
-                             id_.c_str());
-        }
         images_json[std::to_string(img_type_int)] = image_msg.GetData();
       } else {
         logger_.LogWarning(
@@ -1068,7 +1065,8 @@ bool Camera::Impl::WaitForEarlierCaptures(const TimeNano& timestamp) {
   return true;
 }
 
-void Camera::Impl::PublishImages(std::map<ImageType, ImageMessage>&& images) {
+void Camera::Impl::PublishImages(std::map<ImageType, ImageMessage>&& images,
+                                 int64_t request_count) {
   bool publish_images = false;
 
   if (!images.empty()) {
@@ -1077,15 +1075,25 @@ void Camera::Impl::PublishImages(std::map<ImageType, ImageMessage>&& images) {
     const TimeNano first_img_timestamp =
         (*images.begin()).second.GetTimestamp();
     if (!WaitForEarlierCaptures(first_img_timestamp)) {
+      // Later images must not wait for these, nor for those that never came
+      std::lock_guard<std::mutex> lock(update_lock_);
+      while (!capture_queue.empty() &&
+             capture_queue.front() <= first_img_timestamp)
+        capture_queue.pop();
       return;
     }
     publish_images = true;
   }
 
   std::lock_guard<std::mutex> lock(update_lock_);
-  if (publish_images) {
+  // In a pause, images of several requests have the same time and can come in
+  // any order. Nobody needs the older ones any more.
+  const bool is_outdated =
+      request_count != kAnyRequest && request_count < answered_requests;
+  if (publish_images && !is_outdated) {
     // Move the image data to sim camera to save for future GetImages() calls
     captured_images = std::move(images);
+    answered_requests = request_count;
 
     for (const auto& [image_type, image_msg] : captured_images) {
       // Publish captured image
@@ -1133,11 +1141,11 @@ void Camera::Impl::PublishImages(std::map<ImageType, ImageMessage>&& images) {
   }
 
   // Finished publishing this image capture request
-  capture_queue.pop();
+  if (!capture_queue.empty()) capture_queue.pop();
 }
 
-TimeNano Camera::Impl::GetImageRequestTime() const {
-  return image_request_time;
+int64_t Camera::Impl::GetImageRequestCount() const {
+  return image_request_count;
 }
 
 void Camera::Impl::AddRequestToCaptureQueue(TimeNano time_stamp) {
@@ -1244,6 +1252,8 @@ void Camera::Impl::RegisterServiceMethods() {
 }
 
 void Camera::Impl::OnEndUpdate() {
+  captured_images.clear();  // they are large, and nobody asks for them now
+
   // Unregister image and info topics
   for (auto& image_entry : image_entries_) {
     if (!image_entry.image_topic.IsEmpty() &&

@@ -85,7 +85,7 @@ A single camera can output multiple capture types. The following parameters desc
 | fov-degrees                     | [5, 170]                          | Field of View of the camera                                  |
 | capture-enabled                 | True/False                        | Enable capturing and sending the full raw images to the client through pub/sub topics and/or req/resp APIs. |
 | streaming-enabled               | True/False                        | Enable streaming a real-time video feed of this camera capture. See the [Camera Streaming](camera_streaming.md) page for more details. |
-| pixels-as-float                 | True/False                        | Use float for pixel data                                     |
+| pixels-as-float                 | True/False                        | Use float for pixel data. Changes nothing in Unity.          |
 | compress                        | True/False                        | Apply PNG lossless compression to the captured image data sent to the client with `capture-enabled` set to True. *Note: Compressing/decompressing adds processing time that may slow down the image transfer rate.* |
 | auto-exposure-method            | 0: histogram, 1: basic, 3: manual | **Auto Exposure Histogram** constructs a 64 bin histogram enabling finer control over auto exposure with advanced settings.  **Auto Exposure Basic** is a faster method that computes single values by down sampling. **Manual** enables the use of **Camera** settings within the Post Process Volume to control exposure rather than the Exposure settings. |
 | auto-exposure-speed             |                                   | The speed at which the adaptation occurs from a dark environment to a bright environment. |

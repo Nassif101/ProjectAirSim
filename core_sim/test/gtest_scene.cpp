@@ -54,6 +54,8 @@ class Simulator {
 
   static void StopScene(Scene& scene) { scene.Stop(); }
 
+  static void UnloadScene(Scene& scene) { scene.Unload(); }
+
   static void LoadScene(Scene& scene, ConfigJson config_json) {
     scene.LoadWithJSON(config_json);
   }
@@ -430,6 +432,36 @@ class ShutdownDependencyController : public projectairsim::IController {
   std::shared_future<void> release_;
   GimbalState gimbal_;
 };
+
+// Real controllers also hold their robot
+class RobotHolder : public ShutdownDependencyController {
+ public:
+  RobotHolder(const projectairsim::Robot& robot, std::shared_ptr<int> alive)
+      : ShutdownDependencyController(nullptr, {}),
+        robot_(robot),
+        alive_(std::move(alive)) {}
+
+ private:
+  projectairsim::Robot robot_;
+  std::shared_ptr<int> alive_;
+};
+
+// Gives the scene a robot. The result ends together with its controller.
+std::weak_ptr<int> LoadRobotWithController(projectairsim::Scene& scene) {
+  json config = {{"id", "unload"},
+                 {"actors",
+                  {{{"type", "robot"},
+                    {"name", "first"},
+                    {"robot-config",
+                     {{"physics-type", "non-physics"},
+                      {"links", {{{"name", "Frame"}}}}}}}}}};
+  projectairsim::Simulator::LoadScene(scene, config);
+  auto& robot = static_cast<projectairsim::Robot&>(scene.GetActors()[0].get());
+  auto alive = std::make_shared<int>();
+  const std::weak_ptr<int> is_alive = alive;
+  robot.SetController(std::make_unique<RobotHolder>(robot, std::move(alive)));
+  return is_alive;
+}
 }  // namespace
 
 TEST(Scene, CancelsAllControllersBeforeClosingPeerTransports) {
@@ -489,6 +521,51 @@ TEST(Scene, StopsPhysicsBeforeEndingRobotUpdates) {
   EXPECT_EQ(status, std::future_status::ready);
   if (status != std::future_status::ready) release();
   stop.get();
+}
+
+TEST(Scene, DeletesItsRobotsAndTheirControllers) {
+  auto scene = projectairsim::Simulator::MakeScene();
+  const auto is_alive = LoadRobotWithController(scene);
+  projectairsim::Simulator::StopScene(scene);
+  EXPECT_FALSE(is_alive.expired());
+  projectairsim::Simulator::UnloadScene(scene);
+  EXPECT_TRUE(is_alive.expired());
+}
+
+// Such a request may wait up to 10 s for an answer of PX4, and then goes on in
+// the controller
+TEST(Scene, KeepsTheControllersWhileARequestGoesOn) {
+  const int port = 18986;
+  projectairsim::ServiceManager services(
+      projectairsim::Simulator::MakeLogger());
+  services.Load({{"ip", "127.0.0.1"}, {"port", port}});
+  std::promise<void> begun, end;
+  services.RegisterMethod(projectairsim::ServiceMethod("/Wait", {""}),
+                          [&](const projectairsim::MethodParameters&) {
+                            begun.set_value();
+                            end.get_future().wait();
+                            return json(true);
+                          });
+  services.Start();
+  auto scene = projectairsim::Simulator::MakeScene(services);
+  const auto is_alive = LoadRobotWithController(scene);
+
+  nng_socket socket = NNG_SOCKET_INITIALIZER;
+  ASSERT_EQ(nng_req0_open(&socket), 0);
+  const auto url = "tcp://127.0.0.1:" + std::to_string(port);
+  ASSERT_EQ(nng_dial(socket, url.c_str(), nullptr, 0), 0);
+  std::string request =
+      projectairsim::RequestMessage(1, "/Wait", json::object(), 1.0f)
+          .Serialize();
+  ASSERT_EQ(nng_send(socket, request.data(), request.size(), 0), 0);
+  begun.get_future().wait();
+
+  projectairsim::Simulator::StopScene(scene);
+  projectairsim::Simulator::UnloadScene(scene);
+  EXPECT_FALSE(is_alive.expired());
+  end.set_value();
+  nng_close(socket);
+  services.Stop();
 }
 
 TEST(Scene, ReportsEachStepOnceEverythingHasMoved) {

@@ -104,7 +104,8 @@ namespace UnityProjectAirSim
 
         [DllImport(DLL_NAME)]
         public static extern void PublishImages(Int32 actorIndex, Int32 sensorIndex,
-                                                InteropImageMessage[] imageMessage);
+                                                InteropImageMessage[] imageMessage,
+                                                Int64 requestCount);
 
         [DllImport(DLL_NAME)]
         public static extern void AddCameraRequestToCaptureQueue(Int32 actorIndex,
@@ -143,7 +144,7 @@ namespace UnityProjectAirSim
         public static extern bool CameraHasSubscribers(Int32 actorIndex, Int32 sensorIndex);
 
         [DllImport(DLL_NAME)]
-        public static extern Int64 CameraGetImageRequestTime(Int32 actorIndex, Int32 sensorIndex);
+        public static extern Int64 CameraGetImageRequestCount(Int32 actorIndex, Int32 sensorIndex);
 
         [DllImport(DLL_NAME)]
         [return: MarshalAs(UnmanagedType.U1)]

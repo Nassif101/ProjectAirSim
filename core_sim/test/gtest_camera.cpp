@@ -6,11 +6,18 @@
 
 #include <chrono>
 #include <future>
+#include <map>
+#include <memory>
+#include <thread>
 
+#include "core_sim/clock.hpp"
 #include "core_sim/config_json.hpp"
+#include "core_sim/error.hpp"
 #include "core_sim/logger.hpp"
 #include "core_sim/message/camera_info_message.hpp"
+#include "core_sim/message/image_message.hpp"
 #include "core_sim/message/request_message.hpp"
+#include "core_sim/message/response_success_message.hpp"
 #include "core_sim/sensors/camera.hpp"
 #include "core_sim/sensors/sensor.hpp"
 #include "core_sim/service_manager.hpp"
@@ -75,6 +82,64 @@ namespace projectairsim = microsoft::projectairsim;
 using json = nlohmann::json;
 
 // Test suit name should follow proper naming convention (no '_' strictly)
+
+namespace {
+// The methods of a camera, which clients can call at a port that is free
+class CameraServer {
+ public:
+  explicit CameraServer(const projectairsim::Logger& logger) {
+    for (port_ = 19040;; ++port_) {
+      services_ = std::make_unique<projectairsim::ServiceManager>(logger);
+      services_->Load(json{{"ip", "127.0.0.1"}, {"port", port_}});
+      try {
+        services_->Start();
+        return;
+      } catch (const projectairsim::Error&) {  // another program uses it
+        if (port_ > 19060) throw;
+      }
+    }
+  }
+
+  ~CameraServer() {
+    nng_close(client_);
+    services_->Stop();
+  }
+
+  void Connect() {
+    ASSERT_EQ(nng_req0_open(&client_), 0);
+    ASSERT_EQ(nng_socket_set_ms(client_, NNG_OPT_RECVTIMEO, 5000), 0);
+    const auto address = "tcp://127.0.0.1:" + std::to_string(port_);
+    ASSERT_EQ(nng_dial(client_, address.c_str(), nullptr, 0), 0);
+  }
+
+  void Send(const std::string& method, const json& params) {
+    std::string request =
+        projectairsim::RequestMessage(1, "/camera_test_topic/Eye/" + method,
+                                      params, 1.0f)
+            .Serialize();
+    ASSERT_EQ(nng_send(client_, request.data(), request.size(), 0), 0);
+  }
+
+  json Receive() {
+    char* data = nullptr;
+    size_t size = 0;
+    if (nng_recv(client_, &data, &size, NNG_FLAG_ALLOC) != 0) return nullptr;
+    projectairsim::ResponseSuccessMessage response;
+    response.Deserialize(std::string(data, size));
+    nng_free(data, size);
+    return response.GetResult();
+  }
+
+  const projectairsim::ServiceManager& GetServices() const {
+    return *services_;
+  }
+
+ private:
+  int port_;
+  std::unique_ptr<projectairsim::ServiceManager> services_;
+  nng_socket client_ = NNG_SOCKET_INITIALIZER;
+};
+}  // namespace
 
 TEST(Camera, SetsCameraID) {
   // General description:
@@ -236,15 +301,14 @@ TEST(Camera, DescribesItsImagesAlsoAfterAChangeOfTheViewAngle) {
     return future.get();
   };
 
-  projectairsim::ServiceManager service_manager(logger);
-  service_manager.Load(json{{"ip", "127.0.0.1"}, {"port", 18993}});
+  CameraServer server(logger);
   auto camera_json = projectairsim::Robot::GetBasicCameraConfig();
   camera_json["capture-settings"] = R"([
       { "image-type": 0, "width": 401, "height": 225, "fov-degrees": 90,
         "capture-enabled": true },
       { "image-type": 1, "capture-enabled": false } ])"_json;
   auto camera = projectairsim::Robot::MakeCamera(
-      "Eye", true, "ParentLink", topic_manager, service_manager);
+      "Eye", true, "ParentLink", topic_manager, server.GetServices());
   projectairsim::Robot::LoadCamera(camera, camera_json);
 
   // Act and assert: it describes its images at the start,
@@ -267,24 +331,90 @@ TEST(Camera, DescribesItsImagesAlsoAfterAChangeOfTheViewAngle) {
               {200.5, 0, 200.5, 0, 0, 200.5, 112.5, 0, 0, 0, 1, 0});
 
   // and again when a client zooms in.
-  service_manager.Start();
-  nng_socket client = NNG_SOCKET_INITIALIZER;
-  ASSERT_EQ(nng_req0_open(&client), 0);
-  ASSERT_EQ(nng_socket_set_ms(client, NNG_OPT_RECVTIMEO, 5000), 0);
-  ASSERT_EQ(nng_dial(client, "tcp://127.0.0.1:18993", nullptr, 0), 0);
-  std::string request =
-      projectairsim::RequestMessage(
-          1, "/camera_test_topic/Eye/SetFieldOfView",
-          json{{"image_type_id", 0}, {"field_of_view", 60}}, 1.0f)
-          .Serialize();
-  ASSERT_EQ(nng_send(client, request.data(), request.size(), 0), 0);
+  server.Connect();
+  server.Send("SetFieldOfView", {{"image_type_id", 0}, {"field_of_view", 60}});
   info = next(1);
   // 200.5 / tan(30 degrees)
   EXPECT_NEAR(info.GetIntrinsicCameraMatrix()[0], 347.276, 1e-3);
   EXPECT_NEAR(info.GetProjectionMatrix()[5], 347.276, 1e-3);
 
-  nng_close(client);
-  service_manager.Stop();
   projectairsim::Robot::EndUpdate(camera);
   EXPECT_EQ(count, 2);
+}
+
+namespace {
+// Shows how often somebody drew before it
+projectairsim::ImageMessage DrawImage(TimeNano time, uint8_t shade) {
+  return projectairsim::ImageMessage(time, 1, 1, "BGR", false, 1,
+                                     std::vector<uint8_t>{shade, shade, shade},
+                                     0, 0, 0, 1, 0, 0, 0);
+}
+
+void Publish(projectairsim::Camera& camera, TimeNano time, uint8_t shade,
+             int64_t request_count) {
+  std::map<projectairsim::ImageType, projectairsim::ImageMessage> images;
+  images.emplace(projectairsim::ImageType::kScene, DrawImage(time, shade));
+  camera.AddRequestToCaptureQueue(time);
+  camera.PublishImages(std::move(images), request_count);
+}
+
+bool WaitForRequest(const projectairsim::Camera& camera, int64_t count) {
+  for (int i = 0; i < 500 && camera.GetImageRequestCount() < count; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  return camera.GetImageRequestCount() == count;
+}
+}  // namespace
+
+// A client may have moved something since the last images, though the time of
+// the simulation is still the same
+TEST(Camera, AnswersEachRequestInAPauseWithNewImages) {
+  projectairsim::Logger logger(
+      [](const std::string&, projectairsim::LogLevel, const std::string&) {});
+  CameraServer server(logger);
+  auto camera_json = projectairsim::Robot::GetBasicCameraConfig();
+  camera_json["capture-settings"] =
+      R"([{ "image-type": 0, "capture-enabled": true }])"_json;
+  auto camera = projectairsim::Robot::MakeCamera(
+      "Eye", true, "ParentLink", projectairsim::TopicManager(logger),
+      server.GetServices());
+  projectairsim::Robot::LoadCamera(camera, camera_json);
+  projectairsim::Robot::BeginUpdate(camera);
+  server.Connect();
+
+  const TimeNano now = projectairsim::SimClock::Get()->NowSimNanos();
+  EXPECT_EQ(camera.GetImageRequestCount(), 0);
+  Publish(camera, now, 10, 0);
+  for (uint8_t i = 1; i <= 3; ++i) {
+    server.Send("GetImages", {{"image_type_ids", {0}}});
+    ASSERT_TRUE(WaitForRequest(camera, i));
+    // These were captured before the request, but came after it
+    Publish(camera, now, static_cast<uint8_t>(10 * i + 1), i - 1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    Publish(camera, now, static_cast<uint8_t>(10 * i + 2), i);
+    // Took longer to pack than the newer ones
+    Publish(camera, now, static_cast<uint8_t>(10 * i + 3), i - 1);
+    const json answer = server.Receive();
+    ASSERT_TRUE(answer.contains("0")) << answer;
+    EXPECT_EQ(answer["0"]["data"][0], 10 * i + 2);
+  }
+
+  // The clock may run on during a step. So images can be older than a request
+  // though they were captured after it.
+  server.Send("GetImages", {{"image_type_ids", {0}}});
+  ASSERT_TRUE(WaitForRequest(camera, 4));
+  Publish(camera, now - 1, 50, 4);
+  const json older = server.Receive();
+  ASSERT_TRUE(older.contains("0")) << older;
+  EXPECT_EQ(older["0"]["data"][0], 50);
+
+  // A program that does not count them answers with images of the right time
+  server.Send("GetImages", {{"image_type_ids", {0}}});
+  ASSERT_TRUE(WaitForRequest(camera, 5));
+  Publish(camera, now - 1, 98, projectairsim::Camera::kAnyRequest);
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  Publish(camera, now, 99, projectairsim::Camera::kAnyRequest);
+  const json answer = server.Receive();
+  ASSERT_TRUE(answer.contains("0")) << answer;
+  EXPECT_EQ(answer["0"]["data"][0], 99);
+  projectairsim::Robot::EndUpdate(camera);
 }

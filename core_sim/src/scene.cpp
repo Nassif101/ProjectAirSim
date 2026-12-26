@@ -1322,7 +1322,15 @@ void Scene::Loader::UnloadScene() {
   impl_.topic_manager_.SetTopicPublishedCallbackEnabled(false);
   impl_.topic_manager_.SetCallbackTopicPublished(nullptr);
 
-  // TODO Confirm all of robot objects are properly deleted
+  // A controller holds its robot, and the robot its controller. So both would
+  // stay in memory with all their sensors. They have to if a request still runs
+  // in a controller, for example one that waits for an answer of PX4.
+  if (impl_.service_manager_.WaitForRequests(std::chrono::milliseconds(0))) {
+    for (auto& actor : impl_.actors_) {
+      if (actor->GetType() == ActorType::kRobot)
+        static_cast<Robot&>(*actor).SetController(nullptr);
+    }
+  }
   impl_.actors_.clear();
   impl_.actors_ref_.clear();
   impl_.actor_index_by_id_.clear();

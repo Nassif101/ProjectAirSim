@@ -20,15 +20,16 @@ namespace UnityProjectAirSim.Sensors
     {
         /// <summary>
         /// Called at the end of every simulation step, not on the main thread.
-        /// Returns true if the sensor has to look at the world now.
+        /// Returns true if the sensor has to look at the world now. requests is how often
+        /// clients had asked it to do so until now.
         /// </summary>
-        bool IsDue(Int64 simTime);
+        bool IsDue(Int64 simTime, out Int64 requests);
 
         /// <summary>
         /// Called on the main thread while everything is where it was at simTime.
         /// The sensor calls published() once its result is on its way to the client.
         /// </summary>
-        void Capture(Int64 simTime, Action published);
+        void Capture(Int64 simTime, Int64 requests, Action published);
 
         /// <summary>After everything that was asked from the graphics card has come.</summary>
         void OnFetched() { }
@@ -64,7 +65,7 @@ namespace UnityProjectAirSim.Sensors
         private class Moment
         {
             public Int64 SimTime;
-            public List<ITimedSensor> Sensors;
+            public List<(ITimedSensor sensor, Int64 requests)> Sensors;
             public List<(UnityRobot robot, UnityRobot.State state)> Robots;
             public int Unpublished;
         }
@@ -79,6 +80,7 @@ namespace UnityProjectAirSim.Sensors
         private static readonly Queue<Moment> _toCapture = new Queue<Moment>();
         private static readonly LinkedList<Moment> _unpublished = new LinkedList<Moment>();
         private static readonly Stopwatch _sinceLastStep = new Stopwatch();
+        private static readonly Stopwatch _sinceLastFrame = new Stopwatch();
         private static bool _running = false;
         private static bool _gaveUp = false;
 
@@ -90,6 +92,7 @@ namespace UnityProjectAirSim.Sensors
                 _running = true;
                 _gaveUp = false;
                 _sinceLastStep.Restart();
+                _sinceLastFrame.Restart();
             }
             PInvokeWrapper.SetStepFinishedCallback(
                 Marshal.GetFunctionPointerForDelegate(StepFinishedInstance));
@@ -132,6 +135,7 @@ namespace UnityProjectAirSim.Sensors
             lock (_lock)
             {
                 _gaveUp = false;
+                _sinceLastFrame.Restart();
 
                 // A paused simulation has no steps, but someone may still ask for an image
                 if (_running && _sinceLastStep.ElapsedMilliseconds > PausedAfterMilliseconds)
@@ -157,11 +161,11 @@ namespace UnityProjectAirSim.Sensors
                 {
                     if (robot != null) robot.Place(state);
                 }
-                foreach (var sensor in moment.Sensors)
+                foreach (var (sensor, requests) in moment.Sensors)
                 {
                     try
                     {
-                        sensor.Capture(next.SimTime, () => OnPublished(next));
+                        sensor.Capture(next.SimTime, requests, () => OnPublished(next));
                     }
                     catch (Exception e)
                     {
@@ -173,7 +177,7 @@ namespace UnityProjectAirSim.Sensors
                 // Fetch the images of all cameras together, so that the graphics card can work
                 // on the first while the next is prepared
                 AsyncGPUReadback.WaitAllRequests();
-                foreach (var sensor in moment.Sensors) sensor.OnFetched();
+                foreach (var (sensor, _) in moment.Sensors) sensor.OnFetched();
             }
 
             if (moment != null)
@@ -200,7 +204,8 @@ namespace UnityProjectAirSim.Sensors
                     while (_unpublished.Count > 0 &&
                            simTime - _unpublished.First.Value.SimTime >= MaxLag)
                     {
-                        if (!Monitor.Wait(_lock, GiveUpAfter))
+                        // Large images may take longer, but then Unity still draws
+                        if (!Monitor.Wait(_lock, 500) && _sinceLastFrame.Elapsed > GiveUpAfter)
                         {
                             UnityEngine.Debug.LogError(
                                 "The simulation no longer waits for camera images and laser " +
@@ -219,10 +224,11 @@ namespace UnityProjectAirSim.Sensors
 
         private static void NoteMoment(Int64 simTime)
         {
-            List<ITimedSensor> due = null;
+            List<(ITimedSensor, Int64)> due = null;
             foreach (var sensor in _sensors)
             {
-                if (sensor.IsDue(simTime)) (due ??= new List<ITimedSensor>()).Add(sensor);
+                if (!sensor.IsDue(simTime, out var requests)) continue;
+                (due ??= new List<(ITimedSensor, Int64)>()).Add((sensor, requests));
             }
             if (due == null) return;
 

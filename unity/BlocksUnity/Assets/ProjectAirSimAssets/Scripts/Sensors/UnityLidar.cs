@@ -175,8 +175,9 @@ namespace UnityProjectAirSim.Sensors
         // Update is called once per frame
         void Update() { }
 
-        public bool IsDue(Int64 simTime)
+        public bool IsDue(Int64 simTime, out Int64 requests)
         {
+            requests = 0;  // scans come only by themselves
             if (simTime < _nextSweepTime) return false;
             _nextSweepTime = (simTime / _sweepInterval + 1) * _sweepInterval;
 
@@ -189,7 +190,7 @@ namespace UnityProjectAirSim.Sensors
         }
 
         // Shoots the lasers for the time since the last call
-        public void Capture(Int64 simTime, Action published)
+        public void Capture(Int64 simTime, Int64 requests, Action published)
         {
             if (_isTurning)
             {

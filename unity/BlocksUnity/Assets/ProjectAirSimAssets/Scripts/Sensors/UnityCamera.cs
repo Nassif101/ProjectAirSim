@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Unity.Collections;
 using UnityProjectAirSim;
 using UnityProjectAirSim.Config;
@@ -27,8 +28,8 @@ namespace UnityProjectAirSim.Sensors
         private CameraCaptureConfig[] _captureSettings = { };
         private Int64 _captureInterval;  // ns
         private Int64 _nextCaptureTime = 0;
-        private Int64 _lastCaptureTime = -1;
-        private Int64 _imageRequestTime = -1;
+        private Int64 _imageRequests = 0;  // of clients until now
+        private Int64 _answeredRequests = 0;
 
         private SensorPictures[] _pictures = { };
         private readonly List<Thread> _imagePackingThreads = new List<Thread>();
@@ -44,7 +45,7 @@ namespace UnityProjectAirSim.Sensors
         // Update is called once per frame
         void Update()
         {
-            Volatile.Write(ref _imageRequestTime, PInvokeWrapper.CameraGetImageRequestTime(
+            Volatile.Write(ref _imageRequests, PInvokeWrapper.CameraGetImageRequestCount(
                 _simRobotIndex, _simSensorIndex));
             ApplyChanges();
         }
@@ -175,7 +176,8 @@ namespace UnityProjectAirSim.Sensors
             {
                 problem = $"{width} x {height} pixels are not possible";
             }
-            else if (!(captureSettings.FovDegrees > 0 && captureSettings.FovDegrees < 180))
+            else if (!(captureSettings.FovDegrees > 0 && captureSettings.FovDegrees < 180 &&
+                       VerticalFov(captureSettings) <= 179))  // Unity's limit
             {
                 problem = $"{captureSettings.FovDegrees} degrees are not possible";
             }
@@ -191,9 +193,10 @@ namespace UnityProjectAirSim.Sensors
             return false;
         }
 
-        public bool IsDue(Int64 simTime)
+        public bool IsDue(Int64 simTime, out Int64 requests)
         {
-            var isDue = Volatile.Read(ref _imageRequestTime) > _lastCaptureTime;
+            requests = Volatile.Read(ref _imageRequests);
+            var isDue = requests > _answeredRequests;
             if (simTime >= _nextCaptureTime)
             {
                 // Images are due at multiples of the interval
@@ -203,11 +206,11 @@ namespace UnityProjectAirSim.Sensors
                 }
                 isDue |= PInvokeWrapper.CameraHasSubscribers(_simRobotIndex, _simSensorIndex);
             }
-            if (isDue) _lastCaptureTime = simTime;
+            if (isDue) _answeredRequests = requests;
             return isDue;
         }
 
-        public void Capture(Int64 simTime, Action published)
+        public void Capture(Int64 simTime, Int64 requests, Action published)
         {
             // The robot was just moved, so point the camera again
             transform.parent.GetComponent<UnityCameraGimbal>().Level();
@@ -221,6 +224,7 @@ namespace UnityProjectAirSim.Sensors
             {
                 // Settings general to the whole pack
                 Timestamp = simTime,
+                Requests = requests,
                 CamPos = _attachedCamera.transform.position,
                 CamRot = _attachedCamera.transform.rotation,
                 SimRobotIndex = _simRobotIndex,
@@ -294,11 +298,22 @@ namespace UnityProjectAirSim.Sensors
         {
             public readonly List<CaptureResults> CaptureResults = new List<CaptureResults>();
             public Int64 Timestamp;
+            public Int64 Requests;
             public Vector3 CamPos;
             public Quaternion CamRot;
             public int SimRobotIndex;
             public int SimSensorIndex;
             public Action Published;
+
+            // Rounds the bits of a 32-bit float to those of the nearest 16-bit one. Only for
+            // more than 0.1 mm, and 0 becomes infinite: that is the sky. Unity's own function
+            // for all numbers takes five times as long.
+            private static uint ToHalf(uint bits)
+            {
+                const uint infinite = 0x7C00;
+                if (bits == 0) return infinite;
+                return Math.Min((bits - 0x38000000 + 0xFFF + (bits >> 13 & 1)) >> 13, infinite);
+            }
 
             private InteropImageMessage PackSingleCapture(CaptureResults capture)
             {
@@ -308,16 +323,14 @@ namespace UnityProjectAirSim.Sensors
 
                 if (IsDepthImage(capture.Settings))
                 {
-                    var depth = capture.Pixels.Reinterpret<float>(sizeof(byte));
+                    var depth = capture.Pixels.Reinterpret<uint>(sizeof(byte));
                     outImageData = new byte[depth.Length * 2];
                     int dataIndex = 0;
                     for (int y = height - 1; y >= 0; --y)
                     {
                         for (int x = 0; x < width; ++x)
                         {
-                            var depthMeters = depth[y * width + x];
-                            if (depthMeters == 0) depthMeters = float.PositiveInfinity;  // the sky
-                            var half = Unity.Mathematics.math.f32tof16(depthMeters);
+                            var half = ToHalf(depth[y * width + x]);
                             outImageData[dataIndex++] = (byte)half;
                             outImageData[dataIndex++] = (byte)(half >> 8);
                         }
@@ -361,7 +374,7 @@ namespace UnityProjectAirSim.Sensors
             public void PackImages()
             {
                 var imageMessages = new InteropImageMessage[(int)ImageType.Count];
-                foreach (var capture in CaptureResults)
+                Parallel.ForEach(CaptureResults, capture =>
                 {
                     try
                     {
@@ -376,11 +389,11 @@ namespace UnityProjectAirSim.Sensors
                     {
                         capture.Pixels.Dispose();
                     }
-                }
+                });
 
                 // Also without images, or the simulator would wait for them
                 PInvokeWrapper.PublishImages(SimRobotIndex, SimSensorIndex,
-                                             imageMessages);
+                                             imageMessages, Requests);
                 Published();
             }
         }

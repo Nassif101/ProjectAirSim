@@ -113,9 +113,12 @@ extern "C" EXPORT bool SetRobotBody(int actor_index,
                                     const UnityInterop::InteropVector3* points,
                                     int point_count);
 
+// `request_count` tells how many requests CameraGetImageRequestCount() had
+// counted before somebody noted where everything is
 extern "C" EXPORT void PublishImages(
     int actor_index, int sensor_index,
-    UnityInterop::InteropImageMessage* interop_image_messages);
+    UnityInterop::InteropImageMessage* interop_image_messages,
+    int64_t request_count);
 
 extern "C" EXPORT void AddCameraRequestToCaptureQueue(int actor_index,
                                                       int sensor_index,
@@ -142,8 +145,9 @@ extern "C" EXPORT int* GetTileKeysToRender(int* size);
 // True if someone wants images of a type that this camera captures
 extern "C" EXPORT bool CameraHasSubscribers(int actor_index, int sensor_index);
 
-extern "C" EXPORT int64_t CameraGetImageRequestTime(int actor_index,
-                                                    int sensor_index);
+// How many images clients have asked this camera for with GetImages()
+extern "C" EXPORT int64_t CameraGetImageRequestCount(int actor_index,
+                                                     int sensor_index);
 
 extern "C" EXPORT bool CameraIsSettingsUpdatePending(int actor_index,
                                                      int sensor_index);

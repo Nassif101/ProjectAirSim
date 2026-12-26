@@ -377,7 +377,8 @@ bool GetSensorByIndex(int actor_index, int sensor_index,
 
 // TODO: support other kinds of captures
 void PublishImages(int actor_index, int sensor_index,
-                   UnityInterop::InteropImageMessage* interop_image_messages) {
+                   UnityInterop::InteropImageMessage* interop_image_messages,
+                   int64_t request_count) {
   if (simserver == nullptr) {
     // TODO Log warning
     return;
@@ -399,7 +400,7 @@ void PublishImages(int actor_index, int sensor_index,
 
   projectairsim::Camera camera;
   if (GetCameraByIndex(actor_index, sensor_index, camera)) {
-    camera.PublishImages(std::move(imageMessages));
+    camera.PublishImages(std::move(imageMessages), request_count);
   } else {
     // TODO: log warning
   }
@@ -530,10 +531,10 @@ bool CameraHasSubscribers(int actor_index, int sensor_index) {
   return false;
 }
 
-int64_t CameraGetImageRequestTime(int actor_index, int sensor_index) {
+int64_t CameraGetImageRequestCount(int actor_index, int sensor_index) {
   projectairsim::Camera camera;
-  if (!GetCameraByIndex(actor_index, sensor_index, camera)) return -1;
-  return camera.GetImageRequestTime();
+  if (!GetCameraByIndex(actor_index, sensor_index, camera)) return 0;
+  return camera.GetImageRequestCount();
 }
 
 bool CameraIsSettingsUpdatePending(int actor_index, int sensor_index) {

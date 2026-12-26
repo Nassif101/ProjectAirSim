@@ -6,6 +6,7 @@
 #ifndef CORE_SIM_INCLUDE_CORE_SIM_SENSORS_CAMERA_HPP_
 #define CORE_SIM_INCLUDE_CORE_SIM_SENSORS_CAMERA_HPP_
 
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <limits>
@@ -206,13 +207,19 @@ struct CameraSettings {
 
 class Camera : public Sensor {
  public:
+  static constexpr int64_t kAnyRequest = -1;
+
   Camera();
 
   const CameraSettings& GetCameraSettings() const;
 
   void BeginUpdate();
 
-  void PublishImages(std::map<ImageType, ImageMessage>&& images);
+  // Tells which GetImages() request these images answer: how many there had
+  // been before somebody noted where everything is. Without that they answer
+  // all that were made up to their time.
+  void PublishImages(std::map<ImageType, ImageMessage>&& images,
+                     int64_t request_count = kAnyRequest);
 
   // AddRequestToCaptureQueue() and IsCaptureQueueFull() methods below are
   // public because the image compression/packaging/publishing after each
@@ -254,9 +261,9 @@ class Camera : public Sensor {
 
   bool HasSubscribers(int iimage_type) const;
 
-  // Sim time of the latest GetImages() request, or -1 if there was none. The
-  // request is answered by the first images captured at or after this time.
-  TimeNano GetImageRequestTime() const;
+  // How many GetImages() requests there were. Each needs new images, also in a
+  // pause, because a client may have moved something since the last ones.
+  int64_t GetImageRequestCount() const;
 
  private:
   friend class Robot;
