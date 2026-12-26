@@ -183,6 +183,8 @@ namespace UnityProjectAirSim.Sensors
             var newCamera = camObj.GetComponent<Camera>();
             newCamera.CopyFrom(_attachedCamera);
             newCamera.enabled = false;  // renders only when an image is due
+            // Smooth edges would mix the labels of two things to that of a third
+            newCamera.allowMSAA = captureSettings.ImageType == ImageType.Scene;
             newCamera.targetTexture =
                 _renderTextures[(int)captureSettings.ImageType];
             return newCamera;
@@ -212,7 +214,7 @@ namespace UnityProjectAirSim.Sensors
             var captureCam = _captureCams[(int)captureSettings.ImageType];
             var renderTexture = _renderTextures[(int)captureSettings.ImageType];
 
-            _shaderScript.SetShaderEffect(captureCam, captureSettings.ImageType);
+            _shaderScript.SetShaderEffect(captureCam, captureSettings);
 
             var prevActiveRT = RenderTexture.active;
             var prevCameraRT = captureCam.targetTexture;
@@ -364,25 +366,23 @@ namespace UnityProjectAirSim.Sensors
                 byte[] outImageData = new byte[] { };
                 var encoding = "BGR";
 
-                if (IsDepthImage(capture.Settings) && !capture.Settings.Compress)
+                if (IsDepthImage(capture.Settings))
                 {
-                    var outImageDataShort = new NativeArray<UInt16>(capture.ImageDataForFloat.Length, Allocator.Persistent);
+                    outImageData = new byte[capture.ImageDataForFloat.Length * 2];
                     int dataIndex = 0;
-                    float depthMilliMax = (float)UInt16.MaxValue;
                     for (int y = capture.Settings.Height - 1; y >= 0; --y)
                     {
                         for (int x = 0; x < capture.Settings.Width; ++x)
                         {
                             var i = y * capture.Settings.Width + x;
                             var depthMeters = capture.ImageDataForFloat[i].r;
-                            var depthMilli = (float)(depthMeters) * 1000F;
-                            depthMilli = depthMilli > depthMilliMax ? depthMilliMax : depthMilli;
-                            outImageDataShort[dataIndex++] = (UInt16)depthMilli;
+                            if (depthMeters == 0) depthMeters = float.PositiveInfinity;  // the sky
+                            var half = Unity.Mathematics.math.f32tof16(depthMeters);
+                            outImageData[dataIndex++] = (byte)half;
+                            outImageData[dataIndex++] = (byte)(half >> 8);
                         }
                     }
-                    outImageData = outImageDataShort.Reinterpret<byte>(sizeof(UInt16)).ToArray();
-                    outImageDataShort.Dispose();
-                    encoding = "16UC1"; // 16-bit unsigned, 1 channel for depth in mm
+                    encoding = "16FC1"; // 16-bit float, 1 channel for depth in m
                 }
                 else if (!capture.Settings.Compress &&
                          !capture.Settings.PixelsAsFloat)
@@ -442,21 +442,17 @@ namespace UnityProjectAirSim.Sensors
             public void PackImages()
             {
                 var imageMessages = new InteropImageMessage[(int)ImageType.Count];
-                try
+                foreach (var capture in CaptureResults)
                 {
-                    foreach (var capture in CaptureResults)
+                    if (capture == null) continue;
+                    try
                     {
-                        if (capture != null)
-                        {
-                            var imageType = (int)capture.Settings.ImageType;
-                            imageMessages[imageType]
-                            = PackSingleCapture(capture);
-                        }
+                        imageMessages[(int)capture.Settings.ImageType] = PackSingleCapture(capture);
                     }
-                }
-                catch (Exception e)
-                {
-                    Debug.LogException(e);
+                    catch (Exception e)
+                    {
+                        Debug.LogException(e);  // the other images are not lost
+                    }
                 }
 
                 // Also without images, or the simulator would wait for them

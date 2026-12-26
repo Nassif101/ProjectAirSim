@@ -47,8 +47,8 @@ class StaticSensorActor(object):
 
         capture_setting_dict = {
             0: "scene_camera",  # TODO rename scene_camera topic to rgb_camera
-            1: "depth_camera",
-            2: "depth_planar_camera",
+            1: "depth_planar_camera",
+            2: "depth_camera",
             3: "segmentation_camera",
             4: "depth_vis_camera",
             5: "disparity_normalized_camera",

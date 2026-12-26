@@ -28,6 +28,12 @@ namespace UnityProjectAirSim.Sensors
         public static Dictionary<string, int> segmentationIds =
             new Dictionary<string, int>();
 
+        /// <summary>
+        /// Whether the scene gives every object an ID that is made from its name. Without that
+        /// they all have -1.
+        /// </summary>
+        public static bool AreIdsMadeFromNames { get; set; }
+
         private void Start()
         {
             if (!effectsShader) effectsShader = Shader.Find("Hidden/CameraEffects");
@@ -38,15 +44,18 @@ namespace UnityProjectAirSim.Sensors
                 var id = r.gameObject.GetEntityId().GetHashCode();
                 var layer = r.gameObject.layer;
 
-                mpb.SetColor("_ObjectColor", ColorEncoding.EncodeIDAsColor(id));
+                mpb.SetColor("_ObjectColor", SegmentationPalette.GetColor(id));
                 mpb.SetColor("_CategoryColor", ColorEncoding.EncodeLayerAsColor(layer));
                 r.SetPropertyBlock(mpb);
             }
         }
 
-        public void SetShaderEffect(Camera camera, ImageType type)
+        public void SetShaderEffect(Camera camera, CameraCaptureConfig settings)
         {
-            effect = type;
+            effect = settings.ImageType;
+            Shader.SetGlobalFloat("_MaxDepth", settings.MaxDepthMeters);
+            // Two cameras 0.25 m apart, as in the Unreal version
+            Shader.SetGlobalFloat("_DisparityAt1m", 0.25f * camera.projectionMatrix.m00 / 2);
             UpdateCameraEffect(camera);
         }
 
@@ -105,6 +114,12 @@ namespace UnityProjectAirSim.Sensors
             return -1;
         }
 
+        public static void AddNewObject(string objectName)
+        {
+            segmentationIds[objectName] =
+                AreIdsMadeFromNames ? CalculateSegmentationId(objectName) : -1;
+        }
+
         public static int CalculateSegmentationId(string objectName)
         {
             var segName = objectName.ToLower();
@@ -126,22 +141,21 @@ namespace UnityProjectAirSim.Sensors
             var mpb = new MaterialPropertyBlock();
             foreach (var r in renderers)
             {
-                segmentationIds.TryGetValue(r.gameObject.name, out var id);
+                var id = GetSegmentationId(r.gameObject.name);
                 var layer = r.gameObject.layer;
 
-                mpb.SetColor("_ObjectColor", ColorEncoding.EncodeIDAsColor(id));
+                mpb.SetColor("_ObjectColor", SegmentationPalette.GetColor(id));
                 mpb.SetColor("_CategoryColor", ColorEncoding.EncodeLayerAsColor(layer));
                 r.SetPropertyBlock(mpb);
             }
 
-            camera.renderingPath = RenderingPath.Forward;
-            SetupCameraWithReplacementShader(camera, 0, Color.gray);
+            SetReplacementEffect(camera, Color.black);
         }
 
-        private void SetDepthPerspectiveEffect(Camera camera)
+        private void SetReplacementEffect(Camera camera, Color sky)
         {
             camera.renderingPath = RenderingPath.Forward;
-            SetupCameraWithReplacementShader(camera, 2, Color.white);
+            SetupCameraWithReplacementShader(camera, (int)effect, sky);
         }
 
         private void ResetCameraEffects(Camera camera)
@@ -158,7 +172,8 @@ namespace UnityProjectAirSim.Sensors
             cb.SetGlobalFloat("_OutputMode", (int)mode);
             camera.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, cb);
             camera.AddCommandBuffer(CameraEvent.BeforeFinalPass, cb);
-            camera.SetReplacementShader(effectsShader, "");
+            // With "" everything would be drawn as if it had no holes
+            camera.SetReplacementShader(effectsShader, "RenderType");
             camera.backgroundColor = clearColor;
             camera.clearFlags = CameraClearFlags.SolidColor;
         }
@@ -176,20 +191,16 @@ namespace UnityProjectAirSim.Sensors
                     ResetCameraEffects(camera);
                     break;
 
-                case ImageType.DepthPerspective:
-                    SetDepthPerspectiveEffect(camera);
-                    break;
-
-                case ImageType.DepthPlanar:  // TODO
-                    Debug.LogWarning("DepthPlanar not yet implemented.");
-                    break;
-
                 case ImageType.Segmentation:
                     SetSegmentationEffect(camera);
                     break;
 
+                case ImageType.DepthVis:
+                    SetReplacementEffect(camera, Color.white);
+                    break;
+
                 default:
-                    ResetCameraEffects(camera);
+                    SetReplacementEffect(camera, Color.black);  // a distance of 0 is the sky
                     break;
             }
         }

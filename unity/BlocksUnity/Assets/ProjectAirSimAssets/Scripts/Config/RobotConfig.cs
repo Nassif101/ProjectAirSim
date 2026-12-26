@@ -377,6 +377,14 @@ namespace UnityProjectAirSim.Config
             set;
         }
 
+        // Where images of type DepthVis become white
+        [JsonProperty("max-depth-meters")]
+        public float MaxDepthMeters
+        {
+            get;
+            set;
+        } = 1.0f;
+
         [JsonProperty("target-gamma")]
         public double TargetGamma
         {

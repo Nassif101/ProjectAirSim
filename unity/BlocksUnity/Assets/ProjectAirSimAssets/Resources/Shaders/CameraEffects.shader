@@ -19,37 +19,32 @@ Shader "Hidden/CameraEffects" {
 
     fixed4 _ObjectColor;
     fixed4 _CategoryColor;
-    int _OutputMode;
+    int _OutputMode;        // the number of the image type
+    float _MaxDepth;        // metres that are white in type 4
+    float _DisparityAt1m;   // as a share of the picture's width
 
-    float4 Output(float depth, float3 normal) {
-      /* see ImageSynthesis.cs
-      enum ReplacelementModes {
-              ObjectId 			= 0,
-              CatergoryId			= 1,
-              DepthPerspective	= 2,
-              DepthMultichannel	= 3,
-              Normals				= 4
-      };*/
-
-      if (_OutputMode == 0)  // ObjectId
+    // view: the point as the camera sees it, in metres. normal: in the world of Unity
+    float4 Output(float3 view, float3 normal) {
+      float depth = -view.z;
+      if (_OutputMode == 1)  // DepthPlanar
       {
-        return _ObjectColor;
-      } else if (_OutputMode == 1)  // CatergoryId
-      {
-        return _CategoryColor;
+        return float4(depth.xxx, 1);
       } else if (_OutputMode == 2)  // DepthPerspective
       {
-        return float4(depth, depth, depth, 1);
-      } else if (_OutputMode == 3)  // DepthMultichannel
+        return float4(length(view).xxx, 1);
+      } else if (_OutputMode == 3)  // Segmentation
       {
-        float lowBits = frac(depth * 256);
-        float highBits = depth - lowBits / 256;
-        return float4(lowBits, highBits, depth, 1);
-      } else if (_OutputMode == 4)  // Normals
+        return _ObjectColor;
+      } else if (_OutputMode == 4)  // DepthVis
+      {
+        return float4(saturate(length(view) / _MaxDepth).xxx, 1);
+      } else if (_OutputMode == 5)  // DisparityNormalized
+      {
+        return float4(saturate(_DisparityAt1m / depth).xxx, 1);
+      } else if (_OutputMode == 6)  // SurfaceNormals: north, east, up
       {
         // [-1 .. 1] => [0 .. 1]
-        float3 c = normal * 0.5 + 0.5;
-        return float4(c, 1);
+        return float4(normalize(normal).zxy * 0.5 + 0.5, 1);
       }
 
       // unsupported _OutputMode
@@ -68,7 +63,8 @@ Shader "Hidden/CameraEffects" {
       #include "UnityCG.cginc"
       struct v2f {
         float4 pos : SV_POSITION;
-        float4 nz : TEXCOORD0;
+        float3 view : TEXCOORD0;
+        float3 normal : TEXCOORD1;
         UNITY_VERTEX_OUTPUT_STEREO
       };
       v2f vert(appdata_base v) {
@@ -76,11 +72,11 @@ Shader "Hidden/CameraEffects" {
         UNITY_SETUP_INSTANCE_ID(v);
         UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
         o.pos = UnityObjectToClipPos(v.vertex);
-        o.nz.xyz = COMPUTE_VIEW_NORMAL;
-        COMPUTE_EYEDEPTH(o.nz.w);
+        o.view = UnityObjectToViewPos(v.vertex);
+        o.normal = UnityObjectToWorldNormal(v.normal);
         return o;
       }
-      float4 frag(v2f i) : SV_Target { return Output(i.nz.w, i.nz.xyz); }
+      float4 frag(v2f i) : SV_Target { return Output(i.view, i.normal); }
       ENDCG
     }
   }
@@ -94,7 +90,8 @@ Shader "Hidden/CameraEffects" {
       struct v2f {
         float4 pos : SV_POSITION;
         float2 uv : TEXCOORD0;
-        float4 nz : TEXCOORD1;
+        float3 view : TEXCOORD1;
+        float3 normal : TEXCOORD2;
         UNITY_VERTEX_OUTPUT_STEREO
       };
       uniform float4 _MainTex_ST;
@@ -104,8 +101,8 @@ Shader "Hidden/CameraEffects" {
         UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
         o.pos = UnityObjectToClipPos(v.vertex);
         o.uv = TRANSFORM_TEX(v.texcoord, _MainTex);
-        o.nz.xyz = COMPUTE_VIEW_NORMAL;
-        COMPUTE_EYEDEPTH(o.nz.w);
+        o.view = UnityObjectToViewPos(v.vertex);
+        o.normal = UnityObjectToWorldNormal(v.normal);
         return o;
       }
       uniform sampler2D _MainTex;
@@ -114,7 +111,7 @@ Shader "Hidden/CameraEffects" {
       float4 frag(v2f i) : SV_Target {
         fixed4 texcol = tex2D(_MainTex, i.uv);
         clip(texcol.a * _Color.a - _Cutoff);
-        return Output(i.nz.w, i.nz.xyz);
+        return Output(i.view, i.normal);
       }
       ENDCG
     }
