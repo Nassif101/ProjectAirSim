@@ -54,6 +54,8 @@ NLOHMANN_JSON_SERIALIZE_ENUM(SceneType, {{kUnrealNative, "UnrealNative"},
                                          {kCesiumGIS, "CesiumGIS"},
                                          {kBlackShark, "BlackShark"}})
 
+struct GeneratedWorld;
+
 class Scene {
  public:
   Scene();
@@ -72,6 +74,10 @@ class Scene {
       const std::string& traj_name);
 
   const std::vector<std::reference_wrapper<Actor>>& GetEnvActors() const;
+
+  // The world that the simulator has made because the configuration has a
+  // "world", or nullptr if the program that shows the scene brings its own
+  std::shared_ptr<const GeneratedWorld> GetWorld() const;
 
   void SetCallbackPhysicsStart(const std::function<void()>& callback);
 

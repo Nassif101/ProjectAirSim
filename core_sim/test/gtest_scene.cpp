@@ -21,6 +21,7 @@
 #include "core_sim/runtime_components.hpp"
 #include "core_sim/scene.hpp"
 #include "core_sim/service_manager.hpp"
+#include "core_sim/world/world_generator.hpp"
 #include "gtest/gtest.h"
 #include "json.hpp"
 #include "nng/nng.h"
@@ -382,6 +383,80 @@ TEST(Scene, RejectInvalidWind) {
        {R"({"id": "a", "wind": {"turbulence": "strong"}})"_json,
         R"({"id": "a", "wind": {"height-exponent": -0.1}})"_json,
         R"({"id": "a", "wind": {"reference-height": 0}})"_json}) {
+    auto scene = projectairsim::Simulator::MakeScene();
+    EXPECT_THROW(projectairsim::Simulator::LoadScene(scene, config),
+                 projectairsim::Error)
+        << config;
+  }
+}
+
+TEST(Scene, MakesTheWorldThatItsConfigurationAsksFor) {
+  auto scene = projectairsim::Simulator::MakeScene();
+  json config = R"({"id": "a"})"_json;
+  projectairsim::Simulator::LoadScene(scene, config);
+  EXPECT_EQ(scene.GetWorld(), nullptr);
+
+  const json settings = {{"type", "gap"}, {"seed", 3}};
+  config["world"] = settings;
+  projectairsim::Simulator::UnloadScene(scene);
+  projectairsim::Simulator::LoadScene(scene, config);
+  ASSERT_NE(scene.GetWorld(), nullptr);
+  // Without robots, for a drone of 1 m
+  EXPECT_EQ(scene.GetWorld()->Describe(),
+            projectairsim::MakeWorld(settings, {}, 1.0).Describe());
+
+  projectairsim::Simulator::UnloadScene(scene);
+  EXPECT_EQ(scene.GetWorld(), nullptr);
+}
+
+TEST(Scene, MakesTheWorldForItsRobots) {
+  // The propeller in front reaches 0.8 m far, so the drone needs a circle of
+  // 1.6 m to turn
+  json robot = {{"physics-type", "non-physics"},
+                {"links", {{{"name", "Frame"}}}},
+                {"actuators", json::array()}};
+  for (double north : {0.6, -0.5}) {
+    robot["actuators"].push_back(
+        {{"name", north > 0.0 ? "Front" : "Back"},
+         {"type", "rotor"},
+         {"enabled", true},
+         {"parent-link", "Frame"},
+         {"child-link", "Frame"},
+         {"origin",
+          {{"xyz", std::to_string(north) + " 0 -0.1"}, {"rpy-deg", "0 0 0"}}},
+         {"rotor-settings",
+          {{"turning-direction", "clockwise"},
+           {"normal-vector", "0 0 -1"},
+           {"coeff-of-thrust", 0.1},
+           {"coeff-of-torque", 0.04},
+           {"max-rpm", 6000},
+           {"propeller-diameter", 0.4},
+           {"smoothing-tc", 0.005}}}});
+  }
+  json actors;
+  for (const char* place : {"0 0 -1", "12 -7 -1", "25 6 -1"}) {
+    actors.push_back({{"type", "robot"},
+                      {"name", "Drone" + std::to_string(actors.size())},
+                      {"origin", {{"xyz", place}, {"rpy-deg", "0 0 0"}}},
+                      {"robot-config", robot}});
+  }
+  json config = {{"id", "a"},
+                 {"actors", actors},
+                 {"world", {{"type", "forest"}, {"seed", 3}}}};
+  auto scene = projectairsim::Simulator::MakeScene();
+  projectairsim::Simulator::LoadScene(scene, config);
+  ASSERT_NE(scene.GetWorld(), nullptr);
+  EXPECT_NEAR(scene.GetWorld()->measures.drone_size, 1.6, 0.01);
+  for (const auto& thing : scene.GetWorld()->things) {
+    EXPECT_GT((thing.place - Eigen::Vector3d(12, -7, 0)).head<2>().norm(), 2.0);
+    EXPECT_GT((thing.place - Eigen::Vector3d(25, 6, 0)).head<2>().norm(), 2.0);
+  }
+}
+
+TEST(Scene, RejectInvalidWorld) {
+  for (json config : {R"({"id": "a", "world": {"type": "jungle"}})"_json,
+                      R"({"id": "a", "world": {"type": "gap", "x": 1}})"_json,
+                      R"({"id": "a", "world": "forest"})"_json}) {
     auto scene = projectairsim::Simulator::MakeScene();
     EXPECT_THROW(projectairsim::Simulator::LoadScene(scene, config),
                  projectairsim::Error)

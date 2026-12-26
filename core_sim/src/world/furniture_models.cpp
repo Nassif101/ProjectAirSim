@@ -175,19 +175,22 @@ Furniture MakePlant(WorldRandom* random) {
   builder.AddTube({Vector3d::Zero(), 0.32 * kUpwards}, {0.13, 0.17}, 14,
                   "ceramic", "soil");
   builder.AddSolidCone(Vector3d::Zero(), 0.13, 0.32 * kUpwards, 0.17);
+  std::vector<Vector3d> leaves;
   for (int i = 0; i < 16; ++i) {
     const double heading = 2.4 * i + random->Get(-0.3, 0.3);
     const double steep = random->Get(0.6, 2.4);
     const Vector3d along =
         (GetHeading(heading) + steep * kUpwards).normalized();
     const double size = random->Get(0.55, 1.0) * (height - 0.3);
-    builder.AddLeaf(0.3 * kUpwards,
-                    std::min(size, 0.75 / along.head<2>().norm()) * along,
-                    0.22 * size * GetAcross(along),
+    const Vector3d base = 0.3 * kUpwards;
+    const Vector3d to_tip =
+        std::min(size, 0.75 / along.head<2>().norm()) * along;
+    builder.AddLeaf(base, to_tip, 0.22 * size * GetAcross(along),
                     (along + kUpwards).normalized(), "leaves");
+    leaves.push_back(base);
+    leaves.push_back(base + 0.4 * to_tip);
   }
-  const double top = 0.3 + 0.7 * (height - 0.3);
-  builder.AddSolid({0.45 * kUpwards, top * kUpwards}, 0.18);
+  builder.AddSolidAround(leaves);
   return {builder.Take(), {0.7, 0.7}};
 }
 

@@ -41,9 +41,10 @@ class WorldMap {
   struct Outline {
     std::vector<Eigen::Vector2d> corners;
     double radius;
+    Eigen::AlignedBox2d box;  // around it
   };
 
-  void AddOutline(const Outline& outline);
+  void AddOutline(Outline outline);
   static double GetDistance(const Outline& outline,
                             const Eigen::Vector2d& place);
   // The width of the gap in which this place is, if it is in one
@@ -52,6 +53,11 @@ class WorldMap {
   // Calls visit(neighbor, distance) for the up to 8 nodes around this one
   template <typename Visit>
   void ForNeighbors(int node, Visit&& visit) const;
+
+  // Like GetRoom, but exactly there and not at the closest node
+  double MeasureRoom(const Eigen::Vector2d& place) const;
+  // The place up to one step away that is the farthest from everything
+  Eigen::Vector2d MoveToMiddle(const Eigen::Vector2d& place) const;
 
   int GetNode(const Eigen::Vector2d& place) const;
   Eigen::Vector2d GetPlace(int node) const;

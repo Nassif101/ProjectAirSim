@@ -16,6 +16,7 @@
 #include "constant.hpp"
 #include "core_sim/actor/env_actor.hpp"
 #include "core_sim/actor/robot.hpp"
+#include "core_sim/actuators/rotor.hpp"
 #include "core_sim/clock.hpp"
 #include "core_sim/error.hpp"
 #include "core_sim/file_utils.hpp"
@@ -24,6 +25,7 @@
 #include "core_sim/service_method.hpp"
 #include "core_sim/topic.hpp"
 #include "core_sim/viewport_camera.hpp"
+#include "core_sim/world/world_generator.hpp"
 #include "json.hpp"
 #include "message/common_utils.hpp"
 
@@ -60,6 +62,8 @@ class Scene::Loader {
 
   void LoadWindSettings(const json& json);
 
+  void LoadWorld(const json& json);
+
   void LoadSegmentationSettings(const json& json);
 
   void LoadGISSettings(const json& json);
@@ -93,6 +97,8 @@ class Scene::Impl : public ComponentWithTopicsAndServiceMethods {
   const std::vector<std::reference_wrapper<Actor>>& GetActors() const;
 
   const std::vector<std::reference_wrapper<Actor>>& GetEnvActors() const;
+
+  std::shared_ptr<const GeneratedWorld> GetWorld() const { return world_; }
 
   int GetActorIndex(const std::string& actor_id);
 
@@ -189,6 +195,8 @@ class Scene::Impl : public ComponentWithTopicsAndServiceMethods {
   // Pull API: advance sim and return bundled state + events
   json Step(TimeNano dt_ns);
 
+  json GetWorldInfo();
+
   bool SetWindVelocity(float v_x, float v_y, float v_z);
   Vector3 GetWindVelocity();
   void UpdateWindVelocity();
@@ -261,6 +269,7 @@ class Scene::Impl : public ComponentWithTopicsAndServiceMethods {
   const std::string& working_simulation_path_;
   std::shared_ptr<ViewportCamera> viewport_camera_;
   std::shared_ptr<GeodeticConverter> geodetic_converter_;
+  std::shared_ptr<const GeneratedWorld> world_;
 };
 
 // -----------------------------------------------------------------------------
@@ -301,6 +310,10 @@ int Scene::GetActorIndex(const std::string& actor_id) {
 
 int Scene::GetEnvActorIndex(const std::string& env_actor_name) {
   return pimpl_->GetEnvActorIndex(env_actor_name);
+}
+
+std::shared_ptr<const GeneratedWorld> Scene::GetWorld() const {
+  return pimpl_->GetWorld();
 }
 
 std::shared_ptr<Trajectory> Scene::GetTrajectoryPtrByName(
@@ -953,6 +966,10 @@ bool Scene::Impl::SetWindVelocity(float v_x, float v_y, float v_z) {
 
 Vector3 Scene::Impl::GetWindVelocity() { return Environment::wind_velocity; }
 
+json Scene::Impl::GetWorldInfo() {
+  return world_ != nullptr ? world_->Describe() : json();
+}
+
 std::string Scene::Impl::CallBackAfter(int t_secs) {
   std::this_thread::sleep_for(std::chrono::seconds(t_secs));
   const auto& msg = "Returning after" + std::to_string(t_secs) + " seconds.";
@@ -1043,6 +1060,11 @@ void Scene::Impl::RegisterServiceMethods() {
   auto get_wind_vel_handler =
       get_wind_vel.CreateMethodHandler(&Scene::Impl::GetWindVelocity, *this);
   RegisterServiceMethod(get_wind_vel, get_wind_vel_handler);
+
+  auto get_world_info = ServiceMethod("GetWorldInfo", {""});
+  auto get_world_info_handler =
+      get_world_info.CreateMethodHandler(&Scene::Impl::GetWorldInfo, *this);
+  RegisterServiceMethod(get_world_info, get_world_info_handler);
 
   // Pull API: Step advances sim and returns bundled state + events
   auto step = ServiceMethod("Step", {"dt_ns"});
@@ -1248,6 +1270,27 @@ bool Scene::Impl::SceneTick() {
 // -----------------------------------------------------------------------------
 // class Scene::Loader
 
+namespace {
+
+// How much room a drone needs from above wherever its nose shows, or 0 if it
+// has no rotors
+double GetSizeOverRotors(const Robot& robot) {
+  double farthest = 0.0;
+  for (const Actuator& actuator : robot.GetActuators()) {
+    if (actuator.GetType() != ActuatorType::kRotor) continue;
+    const auto& rotor = static_cast<const Rotor&>(actuator);
+    const auto& refframe = static_cast<const TransformTree::RefFrame&>(rotor);
+    Pose pose;
+    refframe.GetTransformTree()->Convert(pose, refframe, robot, &pose);
+    farthest = std::max<double>(
+        farthest, pose.position.head<2>().norm() +
+                      0.5f * rotor.GetRotorSettings().propeller_diameter);
+  }
+  return 2.0 * farthest;
+}
+
+}  // namespace
+
 Scene::Loader::Loader(Scene::Impl& impl) : impl_(impl) {}
 
 // Loads scene and actors straight from provided json instead of off the disk
@@ -1297,6 +1340,8 @@ void Scene::Loader::LoadSceneWithJSON(const json& json) {
 
   LoadEnvActorsWithJSON(json);
 
+  LoadWorld(json);
+
   LoadDistributedSimSettings(json);
 
   LoadVRMode(json);
@@ -1338,6 +1383,7 @@ void Scene::Loader::UnloadScene() {
   impl_.env_actors_ref_.clear();
   impl_.env_actor_index_by_id_.clear();
   impl_.trajectories_.clear();
+  impl_.world_ = nullptr;
   impl_.is_loaded_ = false;
 }
 
@@ -1511,6 +1557,40 @@ void Scene::Loader::LoadWindSettings(const json& json) {
   impl_.logger_.LogVerbose(impl_.name_, "[%s] 'wind-settings' settings loaded.",
                            impl_.id_.c_str());
 }
+void Scene::Loader::LoadWorld(const json& json) {
+  if (json.count(Constant::Config::world) == 0) return;
+  impl_.logger_.LogVerbose(impl_.name_, "[%s] Loading 'world'.",
+                           impl_.id_.c_str());
+
+  std::vector<Eigen::Vector3d> robot_places;
+  double drone_size = 0.0;
+  for (const auto& actor : impl_.actors_) {
+    if (actor->GetType() != ActorType::kRobot) continue;
+    const auto& robot = static_cast<const Robot&>(*actor);
+    robot_places.push_back(robot.GetKinematics().pose.position.cast<double>());
+    drone_size = std::max(drone_size, GetSizeOverRotors(robot));
+  }
+  if (drone_size <= 0.0) drone_size = 1.0;
+  impl_.world_ = std::make_shared<const GeneratedWorld>(
+      MakeWorld(json.at(Constant::Config::world), robot_places, drone_size));
+
+  const WorldMeasures& measures = impl_.world_->measures;
+  impl_.logger_.LogVerbose(
+      impl_.name_,
+      "[%s] Made the world '%s' with seed %llu. A drone gets %.1f m on average "
+      "if it flies straight on, and the narrowest gap on the widest way to the "
+      "goal is %.2f m.",
+      impl_.id_.c_str(), impl_.world_->type.c_str(),
+      static_cast<unsigned long long>(impl_.world_->seed),
+      measures.free_distance, measures.narrowest_gap);
+  if (measures.narrowest_gap < measures.drone_size) {
+    impl_.logger_.LogWarning(
+        impl_.name_,
+        "[%s] The drone is %.2f m wide, so it cannot get to the goal.",
+        impl_.id_.c_str(), measures.drone_size);
+  }
+}
+
 void Scene::Loader::LoadHomeGeoPoint(const json& json) {
   impl_.logger_.LogVerbose(impl_.name_, "[%s] Loading 'home-geo-point'.",
                            impl_.id_.c_str());

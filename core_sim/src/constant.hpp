@@ -450,6 +450,7 @@ class Constant {
     static constexpr const char* home_geo_point = "home-geo-point";
     static constexpr const char* tile_server = "tile-server";
     static constexpr const char* wind = "wind";
+    static constexpr const char* world = "world";
     static constexpr const char* velocity = "velocity";
     static constexpr const char* height_exponent = "height-exponent";
     static constexpr const char* reference_height = "reference-height";

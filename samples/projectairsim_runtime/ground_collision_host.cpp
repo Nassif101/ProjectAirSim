@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "core_sim/actuators/wheel.hpp"
+#include "core_sim/world/generated_world.hpp"
 #include "robot_contacts.hpp"
 
 namespace microsoft {
@@ -30,7 +31,9 @@ void GroundCollisionHost::LoadScene(Scene& scene, PhysicsWorld* physics_world) {
   constexpr double kFar = 1e6;  // m, how far the ground goes
   UnloadScene();
 
-  if (physics_world != nullptr) {
+  if (physics_world != nullptr && scene.GetWorld() != nullptr) {
+    obstacles_ = &physics_world->GetObstacles();
+  } else if (physics_world != nullptr) {
     std::vector<Eigen::Vector3d> corners;
     for (double x : {-kFar, kFar})
       for (double y : {-kFar, kFar})
@@ -95,6 +98,7 @@ void GroundCollisionHost::UnloadScene() {
   }
   pending_updates_.clear();
   robot_models_.clear();
+  obstacles_ = nullptr;
 }
 
 // Its body with landing gear, if somebody has told how far that reaches down.
@@ -190,6 +194,19 @@ void GroundCollisionHost::UpdateCollisions() {
   }
 }
 
+GroundCollisionHost::Surface GroundCollisionHost::FindSurface(
+    const Vector3& place) const {
+  if (obstacles_ == nullptr) return {settings_.ground_height_m};
+  constexpr double kAbove = 0.3;  // m, deeper than anybody gets in one step
+  const Eigen::Vector3d from =
+      place.cast<double>() - kAbove * Eigen::Vector3d::UnitZ();
+  Ground ground;
+  if (!obstacles_->FindGround(from, &ground))
+    return {std::numeric_limits<float>::infinity()};
+  return {static_cast<float>(from.z() + ground.depth),
+          ground.normal.cast<float>()};
+}
+
 void GroundCollisionHost::UpdateCollision(RobotCollisionModel& model,
                                           const Kinematics& kinematics,
                                           TimeNano time_stamp) const {
@@ -199,8 +216,9 @@ void GroundCollisionHost::UpdateCollision(RobotCollisionModel& model,
   robot.SetHasCollided(false);
   if (model.probes.empty()) return;
 
-  float deepest_contact_z = -std::numeric_limits<float>::infinity();
+  float greatest_depth = -std::numeric_limits<float>::infinity();
   Vector3 deepest_contact = Vector3::Zero();
+  Surface surface;
 
   for (const auto& probe : model.probes) {
     const Vector3 world_center =
@@ -220,21 +238,23 @@ void GroundCollisionHost::UpdateCollision(RobotCollisionModel& model,
 
     Vector3 contact = world_center;
     contact.z() += support_z;
-    if (contact.z() > deepest_contact_z) {
-      deepest_contact_z = contact.z();
+    const Surface below = FindSurface(contact);
+    if (contact.z() - below.z > greatest_depth) {
+      greatest_depth = contact.z() - below.z;
       deepest_contact = contact;
+      surface = below;
     }
   }
 
-  if (deepest_contact_z < settings_.ground_height_m) return;
+  if (greatest_depth < 0.0f) return;
 
   CollisionInfo collision;
   collision.has_collided = true;
-  collision.normal = Vector3(0.0f, 0.0f, -1.0f);
+  collision.normal = surface.normal;
   collision.impact_point = deepest_contact;
-  collision.impact_point.z() = settings_.ground_height_m;
+  collision.impact_point.z() = surface.z;
   collision.position = kinematics.pose.position;
-  collision.penetration_depth = deepest_contact_z - settings_.ground_height_m;
+  collision.penetration_depth = greatest_depth;
   collision.time_stamp = time_stamp;
   collision.object_name = kGroundName;
   collision.segmentation_id = -1;

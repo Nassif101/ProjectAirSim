@@ -98,19 +98,20 @@ WorldMap::WorldMap(const GeneratedWorld& world, double lowest, double highest,
           }
         }
       }
-      if (!inside.empty()) AddOutline({FindHull(inside), radius});
+      if (!inside.empty()) AddOutline({FindHull(inside), radius, {}});
     }
   }
 }
 
-void WorldMap::AddOutline(const Outline& outline) {
-  AlignedBox2d box;
+void WorldMap::AddOutline(Outline outline) {
+  AlignedBox2d& box = outline.box;
   for (const Vector2d& corner : outline.corners) box.extend(corner);
-  const double reach = outline.radius + farthest_;
+  box.min().array() -= outline.radius;
+  box.max().array() += outline.radius;
   const Vector2d low =
-      (box.min() - area_.min() - Vector2d::Constant(reach)) / step_;
+      (box.min() - area_.min() - Vector2d::Constant(farthest_)) / step_;
   const Vector2d high =
-      (box.max() - area_.min() + Vector2d::Constant(reach)) / step_;
+      (box.max() - area_.min() + Vector2d::Constant(farthest_)) / step_;
   if (high.x() < 0.0 || high.y() < 0.0 || low.x() > rows_ - 1 ||
       low.y() > columns_ - 1) {
     return;
@@ -126,7 +127,7 @@ void WorldMap::AddOutline(const Outline& outline) {
       if (distance < rooms_[node]) rooms_[node] = static_cast<float>(distance);
     }
   }
-  outlines_.push_back(outline);
+  outlines_.push_back(std::move(outline));
 }
 
 double WorldMap::GetDistance(const Outline& outline, const Vector2d& place) {
@@ -202,12 +203,52 @@ double WorldMap::MeasureGap(const Vector2d& place) const {
   return gap;
 }
 
+double WorldMap::MeasureRoom(const Vector2d& place) const {
+  double room = farthest_;
+  for (const Outline& outline : outlines_)
+    if (outline.box.exteriorDistance(place) < room)
+      room = std::min(room, GetDistance(outline, place));
+  return room;
+}
+
+Vector2d WorldMap::MoveToMiddle(const Vector2d& place) const {
+  Vector2d best = place;
+  double room = MeasureRoom(place);
+  for (double length = 0.5 * step_; length > 0.02 * step_; length *= 0.5) {
+    const Vector2d from = best;
+    for (int i = 0; i < 8; ++i) {
+      const double angle = 0.25 * M_PI * i;
+      const Vector2d next =
+          from + length * Vector2d(std::cos(angle), std::sin(angle));
+      const double more = MeasureRoom(next);
+      if (more <= room) continue;
+      room = more;
+      best = next;
+    }
+  }
+  return best;
+}
+
 bool WorldMap::IsFree(const Vector2d& from, const Vector2d& to,
                       double room) const {
-  const int parts = 1 + static_cast<int>((to - from).norm() / (0.5 * step_));
-  for (int i = 0; i <= parts; ++i) {
-    const double part = static_cast<double>(i) / parts;
-    if (GetRoom(from + part * (to - from)) < room) return false;
+  const Vector2d way = to - from;
+  const double length = way.norm();
+  // Most ways are blocked, and the nodes know that quickly
+  for (double place = 0.0; place < length;) {
+    const double here = GetRoom(from + place / length * way);
+    if (here < room - step_) return false;
+    place += std::max(0.5 * step_, here - room);
+  }
+
+  AlignedBox2d around(from);
+  around.extend(to);
+  const int parts = 1 + static_cast<int>(length / (0.2 * step_));
+  for (const Outline& outline : outlines_) {
+    if (outline.box.exteriorDistance(around) >= room) continue;
+    for (int i = 0; i <= parts; ++i)
+      if (GetDistance(outline, from + static_cast<double>(i) / parts * way) <
+          room)
+        return false;
   }
   return true;
 }
@@ -247,7 +288,7 @@ std::vector<Vector2d> WorldMap::FindWay(const Vector2d& from,
 
   // Then takes the shortest way, on which 1 m close to an obstacle counts like
   // several others
-  const double least = 0.9 * std::min<double>(widths[goal], 1.0);
+  const double least = std::min(widths[goal], 1.0f);
   const auto get_cost = [&](int node) {
     const double room = rooms_[node];
     return 1.0 + 3.0 * std::max(0.0, 1.0 - room / 1.5);
@@ -276,21 +317,25 @@ std::vector<Vector2d> WorldMap::FindWay(const Vector2d& from,
   }
   if (before[goal] < 0 && goal != start) return {};
   std::vector<Vector2d> places;
-  for (int node = goal; node >= 0; node = before[node])
-    places.push_back(GetPlace(node));
+  for (int node = goal; node >= 0; node = before[node]) {
+    const Vector2d place = GetPlace(node);
+    places.push_back(rooms_[node] < least + step_ ? MoveToMiddle(place)
+                                                  : place);
+  }
   std::reverse(places.begin(), places.end());
   places.front() = from;
   places.back() = to;
 
   // Leaves out every corner that is not needed
+  std::vector<double> rooms;
+  for (const Vector2d& place : places) rooms.push_back(MeasureRoom(place));
   std::vector<Vector2d> way{places.front()};
   for (size_t i = 0; i + 1 < places.size();) {
-    double room = farthest_;
-    size_t next = i + 1;
-    for (size_t later = i + 1; later < places.size(); ++later) {
-      room = std::min(room, GetRoom(places[later]));
-      if (IsFree(places[i], places[later], 0.95 * std::min(room, 1.0)))
-        next = later;
+    size_t next = places.size() - 1;
+    for (; next > i + 1; --next) {
+      const double room =
+          *std::min_element(rooms.begin() + i, rooms.begin() + next + 1);
+      if (IsFree(places[i], places[next], 0.95 * std::min(room, 1.0))) break;
     }
     way.push_back(places[next]);
     i = next;

@@ -268,7 +268,7 @@ Eigen::Affine3d ToPlace(const UnityInterop::InteropVector3* columns) {
 }  // namespace
 
 void ClearObstacles() {
-  if (auto* obstacles = GetObstacles()) obstacles->Clear();
+  if (simserver != nullptr) simserver->GetPhysicsWorld()->ClearObstacles();
 }
 
 int AddObstacle(const char* name, const UnityInterop::InteropVector3* points,

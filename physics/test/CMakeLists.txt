@@ -29,6 +29,7 @@ add_executable(
     gtest_obstacles.cpp
     gtest_fast_physics.cpp
     gtest_unreal_physics.cpp
+    gtest_world_obstacles.cpp
     gtest_matlab_physics.cpp
     gtest_matlab_shutdown.cpp
     gtest_jsbsim_physics.cpp

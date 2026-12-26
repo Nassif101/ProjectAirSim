@@ -81,6 +81,12 @@ class ModelBuilder {
   // What stops a vehicle: the hull of the points, thicker by a radius
   void AddSolid(std::vector<Eigen::Vector3d> points, double radius = 0.0);
 
+  // The hull of `corners` and of those points that are the farthest out in some
+  // direction. If the points are on leaves, vehicles only hit it where leaves
+  // are.
+  void AddSolidAround(const std::vector<Eigen::Vector3d>& points,
+                      std::vector<Eigen::Vector3d> corners = {});
+
   void AddSolidBox(const Eigen::Vector3d& center, const Eigen::Vector3d& size);
 
   // The part of a cone between two circles

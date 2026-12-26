@@ -59,11 +59,18 @@ class GroundCollisionHost {
     std::vector<ContactProbe> probes;
   };
 
+  struct Surface {
+    float z = 0.0f;
+    Vector3 normal = Vector3(0.0f, 0.0f, -1.0f);
+  };
+
   struct PendingKinematics {
     Kinematics kinematics;
     TimeNano time_stamp = 0;
   };
 
+  // The ground at or below this place, or a bit above it
+  Surface FindSurface(const Vector3& place) const;
   std::vector<Eigen::Vector3d> BuildRobotBody(const Robot& robot) const;
   std::unique_ptr<RobotCollisionModel> BuildRobotModel(
       Robot& robot, TransformTree& transform_tree) const;
@@ -73,6 +80,8 @@ class GroundCollisionHost {
                        TimeNano time_stamp) const;
 
   Settings settings_;
+  // Those of a world that the simulator has made. Others have a flat ground.
+  const Obstacles* obstacles_ = nullptr;
   std::vector<std::unique_ptr<RobotCollisionModel>> robot_models_;
   std::mutex pending_mutex_;
   std::unordered_map<RobotCollisionModel*, PendingKinematics> pending_updates_;

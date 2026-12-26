@@ -294,6 +294,8 @@ void SimServer::LoadPhysicsWorld(Scene& scene) {
     }
   }
 
+  physics_world_->SetWorld(scene.GetWorld());
+
   // Connect callback between sim scene and physics world
   physics_world_->SetSceneTickCallbacks(scene);
 }

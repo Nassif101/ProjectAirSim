@@ -14,6 +14,7 @@
 
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/scene.hpp"
+#include "core_sim/world/generated_world.hpp"
 #include "fast_physics.hpp"
 #include "jsbsim_physics.hpp"
 #include "matlab_physics.hpp"
@@ -41,8 +42,15 @@ class PhysicsWorld {
 
   const std::vector<BasePhysicsBody*>& GetPhysicsBodies() const;
 
-  // What the robots can hit. The program that shows the world fills it.
+  // What the robots can hit. The program that shows the world fills it, and
+  // SetWorld() does.
   Obstacles& GetObstacles() { return obstacles_; }
+
+  // Adds the world that the simulator has made for a scene. Can be nullptr.
+  void SetWorld(std::shared_ptr<const GeneratedWorld> world);
+
+  // Forgets all obstacles but those of SetWorld()
+  void ClearObstacles();
 
   // Makes a robot look itself for obstacles in its way. It gets the shape of
   // the solid around these points, seen from its origin, and its propellers or
@@ -54,7 +62,7 @@ class PhysicsWorld {
   bool SetRobotBody(const std::string& robot_id,
                     const std::vector<Eigen::Vector3d>& points);
 
-  // Also forgets the obstacles
+  // Also forgets the obstacles and the world
   void RemoveAllBodiesAndModels();
 
   void SetSceneTickCallbacks(Scene& scene);
@@ -68,6 +76,7 @@ class PhysicsWorld {
   void Stop();
 
  protected:
+  std::shared_ptr<const GeneratedWorld> world_;
   Obstacles obstacles_;
   std::vector<std::shared_ptr<BasePhysicsBody>> physics_bodies_;
   std::vector<BasePhysicsBody*> physics_bodies_ref_;

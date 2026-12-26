@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <utility>
 
 #include "core_sim/math_utils.hpp"
@@ -250,6 +251,26 @@ void ModelBuilder::AddLeaf(const Vector3d& base, const Vector3d& along,
 void ModelBuilder::AddSolid(std::vector<Vector3d> points, double radius) {
   for (Vector3d& point : points) point = place_ * point;
   model_.solids.push_back({std::move(points), radius});
+}
+
+void ModelBuilder::AddSolidAround(const std::vector<Vector3d>& points,
+                                  std::vector<Vector3d> corners) {
+  std::set<size_t> outermost;
+  for (int x = -1; x <= 1; ++x) {
+    for (int y = -1; y <= 1; ++y) {
+      for (int z = -1; z <= 1; ++z) {
+        const Vector3d way = Vector3d(x, y, z);
+        const auto farthest =
+            std::max_element(points.begin(), points.end(),
+                             [&](const Vector3d& a, const Vector3d& b) {
+                               return a.dot(way) < b.dot(way);
+                             });
+        if (!way.isZero()) outermost.insert(farthest - points.begin());
+      }
+    }
+  }
+  for (size_t i : outermost) corners.push_back(points[i]);
+  AddSolid(std::move(corners));
 }
 
 void ModelBuilder::AddSolidBox(const Vector3d& center, const Vector3d& size) {

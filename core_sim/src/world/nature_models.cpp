@@ -191,11 +191,13 @@ WorldModel MakeBroadleaf(const std::string& name, WorldRandom* random) {
   trunk.AddTo(&builder, leader, 1, 3, "bark_smooth");
   trunk.AddSolidTo(&builder, leader);
 
+  std::vector<Vector3d> twigs;  // of one limb
   const auto add_leaves = [&](const Vector3d& place) {
     builder.SetLook(0);
     for (int i = 0; i < 8; ++i) {
       const Vector3d twig = place + 0.6 * bunch * GetAnyDirection(random);
       AddTwig(twig, 1.25 * bunch, middle, random, &builder);
+      twigs.push_back(twig);
     }
     builder.SetLook(1);
     for (int i = 0; i < 3; ++i)
@@ -238,8 +240,10 @@ WorldModel MakeBroadleaf(const std::string& name, WorldRandom* random) {
                       "bark_smooth");
       bunches.push_back(end);
     }
+    twigs.clear();
     for (const Vector3d& place : bunches) add_leaves(place);
-    builder.AddSolid(bunches, 0.6 * bunch);
+    bunches.push_back(elbow);
+    builder.AddSolidAround(twigs, bunches);
   }
   return builder.Take();
 }
@@ -248,6 +252,7 @@ WorldModel MakeBush(const std::string& name, WorldRandom* random) {
   const double height = random->Get(0.5, 1.3);
   const double width = height * random->Get(0.9, 1.4);
   ModelBuilder builder(name);
+  std::vector<Vector3d> leaves;
   for (int look = 0; look < 3; ++look) {
     builder.SetLook(look);
     const int counts[] = {34, 14, 6};
@@ -259,18 +264,15 @@ WorldModel MakeBush(const std::string& name, WorldRandom* random) {
       const double size = random->Get(0.45, 0.65) * (1.0 + 0.25 * look);
       const Vector3d base =
           random->Get(0.0, 0.25) * width * heading + 0.05 * kUpwards;
-      builder.AddLeaf(base, size * height * 1.4 * along,
-                      0.5 * size * height * across, Mix(along, kUpwards, 0.4),
-                      "leaves");
+      const Vector3d to_tip = size * height * 1.4 * along;
+      builder.AddLeaf(base, to_tip, 0.5 * size * height * across,
+                      Mix(along, kUpwards, 0.4), "leaves");
+      if (look > 0) continue;
+      leaves.push_back(base);
+      leaves.push_back(base + 0.7 * to_tip);
     }
   }
-  const double radius = 0.3 * height;
-  std::vector<Vector3d> round;
-  for (int i = 0; i < 6; ++i) {
-    round.push_back((0.4 * width - radius) * GetHeading(i * M_PI / 3.0) +
-                    0.45 * height * kUpwards);
-  }
-  builder.AddSolid(round, radius);
+  builder.AddSolidAround(leaves);
   return builder.Take();
 }
 

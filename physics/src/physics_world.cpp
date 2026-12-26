@@ -5,12 +5,15 @@
 
 #include "physics_world.hpp"
 
+#include <utility>
+
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/physics_common_types.hpp"
 #include "core_sim/scene.hpp"
 #include "fast_physics.hpp"
-#include "unreal_physics.hpp"
 #include "jsbsim_physics.hpp"
+#include "unreal_physics.hpp"
+#include "world_obstacles.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -106,11 +109,21 @@ bool PhysicsWorld::SetRobotBody(const std::string& robot_id,
   return false;
 }
 
+void PhysicsWorld::SetWorld(std::shared_ptr<const GeneratedWorld> world) {
+  world_ = std::move(world);
+  ClearObstacles();
+}
+
+void PhysicsWorld::ClearObstacles() {
+  obstacles_.Clear();
+  if (world_ != nullptr) AddWorld(*world_, &obstacles_);
+}
+
 void PhysicsWorld::RemoveAllBodiesAndModels() {
   physics_bodies_.clear();
   physics_bodies_ref_.clear();
   physics_models_.clear();
-  obstacles_.Clear();
+  SetWorld(nullptr);
 }
 
 void PhysicsWorld::SetSceneTickCallbacks(Scene& scene) {

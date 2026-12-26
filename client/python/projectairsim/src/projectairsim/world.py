@@ -43,6 +43,7 @@ class World(object):
         sim_config_path: str = "sim_config/",
         sim_instance_idx: int = -1,
         attach: bool = False,
+        world_settings: Dict = None,
     ):
         """ProjectAirSim World Interface.
 
@@ -54,6 +55,9 @@ class World(object):
             sim_instance_idx (int): the instance index of the simulation (for distributed sim only)
             attach (bool): Use the scene that is already running, for example because the
                 ROS bridge loaded it, instead of loading it again
+            world_settings (Dict): settings for the world that the simulator makes, for
+                example {"seed": 7}. They replace those with the same name in the "world"
+                of the scene config
         """
         self.client = client
         self.sim_config_path = sim_config_path
@@ -73,6 +77,11 @@ class World(object):
                 sim_instance_idx,
             )
             config_dict = config_loaded
+            if world_settings:
+                config_dict["world"] = {
+                    **config_dict.get("world", {}),
+                    **world_settings,
+                }
             self.scene_config_path = config_paths[0]
             self.robot_config_paths = config_paths[1]
             self.envactor_config_paths = config_paths[2]
@@ -233,6 +242,23 @@ class World(object):
         wind_vel = self.client.request(get_wind)
         assert len(wind_vel) == 3
         return (wind_vel[0], wind_vel[1], wind_vel[2])
+
+    def get_world_info(self) -> Dict:
+        """Tells about the world that the simulator has made for this scene
+
+        It has all settings, a start, a goal and a free route between them, how hard
+        it is to fly there ("measures"), and all things with their places. All places
+        are in m (north, east, down).
+
+        Returns:
+            Dict: all of that, or None if the scene config has no "world"
+        """
+        get_world_info_req: Dict = {
+            "method": f"{self.parent_topic}/GetWorldInfo",
+            "params": {},
+            "version": 1.0,
+        }
+        return self.client.request(get_world_info_req)
 
     def resume(self) -> str:
         """Resume simulation

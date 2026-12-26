@@ -453,6 +453,31 @@
                 }
             }
         },
+        "world": {
+            "type": "object",
+            "description": "A world that the simulator makes itself. The same numbers always give the same world. Each type has more settings, the simulator tells which.",
+            "properties": {
+                "type": {
+                    "enum": [
+                        "forest",
+                        "gap",
+                        "rooms"
+                    ]
+                },
+                "seed": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "difficulty": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                }
+            },
+            "required": [
+                "type"
+            ]
+        },
         "tile-server": {
             "type": "object",
             "description": "HTTP server that renders map tiles of the scene, e.g. for a QGroundControl custom map",

@@ -34,6 +34,7 @@ add_library(
     obstacles.cpp
     robot_contacts.cpp
     vehicle_collision.cpp
+    world_obstacles.cpp
 )
 
 set_target_properties(${TARGET_NAME} PROPERTIES
