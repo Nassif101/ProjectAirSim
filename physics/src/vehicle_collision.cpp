@@ -89,8 +89,20 @@ void ExchangeCollisionImpulse(Robot& robot_a, Robot& robot_b,
       normal * (bounce.dot(normal) / normal.dot(response * normal));
   const Vector3 rough_impulse =
       response.inverse() * (bounce - sliding_velocity);
-  Vector3 impulse = smooth_impulse + std::clamp(friction, 0.0f, 1.0f) *
-                                         (rough_impulse - smooth_impulse);
+  // If both bounce well, stopping all sliding could take more energy than there
+  // is. So friction does as much of it as leaves the energy what it was.
+  const Vector3 change = rough_impulse - smooth_impulse;
+  const float square = change.dot(response * change);
+  const float slope = change.dot(relative_velocity + response * smooth_impulse);
+  const float smooth_energy =
+      std::min(0.0f, smooth_impulse.dot(relative_velocity +
+                                        0.5f * (response * smooth_impulse)));
+  float part = std::clamp(friction, 0.0f, 1.0f);
+  if (square > 0.0f) {
+    const float root = std::sqrt(slope * slope - 2.0f * square * smooth_energy);
+    part = std::min(part, (root - slope) / square);
+  }
+  Vector3 impulse = smooth_impulse + part * change;
   // A contact cannot pull: leave out friction
   if (impulse.dot(normal) < 0.0f) impulse = smooth_impulse;
   if (!impulse.allFinite()) return;

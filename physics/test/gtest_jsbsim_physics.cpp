@@ -1786,24 +1786,31 @@ TEST(VehicleCollision, HitAddsNoEnergy) {
     return energy;
   };
 
-  for (float friction : {0.0f, 0.5f, 1.0f}) {
-    for (float y : {-0.5f, 0.0f, 0.5f}) {
-      for (float z : {-0.2f, 0.0f, 0.2f}) {
-        SCOPED_TRACE(::testing::Message() << friction << " " << y << " " << z);
-        for (auto* robot : robots) {
-          auto properties = robot->GetCollisionBodyState().properties;
-          properties.friction = friction;
-          robot->SetCollisionBodyProperties(properties);
-          robot->ClearCollisionImpulse();
+  for (float restitution : {0.1f, 0.9f, 1.0f}) {
+    for (float friction : {0.0f, 0.5f, 1.0f}) {
+      for (float y : {-0.5f, 0.0f, 0.5f}) {
+        for (float z : {-0.2f, 0.0f, 0.2f}) {
+          SCOPED_TRACE(::testing::Message() << restitution << " " << friction
+                                            << " " << y << " " << z);
+          for (auto* robot : robots) {
+            auto properties = robot->GetCollisionBodyState().properties;
+            properties.restitution = restitution;
+            properties.friction = friction;
+            robot->SetCollisionBodyProperties(properties);
+            robot->ClearCollisionImpulse();
+          }
+          const float before = get_energy();
+          projectairsim::ExchangeCollisionImpulse(
+              pair.first, pair.second, {-1.0f, 0.0f, 0.0f},
+              {0.5f, y, -100.0f + z}, pair.position_1, pair.position_2);
+          const auto impulse = pair.first.GetCollisionImpulse();
+          ASSERT_TRUE(impulse.has_value());
+          EXPECT_LT(get_energy(), before * 1.0001f);
+          if (friction == 0.0f)
+            EXPECT_EQ(impulse->impulse.y(), 0.0f);
+          else
+            EXPECT_NE(impulse->impulse.y(), 0.0f);
         }
-        const float before = get_energy();
-        projectairsim::ExchangeCollisionImpulse(
-            pair.first, pair.second, {-1.0f, 0.0f, 0.0f},
-            {0.5f, y, -100.0f + z}, pair.position_1, pair.position_2);
-        const auto impulse = pair.first.GetCollisionImpulse();
-        ASSERT_TRUE(impulse.has_value());
-        EXPECT_LT(get_energy(), before);
-        if (friction == 0.0f) EXPECT_EQ(impulse->impulse.y(), 0.0f);
       }
     }
   }
