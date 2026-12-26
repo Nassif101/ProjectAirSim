@@ -1,0 +1,37 @@
+// Copyright (C) 2026 IAMAI CONSULTING CORP
+// MIT License. All rights reserved.
+
+#ifndef CORE_SIM_SRC_WORLD_WORLD_GROUND_HPP_
+#define CORE_SIM_SRC_WORLD_WORLD_GROUND_HPP_
+
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "core_sim/world/generated_world.hpp"
+
+namespace microsoft {
+namespace projectairsim {
+
+// Makes the ground below this area and at least `margin` m around it.
+// `get_height` tells how high it is at a place to the north and east, and
+// `get_shares` how much there is of each material, all in the same order. What
+// they add up to does not matter. The count has to be 1 more than a power of 2.
+WorldGround MakeGround(
+    const Eigen::AlignedBox2d& area, double margin, int count,
+    const std::function<double(double north, double east)>& get_height,
+    const std::vector<std::string>& materials,
+    const std::function<std::vector<double>(double north, double east)>&
+        get_shares);
+
+// A flat one that has the same material everywhere
+WorldGround MakeFlatGround(const Eigen::AlignedBox2d& area, double margin,
+                           double depth, const std::string& material);
+
+// Rises from 0 to 1 between two values, without edges
+double RiseBetween(double low, double high, double value);
+
+}  // namespace projectairsim
+}  // namespace microsoft
+
+#endif  // CORE_SIM_SRC_WORLD_WORLD_GROUND_HPP_

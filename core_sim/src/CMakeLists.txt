@@ -25,6 +25,19 @@ add_library(
     math_utils.cpp
     geodetic_converter.cpp
     wind.cpp
+    world/floor_plan.cpp
+    world/forest_world.cpp
+    world/furniture_models.cpp
+    world/gap_world.cpp
+    world/model_builder.cpp
+    world/nature_models.cpp
+    world/rooms_world.cpp
+    world/world_filler.cpp
+    world/world_generator.cpp
+    world/world_ground.cpp
+    world/world_map.cpp
+    world/world_random.cpp
+    world/world_settings.cpp
     geo_magnetic_table.cpp
     json_utils.cpp
     message/airspeed_message.cpp

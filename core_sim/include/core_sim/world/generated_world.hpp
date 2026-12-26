@@ -1,0 +1,126 @@
+// Copyright (C) 2026 IAMAI CONSULTING CORP
+// MIT License. All rights reserved.
+
+#ifndef CORE_SIM_INCLUDE_CORE_SIM_WORLD_GENERATED_WORLD_HPP_
+#define CORE_SIM_INCLUDE_CORE_SIM_WORLD_GENERATED_WORLD_HPP_
+
+#include <Eigen/Geometry>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "json.hpp"
+
+namespace microsoft {
+namespace projectairsim {
+
+// The parts of a world that the simulator has made itself, see
+// world_generator.hpp. All places are in m to the north, to the east and down
+// from the origin of the scene, and those of a model from the place of the
+// thing that it belongs to.
+
+// Triangles that have the same material
+struct WorldMesh {
+  std::string material;  // its name, the program that shows it has the picture
+  std::vector<Eigen::Vector3f> points;
+  std::vector<Eigen::Vector3f> normals;  // of each point
+  // Where each point is on the picture, in m to the right and up. For materials
+  // with holes, like leaves, the picture goes from 0 to 1.
+  std::vector<Eigen::Vector2f> picture_places;
+  // Three points each. (b - a) x (c - a) shows to the outside.
+  std::vector<int> triangles;
+};
+
+// What stops a vehicle: the hull of some points, made thicker by a radius
+struct WorldSolid {
+  std::vector<Eigen::Vector3d> points;
+  double radius = 0.0;
+};
+
+struct WorldModel {
+  std::string name;
+  // How it looks. The first one has the most details, the others are for things
+  // that are farther away.
+  std::vector<std::vector<WorldMesh>> looks;
+  std::vector<WorldSolid> solids;
+};
+
+// Something that stays where it is
+struct WorldThing {
+  std::string name;  // no other thing has it
+  int model = 0;     // the number of its model
+  Eigen::Vector3d place = Eigen::Vector3d::Zero();
+  Eigen::Quaterniond turn = Eigen::Quaterniond::Identity();
+  double size = 1.0;  // compared with the model
+};
+
+// Something that moves on its own path, again and again
+struct WorldMover {
+  std::string name;
+  int model = 0;
+  // Where it is at which time, in s. The last place is the first one again.
+  std::vector<double> times;
+  std::vector<Eigen::Vector3d> places;
+  std::vector<double> headings;  // rad, clockwise from north, without jumps
+};
+
+// Heights on a square grid. Physics and pictures cut each cell into the same
+// two triangles, along the edge from its south-west to its north-east corner.
+struct WorldGround {
+  Eigen::Vector2d place = Eigen::Vector2d::Zero();  // of the first height
+  double step = 1.0;                                // m, from one to the next
+  int count = 0;                                    // in each direction
+  // How deep, all from west to east, then the next ones to the north
+  std::vector<float> depths;
+  std::vector<std::string> materials;
+  // How much of each material there is, in the same order. For each height all
+  // materials together are 255.
+  std::vector<uint8_t> shares;
+
+  double GetDepth(double north, double east) const;
+};
+
+struct WorldLamp {
+  Eigen::Vector3d place = Eigen::Vector3d::Zero();
+  Eigen::Vector3f color = Eigen::Vector3f::Ones();
+  float lumens = 1000.0f;
+  float reach = 10.0f;  // m, it lights nothing beyond that
+};
+
+// How hard it is to fly there, for the drone of the scene. The first two are
+// used in papers about avoiding obstacles, see https://arxiv.org/abs/2301.07430
+struct WorldMeasures {
+  double drone_size = 0.0;  // m, seen from above
+  // m, how far it gets on average if it flies straight on from anywhere
+  double free_distance = 0.0;
+  // m, the narrowest gap on the way to the goal that is the widest
+  double narrowest_gap = 0.0;
+  double route_length = 0.0;  // m
+};
+
+struct GeneratedWorld {
+  std::string type;
+  uint64_t seed = 0;
+  nlohmann::json settings;  // all that were used, also those nobody gave
+
+  std::vector<WorldModel> models;
+  std::vector<WorldThing> things;
+  std::vector<WorldMover> movers;
+  std::vector<WorldLamp> lamps;
+  WorldGround ground;
+  bool is_indoors = false;  // no light of the sky gets there
+
+  Eigen::AlignedBox3d area;  // to fly in
+  Eigen::Vector3d start = Eigen::Vector3d::Zero();
+  Eigen::Vector3d goal = Eigen::Vector3d::Zero();
+  std::vector<Eigen::Vector3d> route;  // a free way from the start to the goal
+  WorldMeasures measures;
+
+  // What clients get to know about it
+  nlohmann::json Describe() const;
+};
+
+}  // namespace projectairsim
+}  // namespace microsoft
+
+#endif  // CORE_SIM_INCLUDE_CORE_SIM_WORLD_GENERATED_WORLD_HPP_

@@ -43,6 +43,8 @@ add_executable(
     gtest_imu_gyroscope.cpp
     gtest_airspeed.cpp
     gtest_wind.cpp
+    gtest_world_generator.cpp
+    gtest_world_parts.cpp
     gtest_barometer.cpp
     gtest_magnetometer.cpp
     gtest_earth_utils.cpp

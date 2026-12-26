@@ -1,0 +1,103 @@
+// Copyright (C) 2026 IAMAI CONSULTING CORP
+// MIT License. All rights reserved.
+
+#ifndef CORE_SIM_SRC_WORLD_MODEL_BUILDER_HPP_
+#define CORE_SIM_SRC_WORLD_MODEL_BUILDER_HPP_
+
+#include <Eigen/Geometry>
+#include <string>
+#include <vector>
+
+#include "core_sim/world/generated_world.hpp"
+
+namespace microsoft {
+namespace projectairsim {
+
+const Eigen::Vector3d kNorth(1.0, 0.0, 0.0);
+const Eigen::Vector3d kEast(0.0, 1.0, 0.0);
+const Eigen::Vector3d kUpwards(0.0, 0.0, -1.0);
+
+// Horizontally in this direction, in rad clockwise from north
+Eigen::Vector3d GetHeading(double angle);
+
+// Any direction that is perpendicular to this one
+Eigen::Vector3d GetAcross(const Eigen::Vector3d& direction);
+
+// Puts a model together from simple shapes
+class ModelBuilder {
+ public:
+  explicit ModelBuilder(const std::string& name);
+
+  // Turns and shifts all shapes that are added from now on
+  void SetPlace(const Eigen::Affine3d& place) { place_ = place; }
+
+  // Which look the shapes from now on belong to. 0 has the most details.
+  void SetLook(int look);
+
+  // A flat side without dents. Seen from outside, the corners go round against
+  // the clock.
+  void AddSide(const std::vector<Eigen::Vector3d>& corners,
+               const std::string& material);
+
+  // One that both can be seen and stops vehicles
+  void AddBox(const Eigen::Vector3d& center, const Eigen::Vector3d& size,
+              const std::string& material);
+
+  // One that can only be seen
+  void AddThinBox(const Eigen::Vector3d& center, const Eigen::Vector3d& size,
+                  const std::string& material);
+
+  // A flat outline without dents that is pulled along a way. Both can be seen
+  // and stop vehicles.
+  void AddPrism(const std::vector<Eigen::Vector3d>& outline,
+                const Eigen::Vector3d& way, const std::string& material);
+
+  // A round pipe through some places. It can only be seen.
+  void AddTube(const std::vector<Eigen::Vector3d>& centers,
+               const std::vector<double>& radii, int sides,
+               const std::string& material, const std::string& ends = "");
+
+  // A straight one that also stops vehicles
+  void AddPost(const Eigen::Vector3d& from, const Eigen::Vector3d& to,
+               double radius, int sides, const std::string& material);
+
+  // A ball or an egg. It can only be seen.
+  void AddBall(const Eigen::Vector3d& center, const Eigen::Vector3d& radii,
+               int sides, const std::string& material);
+
+  // A picture with holes, seen from both sides. Its lower edge is in the middle
+  // of `base`, and it is lit like a surface with this normal.
+  void AddLeaf(const Eigen::Vector3d& base, const Eigen::Vector3d& along,
+               const Eigen::Vector3d& half_across,
+               const Eigen::Vector3d& normal, const std::string& material);
+
+  // Triangles that share their corners, so they look smooth
+  void AddTriangles(const std::vector<Eigen::Vector3d>& points,
+                    const std::vector<Eigen::Vector3d>& normals,
+                    const std::vector<Eigen::Vector2d>& picture_places,
+                    const std::vector<int>& triangles,
+                    const std::string& material);
+
+  // What stops a vehicle: the hull of the points, thicker by a radius
+  void AddSolid(std::vector<Eigen::Vector3d> points, double radius = 0.0);
+
+  void AddSolidBox(const Eigen::Vector3d& center, const Eigen::Vector3d& size);
+
+  // The part of a cone between two circles
+  void AddSolidCone(const Eigen::Vector3d& from, double radius_from,
+                    const Eigen::Vector3d& to, double radius_to);
+
+  WorldModel Take() { return std::move(model_); }
+
+ private:
+  WorldMesh& GetMesh(const std::string& material);
+
+  WorldModel model_;
+  Eigen::Affine3d place_ = Eigen::Affine3d::Identity();
+  int look_ = 0;
+};
+
+}  // namespace projectairsim
+}  // namespace microsoft
+
+#endif  // CORE_SIM_SRC_WORLD_MODEL_BUILDER_HPP_

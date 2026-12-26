@@ -1,0 +1,221 @@
+// Copyright (C) 2026 IAMAI CONSULTING CORP
+// MIT License. All rights reserved.
+
+#include "floor_plan.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+
+namespace microsoft {
+namespace projectairsim {
+
+namespace {
+
+using Eigen::Vector2i;
+
+// The headings are 0 for north, 1 for east, 2 for south and 3 for west
+Vector2i GetWay(int heading) {
+  const Vector2i ways[] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+  return ways[heading % 4];
+}
+
+int ToUnits(double meters) {
+  return static_cast<int>(std::lround(meters / kPlanUnit));
+}
+
+int Pick(double low, double high, WorldRandom* random) {
+  return 2 * (ToUnits(random->Get(low, high)) / 2);
+}
+
+// A rectangle that starts at the middle of its first side
+PlanBlock MakeBlock(const Vector2i& start, int heading, int length, int width) {
+  const Vector2i along = GetWay(heading), aside = GetWay(heading + 1);
+  const Vector2i left = start - width / 2 * aside;
+  PlanBlock block(left);
+  block.extend(left + width * aside + length * along);
+  return block;
+}
+
+PlanBlock Widen(const PlanBlock& block, int by) {
+  return PlanBlock(block.min() - Vector2i::Constant(by),
+                   block.max() + Vector2i::Constant(by));
+}
+
+// Do they share more than an edge?
+bool DoOverlap(const PlanBlock& a, const PlanBlock& b) {
+  return (a.min().array() < b.max().array()).all() &&
+         (b.min().array() < a.max().array()).all();
+}
+
+}  // namespace
+
+bool FloorPlan::IsFree(const PlanBlock& block) const {
+  return std::none_of(areas_.begin(), areas_.end(), [&](const PlanArea& area) {
+    return DoOverlap(area.block, block);
+  });
+}
+
+bool FloorPlan::Draw(const PlanSizes& sizes, WorldRandom* random) {
+  const int half = ToUnits(2.0);
+  areas_ = {{1, PlanBlock(Vector2i(-half, -half), Vector2i(half, half))}};
+  headings_.clear();
+  tries_left_ = 3000;
+  rooms_ = 2;
+  if (!AddLeg(sizes, Vector2i(half, 0), 0, sizes.turns, random)) return false;
+
+  const std::vector<PlanArea> fixed = areas_;
+  int leg = 0;
+  for (const PlanArea& area : fixed)
+    if (area.number == kCorridor)
+      AddRooms(sizes, area, headings_[leg++], random);
+  return true;
+}
+
+bool FloorPlan::AddLeg(const PlanSizes& sizes, const Vector2i& start,
+                       int heading, int turns_left, WorldRandom* random) {
+  constexpr double kRoomBetween = 3.0;  // m, so rooms fit between two legs
+  constexpr double kFarthest = 45.0;    // m from the start
+  const int width = ToUnits(sizes.corridor);
+  const Vector2i along = GetWay(heading);
+  for (int i = 0; i < 6; ++i) {
+    if (--tries_left_ < 0) return false;
+    const int length = Pick(sizes.leg_low, sizes.leg_high, random);
+    const PlanBlock leg = MakeBlock(start, heading, length, width);
+    const PlanBlock around = Widen(leg, ToUnits(kRoomBetween));
+    // The last area is the one from which it comes
+    const bool is_free = std::none_of(areas_.begin(), areas_.end() - 1,
+                                      [&](const PlanArea& area) {
+                                        return DoOverlap(area.block, around);
+                                      }) &&
+                         IsFree(leg);
+    if (!is_free || leg.min().cwiseAbs().maxCoeff() > ToUnits(kFarthest) ||
+        leg.max().cwiseAbs().maxCoeff() > ToUnits(kFarthest)) {
+      continue;
+    }
+    areas_.push_back({kCorridor, leg});
+    headings_.push_back(heading);
+
+    if (turns_left == 0) {
+      const int size = Pick(4.0, 5.0, random);
+      const PlanBlock room =
+          MakeBlock(start + length * along, heading, size, size);
+      if (IsFree(room)) {
+        areas_.push_back({2, room});
+        return true;
+      }
+    } else {
+      const int first = random->IsTrue(0.5) ? 1 : 3;
+      for (int turn : {first, 4 - first}) {
+        const int next = (heading + turn) % 4;
+        // From the middle of the last square of this leg to its side. An odd
+        // width has no middle.
+        const int less = width / 2, more = width - less;
+        const Vector2i corner =
+            start + (length - (turn == 1 ? less : more)) * along;
+        const int aside = turn == 1 ? more : less;
+        if (AddLeg(sizes, corner + aside * GetWay(next), next, turns_left - 1,
+                   random)) {
+          return true;
+        }
+      }
+    }
+    areas_.pop_back();
+    headings_.pop_back();
+  }
+  return false;
+}
+
+void FloorPlan::AddRooms(const PlanSizes& sizes, const PlanArea& leg,
+                         int heading, WorldRandom* random) {
+  const int least_depth = ToUnits(2.4), less = ToUnits(0.4);
+  const int least_width =
+      std::max(least_depth,
+               static_cast<int>(std::ceil(sizes.wall_for_door / kPlanUnit)));
+  const Vector2i size = leg.block.sizes();
+  const Vector2i along = GetWay(heading);
+  const int length = std::abs(size.dot(along));
+  for (int side : {1, 3}) {
+    const Vector2i out = GetWay(heading + side);
+    // The corner of this side that comes first
+    const auto get_first = [&](int axis) {
+      const bool is_high = out[axis] != 0 ? out[axis] > 0 : along[axis] < 0;
+      return is_high ? leg.block.max()[axis] : leg.block.min()[axis];
+    };
+    const Vector2i first(get_first(0), get_first(1));
+    int place = 0;
+    while (place + least_width <= length) {
+      const int wanted_width =
+          std::max(least_width, Pick(sizes.room_low, sizes.room_high, random));
+      const int wanted_depth = Pick(sizes.room_low, sizes.room_high, random);
+      bool is_done = false;
+      for (int width = std::min(wanted_width, length - place);
+           width >= least_width && !is_done; width -= less) {
+        for (int depth = wanted_depth; depth >= least_depth; depth -= less) {
+          PlanBlock room(first + place * along);
+          room.extend(Vector2i(first + (place + width) * along + depth * out));
+          if (!IsFree(room)) continue;
+          areas_.push_back({++rooms_, room});
+          place += width;
+          is_done = true;
+          break;
+        }
+      }
+      if (!is_done) place += less;
+    }
+  }
+}
+
+PlanBlock FloorPlan::GetBlock() const {
+  PlanBlock block;
+  for (const PlanArea& area : areas_) block.extend(area.block);
+  return block;
+}
+
+std::vector<PlanWall> FloorPlan::FindWalls() const {
+  // Which area each square belongs to, with some outdoors around everything
+  const PlanBlock all = Widen(GetBlock(), 1);
+  const Vector2i size = all.sizes();
+  std::vector<int> squares(static_cast<size_t>(size.x()) * size.y(), kOutdoors);
+  const auto at = [&](int north, int east) -> int& {
+    return squares[static_cast<size_t>(north) * size.y() + east];
+  };
+  for (const PlanArea& area : areas_) {
+    const Vector2i low = area.block.min() - all.min();
+    const Vector2i high = area.block.max() - all.min();
+    for (int north = low.x(); north < high.x(); ++north)
+      for (int east = low.y(); east < high.y(); ++east)
+        at(north, east) = area.number;
+  }
+
+  std::vector<PlanWall> walls;
+  for (bool goes_north : {false, true}) {
+    const int lines = goes_north ? size.y() : size.x();
+    const int length = goes_north ? size.x() : size.y();
+    const Vector2i origin = all.min();
+    for (int line = 1; line < lines; ++line) {
+      const auto get_areas = [&](int place) {
+        return goes_north
+                   ? std::make_pair(at(place, line - 1), at(place, line))
+                   : std::make_pair(at(line - 1, place), at(line, place));
+      };
+      int from = 0;
+      while (from < length) {
+        const auto areas = get_areas(from);
+        int to = from + 1;
+        while (to < length && get_areas(to) == areas) ++to;
+        if (areas.first != areas.second) {
+          const int across = goes_north ? origin.y() : origin.x();
+          const int along = goes_north ? origin.x() : origin.y();
+          walls.push_back({goes_north, across + line, along + from, along + to,
+                           areas.first, areas.second});
+        }
+        from = to;
+      }
+    }
+  }
+  return walls;
+}
+
+}  // namespace projectairsim
+}  // namespace microsoft

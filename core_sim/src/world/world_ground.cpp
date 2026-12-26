@@ -1,0 +1,91 @@
+// Copyright (C) 2026 IAMAI CONSULTING CORP
+// MIT License. All rights reserved.
+
+#include "world_ground.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace microsoft {
+namespace projectairsim {
+
+double RiseBetween(double low, double high, double value) {
+  const double part =
+      std::min(1.0, std::max(0.0, (value - low) / (high - low)));
+  return part * part * (3.0 - 2.0 * part);
+}
+
+double WorldGround::GetDepth(double north, double east) const {
+  if (count < 2) return 0.0;
+  const double last = count - 1.0;
+  const double x = std::min(last, std::max(0.0, (north - place.x()) / step));
+  const double y = std::min(last, std::max(0.0, (east - place.y()) / step));
+  const int row = std::min(count - 2, static_cast<int>(x));
+  const int column = std::min(count - 2, static_cast<int>(y));
+  const auto get_corner = [&](int up, int right) -> double {
+    return depths[static_cast<size_t>(row + up) * count + column + right];
+  };
+  const double in_x = x - row, in_y = y - column;
+  const double first = get_corner(0, 0), last_one = get_corner(1, 1);
+  if (in_x >= in_y) {
+    const double corner = get_corner(1, 0);
+    return first + in_x * (corner - first) + in_y * (last_one - corner);
+  }
+  const double corner = get_corner(0, 1);
+  return first + in_y * (corner - first) + in_x * (last_one - corner);
+}
+
+WorldGround MakeGround(
+    const Eigen::AlignedBox2d& area, double margin, int count,
+    const std::function<double(double north, double east)>& get_height,
+    const std::vector<std::string>& materials,
+    const std::function<std::vector<double>(double north, double east)>&
+        get_shares) {
+  WorldGround ground;
+  ground.count = count;
+  const double size = area.sizes().maxCoeff() + 2.0 * margin;
+  ground.step = std::ceil(20.0 * size / (count - 1)) / 20.0;
+  const Eigen::Vector2d middle = area.center();
+  const double half = 0.5 * (count - 1) * ground.step;
+  // The origin is one of the heights, so it is exactly as high as it should be
+  ground.place.x() =
+      -ground.step * std::round((half - middle.x()) / ground.step);
+  ground.place.y() =
+      -ground.step * std::round((half - middle.y()) / ground.step);
+  ground.materials = materials;
+  ground.depths.reserve(static_cast<size_t>(count) * count);
+  ground.shares.reserve(ground.depths.capacity() * materials.size());
+  for (int row = 0; row < count; ++row) {
+    for (int column = 0; column < count; ++column) {
+      const double north = ground.place.x() + row * ground.step;
+      const double east = ground.place.y() + column * ground.step;
+      ground.depths.push_back(static_cast<float>(-get_height(north, east)));
+
+      const std::vector<double> shares = get_shares(north, east);
+      double sum = 0.0;
+      for (double share : shares) sum += std::max(0.0, share);
+      // Rounds the sums and not the parts, so the last sum is 255
+      double so_far = 0.0;
+      int used = 0;
+      for (double share : shares) {
+        so_far += std::max(0.0, share);
+        const int next =
+            sum > 0.0 ? static_cast<int>(std::lround(255.0 * so_far / sum))
+                      : 255;
+        ground.shares.push_back(static_cast<uint8_t>(next - used));
+        used = next;
+      }
+    }
+  }
+  return ground;
+}
+
+WorldGround MakeFlatGround(const Eigen::AlignedBox2d& area, double margin,
+                           double depth, const std::string& material) {
+  return MakeGround(
+      area, margin, 33, [&](double, double) { return -depth; }, {material},
+      [](double, double) { return std::vector<double>{1.0}; });
+}
+
+}  // namespace projectairsim
+}  // namespace microsoft
