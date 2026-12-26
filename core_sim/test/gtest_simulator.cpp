@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <sstream>
+#include <string>
 
 #include "core_sim/error.hpp"
 #include "core_sim/simulator.hpp"
@@ -158,4 +159,68 @@ TEST(Simulator, RetainsConfiguredDefaultAfterLoadingAnotherScene) {
   EXPECT_EQ(simulator.GetScene().GetID(), "ConfiguredDefault");
   EXPECT_EQ(simulator.GetSceneConfigJSON(), expected_default);
   simulator.UnloadSimulator();
+}
+
+namespace {
+
+void LoadWithPorts(projectairsim::Simulator* simulator, int topics,
+                   int services) {
+  simulator->LoadSimulator(
+      R"({"id": "ProjectAirSim", "default-scene": "{\"id\": \"Default\"}",
+          "topics": {"ip": "*", "port": )" +
+      std::to_string(topics) + R"(}, "services": {"ip": "*", "port": )" +
+      std::to_string(services) + "}}");
+}
+
+// Tries to start on these ports and returns the reason if it can't
+std::string GetStartError(int topics, int services) {
+  projectairsim::Simulator simulator;
+  LoadWithPorts(&simulator, topics, services);
+  try {
+    simulator.StartSimulator();
+  } catch (const std::exception& exception) {
+    return exception.what();
+  }
+  simulator.StopSimulator();
+  return "none";
+}
+
+}  // namespace
+
+TEST(Simulator, SaysWhichPortIsTaken) {
+  projectairsim::Simulator simulator;
+  LoadWithPorts(&simulator, 19011, 19012);
+  simulator.StartSimulator();
+
+  EXPECT_EQ(GetStartError(19011, 19014),
+            "Cannot open port 19011: Address in use.");
+  EXPECT_EQ(GetStartError(19013, 19012),
+            "Cannot open port 19012: Address in use.");
+  EXPECT_EQ(GetStartError(19013, 19014), "none");
+
+  simulator.StopSimulator();
+  EXPECT_EQ(GetStartError(19011, 19012), "none");
+}
+
+TEST(Simulator, CanStartOnOtherPortsWhenOneIsTaken) {
+  projectairsim::Simulator first, second;
+  LoadWithPorts(&first, 19001, 19002);
+  first.StartSimulator();
+  LoadWithPorts(&second, 19003, 19002);
+  EXPECT_THROW(second.StartSimulator(), std::exception);
+
+  LoadWithPorts(&second, 19005, 19006);
+  second.StartSimulator();
+
+  EXPECT_EQ(GetStartError(19005, 19004),
+            "Cannot open port 19005: Address in use.");
+  EXPECT_EQ(GetStartError(19003, 19004), "none");
+  second.StopSimulator();
+  first.StopSimulator();
+}
+
+TEST(Simulator, CanBeStoppedWithoutAStart) {
+  projectairsim::Simulator simulator;
+  LoadWithPorts(&simulator, 19011, 19012);
+  simulator.StopSimulator();
 }

@@ -193,7 +193,13 @@ void Simulator::Impl::UnloadScene() { loader_.UnloadScene(); }
 
 void Simulator::Impl::StartSimulator() {
   topic_manager_.Start();
-  service_manager_.Start();
+  try {
+    service_manager_.Start();
+  } catch (...) {
+    // A thread that still runs would end the whole program without a reason
+    topic_manager_.Stop();
+    throw;
+  }
 }
 
 void Simulator::Impl::StopSimulator() {

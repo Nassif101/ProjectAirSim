@@ -26,6 +26,8 @@ The below simulation parameters can also be changed through the comand line:
 
 **Note**: The port values must be different from one another.
 
+The Unity app knows these two switches as well, for [several apps at the same time](../unity/README.md#several-apps-at-the-same-time).
+
 
 # Environment Variables
 
