@@ -220,6 +220,8 @@ TEST_F(FlyOnSensors, BeginsAtTheTruth) {
   truth.pose.orientation = TransformUtils::ToQuaternion(0.1f, 0.2f, 2);
   truth.twist.linear = Vector3(1, 2, 3);
   truth.twist.angular = Vector3(0.1f, 0.2f, 0.3f);
+  truth.accels.linear = Vector3(1, 0, 2);
+  truth.contact_accels.linear = Vector3(0, 3, -4);  // something pushes it
   api.SetKinematics(&truth);
   const projectairsim::IMultirotorApi& multirotor = api;
   const Kinematics estimate = multirotor.GetKinematicsEstimated();
@@ -227,6 +229,7 @@ TEST_F(FlyOnSensors, BeginsAtTheTruth) {
             0.001f);
   EXPECT_LT((estimate.twist.linear - truth.twist.linear).norm(), 0.001f);
   EXPECT_LT((estimate.twist.angular - truth.twist.angular).norm(), 0.001f);
+  EXPECT_LT((estimate.accels.linear - Vector3(1, 3, -2)).norm(), 0.001f);
   api.EndUpdate();
 }
 

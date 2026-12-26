@@ -1071,6 +1071,24 @@ TEST_F(AirplaneAmongObstacles, RollsOverTheJointsOfALowRunway) {
   }
 }
 
+// Its top is lower than the airplane, but far too high for a wheel
+TEST_F(AirplaneAmongObstacles, DoesNotRollOntoAHighStep) {
+  AddGround(0);
+  AddBox("Step", {10, -50, -0.7}, {60, 50, 0});
+  for (const std::string model : {"c310", "c172p", "737"}) {
+    SCOPED_TRACE(model);
+    Load(model, "terrain", {-10, 0, model == "c172p" ? -1.33f : -1.1f},
+         {8, 0, 0});
+    float highest = Position().z();
+    for (int i = 0; i < 3000; ++i) {
+      Step();
+      highest = std::min(highest, Position().z());
+    }
+    EXPECT_LT(Position().x(), 10.0f);
+    EXPECT_GT(highest, -1.6f);
+  }
+}
+
 // The X8 has no places with which JSBSim lets it touch the ground
 TEST_F(AirplaneAmongObstacles, LandsWithoutWheels) {
   AddGround(-1);
@@ -1086,6 +1104,24 @@ TEST_F(AirplaneAmongObstacles, LandsWithoutWheels) {
   EXPECT_GT(Position().x(), 5.0f);
 }
 
+// That moves its centre of gravity by 6 cm
+TEST_F(AirplaneAmongObstacles, LandsOnItsBellyWithoutFuel) {
+  AddGround(0);
+  Load("c310", "terrain", {0, 0, -0.5f}, {0, 0, 0});
+  Step();
+  const auto airplane = robot_->GetJSBSimModel();
+  for (int tank = 0; tank < 4; ++tank)
+    airplane->SetPropertyValue(
+        "propulsion/tank[" + std::to_string(tank) + "]/contents-lbs", 0.0);
+  airplane->SetPropertyValue("gear/gear-cmd-norm", 0.0);
+  airplane->SetPropertyValue("gear/gear-pos-norm", 0.0);
+  Fly(20);
+  float lowest = -9.0f;
+  for (const auto& point : GetContactPoints(false))
+    lowest = std::max(lowest, point.z());
+  EXPECT_NEAR(lowest, 0.0f, 0.01f);
+}
+
 TEST_F(AirplaneAmongObstacles, ComesToRestOnItsBack) {
   AddGround(0);
   for (const std::string model : {"Rascal110-JSBSim", "c310"}) {
@@ -1095,6 +1131,40 @@ TEST_F(AirplaneAmongObstacles, ComesToRestOnItsBack) {
     Fly(30);
     EXPECT_TRUE(Velocity().isZero(0.0f)) << Velocity().norm();
   }
+}
+
+// Only the ground touches it, and that cannot make it hop
+TEST_F(AirplaneAmongObstacles, SlidesSidewaysOnItsBackWithoutHopping) {
+  AddGround(0);
+  Load("c172p", "constant", {0, 0, -30}, {0, 0, 0});
+  Step();
+  auto kinematics = robot_->GetKinematics();
+  kinematics.pose.orientation =
+      projectairsim::TransformUtils::ToQuaternion(3.1416f, 0.0f, 1.5708f);
+  robot_->UpdateKinematics(kinematics);
+  float lowest = -30.0f;
+  for (const auto& point : GetContactPoints(false))
+    lowest = std::max(lowest, point.z());
+  const float start = -30.0f - lowest - 0.05f;
+  kinematics.pose.position = {0, 0, start};
+  kinematics.twist.linear = {10, 0, 0};
+  robot_->UpdateKinematics(kinematics);
+  float highest = start;
+  for (int i = 0; i < 3000; ++i) {
+    Step();
+    highest = std::min(highest, Position().z());
+  }
+  EXPECT_GT(highest, start - 0.01f);
+}
+
+// JSBSim holds its wheels, and its tail is as solid as the ground
+TEST_F(AirplaneAmongObstacles, StandsStillOnItsWheelsAndItsTail) {
+  AddGround(0);
+  Load("c310", "terrain", {0, 0, -1.12f}, {0, 0, 0}, 0.0f, true, 0.17f);
+  Fly(20);
+  const Vector3 place = Position();
+  Fly(20);
+  EXPECT_LT((Position() - place).norm(), 1e-4f);
 }
 
 // Also when its wheels push at the same time, an accelerometer feels all that
@@ -1116,6 +1186,42 @@ TEST_F(AirplaneAmongObstacles, TellsWhatSensorsFeel) {
     EXPECT_LT((told.angular * 0.003f - more_spin).norm(), 1e-4f) << i;
   }
   EXPECT_GT(hits, 20);
+}
+
+// Its wheels only give way while it stands on them
+TEST_F(AirplaneAmongObstacles, HitsAWallWithItsWheels) {
+  AddBox("Wall", {10, -300, -300}, {20, 300, 10});
+  // Its nose points up, so they get there first
+  Load("c310", "constant", {0, 0, -100}, {20, 0, 0}, 0.0f, true, 1.5f);
+  for (int i = 0; i < 500; ++i) {
+    Step();
+    for (const Vector3& wheel : GetContactPoints(true))
+      ASSERT_LT(wheel.x(), 10.01f) << i;
+  }
+  EXPECT_FALSE(robot_->DrainStepEvents().empty());
+}
+
+// What turns it is the push times its distance from the centre of gravity
+TEST_F(AirplaneAmongObstacles, TurnsAsItsInertiaTells) {
+  AddBox("Post", {20, 3, -300}, {20.02, 3.02, 10});
+  Load("c310", "constant", {0, 0, -50}, {60, 0, 0});
+  auto before = robot_->GetKinematics();
+  while (Velocity().x() > 55.0f) {
+    before = robot_->GetKinematics();
+    Step();
+    ASSERT_LT(Position().x(), 20.0f);
+  }
+  const auto& after = robot_->GetKinematics();
+  const Vector3 push =
+      (after.twist.linear - before.twist.linear) / body_->GetMassInv();
+  const Vector3 arm = Vector3(20, 3.01f, 0) - before.pose.position;
+  const auto turn = after.twist.angular - before.twist.angular;
+  const auto momentum =
+      robot_->GetJSBSimModel()->GetMassBalance()->GetJ() *
+      JSBSim::FGColumnVector3(turn.x(), turn.y(), turn.z());  // slug ft^2/s
+  const double expected = arm.x() * push.y() - arm.y() * push.x();
+  EXPECT_GT(expected, 1000);
+  EXPECT_NEAR(1.3558 * momentum(3), expected, 0.03 * expected);
 }
 
 // The other one reaches 5 cm into it when the hit is found, so it moves on by

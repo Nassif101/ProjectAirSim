@@ -31,6 +31,7 @@
 #include "initialization/FGInitialCondition.h"
 #include "initialization/FGTrim.h"
 #include "models/FGAccelerations.h"
+#include "models/FGAerodynamics.h"
 #include "models/FGAircraft.h"
 #include "models/FGAuxiliary.h"
 #include "models/FGGroundReactions.h"
@@ -69,6 +70,16 @@ bool AllFinite(const Kinematics& kinematics) {
          kinematics.twist.angular.allFinite() &&
          kinematics.accels.linear.allFinite() &&
          kinematics.accels.angular.allFinite();
+}
+
+// Where its centre of gravity is in the drawing of its model
+Eigen::Vector3d GetBalance(const JSBSim::FGFDMExec& model) {
+  const auto place = model.GetMassBalance()->GetXYZcg() * 0.0254;
+  return {place(1), place(2), place(3)};
+}
+
+bool IsWheel(const JSBSim::FGLGear& gear) {
+  return gear.IsBogey() && gear.GetGearUnitDown();
 }
 
 Robot::TerrainElevationCallback BuildTerrainCallback(
@@ -231,8 +242,10 @@ void JSBSimPhysicsBody::InitializeJSBSim(){
     model_->GetInertial()->SetGroundCallback(wheel_ground.release());
   }
 
+  balance_ = GetBalance(*model_);
   if (FindsObstacles())
     contacts_.SetObstacles(&contacts_.GetObstacles(), GetCorners());
+  wheels_ = CountWheels();
 
   jsbsim_initialized_ = true;
 
@@ -276,6 +289,15 @@ double JSBSimPhysicsBody::FindGroundAltitude(const Vector3& position) {
   return terrain;
 }
 
+// How many wheels are out? Those that are pulled up do not carry it.
+int JSBSimPhysicsBody::CountWheels() const {
+  int wheels = 0;
+  const auto reactions = model_->GetGroundReactions();
+  for (int i = 0; i < reactions->GetNumGearUnits(); ++i)
+    wheels += IsWheel(*reactions->GetGearUnit(i));
+  return wheels;
+}
+
 // How far its wheels reach down from its centre of gravity
 double JSBSimPhysicsBody::GetDeepestWheel() const {
   double deepest = 0.0;
@@ -306,16 +328,26 @@ std::vector<Eigen::Vector3d> JSBSimPhysicsBody::GetCorners() const {
                                         middle(3)));
 
   std::vector<Eigen::Vector3d> rigid;  // skids, wing tips, ...
+  const double deepest = GetDeepestWheel();
   const auto reactions = model_->GetGroundReactions();
   for (int i = 0; i < reactions->GetNumGearUnits(); ++i) {
     const auto gear = reactions->GetGearUnit(i);
-    const auto place = gear->GetBodyLocation() * MathUtils::feets_to_meters;
-    (gear->IsBogey() && is_upright_ ? corners : rigid)
-        .emplace_back(place(1), place(2), place(3));
+    if (gear->IsBogey() && !IsWheel(*gear)) continue;
+    const auto location = gear->GetBodyLocation() * MathUtils::feets_to_meters;
+    const Eigen::Vector3d place(location(1), location(2), location(3));
+    if (!gear->IsBogey() || !is_upright_) {
+      rigid.push_back(place);
+      continue;
+    }
+    // Only the lowest part of a wheel gives way. If all of it did, it would get
+    // into the side of a box, and the top of that would throw it up.
+    for (double x : {-1.0 / 6.0, 1.0 / 6.0})
+      for (double y : {-1.0 / 6.0, 1.0 / 6.0})
+        rigid.push_back(place + deepest * Eigen::Vector3d(x, y, -1.0 / 3.0));
   }
 
-  // Wheels are on springs, so nothing solid may reach down to them
-  if (GetDeepestWheel() > 0.0)
+  // Wheels are on springs, so nothing else may reach down to them
+  if (CountWheels() > 0)
     for (auto& corner : corners) corner.z() = std::min(corner.z(), 0.0);
   corners.insert(corners.end(), rigid.begin(), rigid.end());
   return corners;
@@ -346,23 +378,39 @@ bool JSBSimPhysicsBody::HasRoomFor(
 }
 
 void JSBSimPhysicsBody::AvoidObstacles(TimeSec dt_sec, Kinematics* next_kin) {
+  // Its places are told from its centre of gravity, and that moves when it
+  // burns its fuel
+  constexpr double kNear = 0.01;  // m
+  const Eigen::Vector3d balance = GetBalance(*model_);
+  if ((balance - balance_).norm() > kNear) {
+    contacts_.SetObstacles(&contacts_.GetObstacles(), GetCorners());
+    balance_ = balance;
+  }
+
   // Its wheels carry it only while it stands on them, else they are as solid as
   // the rest of it
   const bool is_upright =
       wheel_ground_ == nullptr ||
       wheel_ground_->UpdateWheels(*model_->GetGroundReactions());
-  if (is_upright != is_upright_) {
+  const int wheels = CountWheels();
+  if (is_upright != is_upright_ || wheels != wheels_) {
+    const bool was_upright = is_upright_;
     is_upright_ = is_upright;
     const auto corners = GetCorners();
-    if (is_upright || HasRoomFor(corners)) {
+    if ((is_upright && wheels >= wheels_) || HasRoomFor(corners)) {
       contacts_.SetObstacles(&contacts_.GetObstacles(), corners);
+      wheels_ = wheels;
     } else {
-      is_upright_ = true;  // tries it again in the next step
+      is_upright_ = was_upright;  // tries it again in the next step
     }
   }
 
+  const Twist before = next_kin->twist;
   if (!contacts_.Step(*this, kinematics_, dt_sec, next_kin)) return;
-  SyncJSBSimStateToKinematics(*next_kin);
+  Accelerations push;
+  push.linear = (next_kin->twist.linear - before.linear) / dt_sec;
+  push.angular = (next_kin->twist.angular - before.angular) / dt_sec;
+  SyncJSBSimStateToKinematics(*next_kin, push);
   const bool stands_still = next_kin->twist.linear.isZero(0.0f) &&
                             next_kin->twist.angular.isZero(0.0f);
   if (stands_still) return;
@@ -384,7 +432,7 @@ void JSBSimPhysicsBody::SetJSBSimAltitudeGrounded(float delta_altitude){
 }
 
 void JSBSimPhysicsBody::SyncJSBSimStateToKinematics(
-    const Kinematics& kinematics) {
+    const Kinematics& kinematics, const Accelerations& push) {
   if (!jsbsim_initialized_ || model_ == nullptr ||
       model_->GetPropagate() == nullptr) {
     return;
@@ -450,10 +498,10 @@ void JSBSimPhysicsBody::SyncJSBSimStateToKinematics(
   // it was
   for (int axis = 1; axis <= 3; ++axis)
     propagate->SetUVW(axis, vehicle_state.vUVW(axis));
-  UpdateGroundForces();
+  UpdateGroundForces(push);
 }
 
-void JSBSimPhysicsBody::UpdateGroundForces() {
+void JSBSimPhysicsBody::UpdateGroundForces(const Accelerations& push) {
   auto propagate = model_->GetPropagate();
   auto reactions = model_->GetGroundReactions();
   auto& ground = reactions->in;
@@ -470,12 +518,15 @@ void JSBSimPhysicsBody::UpdateGroundForces() {
   aircraft->in.GroundMoment = reactions->GetMoments();
   // JSBSim does not know what else holds the airplane. So for JSBSim one that
   // lies on the ground still falls, and in almost still air its angle of attack
-  // changes with thousands of radians per second. The moment that comes from
-  // this would rock it for ever.
-  constexpr double kCalm = 1.0;  // m/s
-  const double airspeed =
-      model_->GetAuxiliary()->GetVt() * MathUtils::feets_to_meters;
-  aircraft->in.AeroMoment *= std::min(1.0, airspeed / kCalm);
+  // changes with thousands of radians per second. What the air does because of
+  // this would rock it for ever. So here that angle does not change.
+  auto air = model_->GetAuxiliary();
+  air->in.vUVWdot.InitMatrix();
+  air->Run(false);
+  auto aerodynamics = model_->GetAerodynamics();
+  aerodynamics->Run(false);
+  aircraft->in.AeroForce = aerodynamics->GetForces();
+  aircraft->in.AeroMoment = aerodynamics->GetMoments();
   aircraft->Run(false);
 
   auto accelerations = model_->GetAccelerations();
@@ -490,6 +541,23 @@ void JSBSimPhysicsBody::UpdateGroundForces() {
   body.vInertialPosition = propagate->GetInertialPosition();
   body.GroundForce = reactions->GetForces();
   body.GroundMoment = reactions->GetMoments();
+
+  // The friction of the wheels holds the airplane together with the obstacles.
+  // If it did not know their push, it would hold it a second time and move it
+  // on for ever.
+  const Vector3 push_body = PhysicsUtils::TransformVectorToBodyFrame(
+      push.linear, GetModelOrientation());
+  JSBSim::FGColumnVector3 push_force, push_turn;
+  for (int i = 0; i < 3; ++i) {
+    push_force(i + 1) = push_body[i] * MathUtils::meters_to_feets * body.Mass;
+    push_turn(i + 1) = push.angular[i];
+  }
+  body.Force = aircraft->GetForces() + push_force;
+  body.Moment = aircraft->GetMoments() + body.J * push_turn;
+  accelerations->Run(false);
+  // This friction stays, but the push is found anew after the next step
+  for (auto* friction : *body.MultipliersList)
+    friction->Min = friction->Max = friction->value;
   body.Force = aircraft->GetForces();
   body.Moment = aircraft->GetMoments();
   accelerations->Run(false);

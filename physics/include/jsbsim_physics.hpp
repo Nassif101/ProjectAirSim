@@ -85,8 +85,10 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   RobotContacts contacts_;                // which it finds itself if told to
   uint64_t kinematics_version_ = 0;       // of the robot's, after the last step
   std::vector<Eigen::Vector3d> corners_;  // that others have told
+  Eigen::Vector3d balance_;               // from where its places are told
   JSBSimUprightGroundCallback* wheel_ground_ = nullptr;  // JSBSim owns it
   bool is_upright_ = true;
+  int wheels_ = 0;  // that were out when it got its shape
 
   static constexpr float kGroundCollisionAxisTol = 0.01f;
   // NED normal of the steepest slope treated as ground (45 deg)
@@ -100,13 +102,17 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   // The program that shows the world may not tell what is in it
   bool KnowsGround() const { return ground_ != nullptr && !ground_->IsEmpty(); }
   double FindGroundAltitude(const Vector3& position);
+  int CountWheels() const;
   double GetDeepestWheel() const;
   std::vector<Eigen::Vector3d> GetCorners() const;
   bool HasRoomFor(const std::vector<Eigen::Vector3d>& corners) const;
   bool IsTakeoffCommandActive() const;
-  void SyncJSBSimStateToKinematics(const Kinematics& kinematics);
+  // `push` is what the obstacles add to its acceleration
+  void SyncJSBSimStateToKinematics(
+      const Kinematics& kinematics,
+      const Accelerations& push = Accelerations::Zero());
   // Lets the ground push as it does in the state in which JSBSim is now
-  void UpdateGroundForces();
+  void UpdateGroundForces(const Accelerations& push);
   // Takes mass and inertia from JSBSim, which owns them (they change with fuel)
   void UpdateMassPropertiesFromModel();
   bool IsModelTouchingGround() const;
