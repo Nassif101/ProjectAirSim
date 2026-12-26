@@ -18,6 +18,7 @@
 #include "fast_physics.hpp"
 #include "jsbsim_physics.hpp"
 #include "matlab_physics.hpp"
+#include "movers.hpp"
 #include "obstacles.hpp"
 #include "unreal_physics.hpp"
 
@@ -49,16 +50,19 @@ class PhysicsWorld {
   // Adds the world that the simulator has made for a scene. Can be nullptr.
   void SetWorld(std::shared_ptr<const GeneratedWorld> world);
 
-  // Forgets all obstacles but those of SetWorld()
+  // Forgets all obstacles but those of SetWorld() and those that move
   void ClearObstacles();
 
-  // Makes a robot look itself for obstacles in its way. It gets the shape of
-  // the solid around these points, seen from its origin, and its propellers or
-  // wing. If there are no points, a simple box stands for its body. If this
-  // returns false, the program that shows the world has to report what it
-  // touches: that is so for robots with wheels in fast physics, and for all in
-  // other physics than fast physics and JSBSim. To be called before the
-  // simulation starts.
+  // Puts a robot in the way of all others for which this was called too, so
+  // they can hit each other, push each other and stand on each other.
+  //
+  // It also makes the robot look itself for obstacles in its way. It gets the
+  // shape of the solid around these points, seen from its origin, and its
+  // propellers or wing. If there are no points, a simple box stands for its
+  // body. If this returns false, the program that shows the world has to report
+  // what it touches: that is so for robots with wheels in fast physics, and for
+  // all in other physics than fast physics and JSBSim. Others still hit those,
+  // but can't push them. To be called before the simulation starts.
   bool SetRobotBody(const std::string& robot_id,
                     const std::vector<Eigen::Vector3d>& points);
 
@@ -76,8 +80,18 @@ class PhysicsWorld {
   void Stop();
 
  protected:
+  // Finds the model that moves a body, or nullptr if it is of another kind
+  template <typename Model>
+  Model* FindModel(const BasePhysicsBody& body) {
+    const auto found = physics_models_.find(body.GetPhysicsType());
+    if (found == physics_models_.end()) return nullptr;
+    return std::get_if<Model>(&found->second);
+  }
+
   std::shared_ptr<const GeneratedWorld> world_;
   Obstacles obstacles_;
+  Movers movers_{&obstacles_};
+  std::vector<Robot> robots_;
   std::vector<std::shared_ptr<BasePhysicsBody>> physics_bodies_;
   std::vector<BasePhysicsBody*> physics_bodies_ref_;
   std::unordered_map<PhysicsType, ModelVariant> physics_models_;

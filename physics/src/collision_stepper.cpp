@@ -34,13 +34,6 @@ Matrix3d GetRotation(const Pose& pose) {
   return pose.orientation.cast<double>().normalized().toRotationMatrix();
 }
 
-double GetReach(const ConvexShape& shape) {
-  double reach = 0.0;
-  for (const Vector3d& point : shape.points)
-    reach = std::max(reach, point.norm() + shape.radius);
-  return reach;
-}
-
 // The part of its angular acceleration that is there because a body that spins
 // turns its own axis
 Vector3 GetTurnFromSpin(const BasePhysicsBody& body, const Kinematics& kin) {
@@ -51,27 +44,6 @@ Vector3 GetTurnFromSpin(const BasePhysicsBody& body, const Kinematics& kin) {
 // The rest of it, that comes from a torque
 Vector3 GetTurnFromTorque(const BasePhysicsBody& body, const Kinematics& kin) {
   return kin.accels.angular - GetTurnFromSpin(body, kin);
-}
-
-// How the spin changes during this time without a torque. The mean of the spins
-// before and after that keeps the energy.
-Vector3 GetOwnTurn(const BasePhysicsBody& body, const Vector3& spin,
-                   TimeSec dt_sec) {
-  const Matrix3d inertia = body.GetInertia().cast<double>();
-  const Matrix3d inertia_inv = body.GetInertiaInv().cast<double>();
-  const Vector3d start = spin.cast<double>();
-  // In parts in which it turns only a little
-  const int parts = 1 + static_cast<int>(4.0 * start.norm() * dt_sec);
-  Vector3d now = start;
-  for (int part = 0; part < parts; ++part) {
-    Vector3d next = now;
-    for (int i = 0; i < 6; ++i) {
-      const Vector3d mean = 0.5 * (now + next);
-      next = now - dt_sec / parts * inertia_inv * mean.cross(inertia * mean);
-    }
-    now = next;
-  }
-  return (now - start).cast<float>();
 }
 
 // Has it moved by less than anybody could notice? Something that is squeezed
@@ -102,9 +74,17 @@ bool Leaves(const ObstaclePiece& piece, const WayOut& way) {
 
 }  // namespace
 
+Vector3 GetOwnTurn(const BasePhysicsBody& body, const Vector3& spin,
+                   TimeSec dt_sec) {
+  return GetOwnTurn(body.GetInertia().cast<double>(),
+                    body.GetInertiaInv().cast<double>(), spin.cast<double>(),
+                    dt_sec)
+      .cast<float>();
+}
+
 void CollisionStepper::SetShape(const ConvexShape& shape) {
   shape_ = shape;
-  reach_ = GetReach(shape);
+  reach_ = shape.GetReach();
   neighbors_.clear();
   region_.setEmpty();
   stand_.reset();
@@ -115,6 +95,7 @@ bool CollisionStepper::Step(const Obstacles& obstacles,
                             TimeSec dt_sec, Kinematics* next) {
   was_touching_ = !touches_.empty();
   touches_.clear();
+  supports_.clear();
   if (!HasShape()) return false;
   // When the numbers of a vehicle have exploded, it would take forever to find
   // out what it hits
@@ -125,11 +106,6 @@ bool CollisionStepper::Step(const Obstacles& obstacles,
       reach_ + FindLimits(body, cur, *next, dt_sec, 0.0).range + kNearMoving);
   moving_ =
       obstacles.FindMoving(AlignedBox3d(position - around, position + around));
-  moving_.erase(std::remove_if(moving_.begin(), moving_.end(),
-                               [&](const MovingObstacle& obstacle) {
-                                 return obstacle.number == own_number_;
-                               }),
-                moving_.end());
   if (moving_.empty() && KeepsStanding(obstacles, body, cur, dt_sec, next))
     return true;
   stand_.reset();
@@ -828,8 +804,14 @@ void CollisionStepper::AddTouches(const Kinematics& cur, const Kinematics& next,
   const Vector3d position = next.pose.position.cast<double>();
   const Quaterniond turn = next.pose.orientation.cast<double>() *
                            cur.pose.orientation.cast<double>().conjugate();
+  supports_.clear();
   for (size_t i = 0; i < contacts.size(); ++i) {
     const Contact& contact = contacts[i];
+    const Vector3d way = position + turn * contact.arm -
+                         cur.pose.position.cast<double>() - contact.arm -
+                         part_sec_ * contact.velocity;
+    if (contact.gap + contact.normal.dot(way) < kTouching)
+      supports_.push_back(contact);
     const double impulse = contact.impulse.norm();
     if (impulse <= kImpulseless) continue;
     // There is always some air between both, so this is on the obstacle

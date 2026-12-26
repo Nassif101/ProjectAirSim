@@ -139,25 +139,14 @@ void FastPhysicsBody::InitializeFastPhysicsBody() {
   restitution_ = root_link.GetCollision().GetRestitution();
   is_grounded_ = sim_robot_.GetStartLanded();
 
-  // if there are wheel actutors then get the rover's length
-  auto wheels = sim_robot_.GetWheels();
-  if (!wheels.empty()) {
-    // get first wheel
-    auto& wheel_ref = static_cast<Wheel&>(*wheels[0]);
-    // get second wheel
-    auto& wheel_ref2 = static_cast<Wheel&>(*wheels[1]);
-    // get the distance between the two wheels
-    rover_length_ =
-        wheel_ref.GetWheelSettings().origin_setting.translation_.x() -
-        wheel_ref2.GetWheelSettings().origin_setting.translation_.x();
-    if (rover_length_ == 0) {
-      // get distance using the third wheel
-      auto& wheel_ref3 = static_cast<Wheel&>(*wheels[2]);
-      rover_length_ =
-          wheel_ref.GetWheelSettings().origin_setting.translation_.x() -
-          wheel_ref3.GetWheelSettings().origin_setting.translation_.x();
-    }
-  }
+  // The length of a rover, from the axle of its first wheel to the next one
+  const auto wheels = sim_robot_.GetWheels();
+  const auto get_place = [&](size_t wheel) {
+    return wheels[wheel]->GetWheelSettings().origin_setting.translation_.x();
+  };
+  rover_length_ = 0.0f;
+  for (size_t i = 1; i < wheels.size() && rover_length_ == 0.0f; ++i)
+    rover_length_ = std::abs(get_place(0) - get_place(i));
 }
 
 void FastPhysicsBody::CalculateExternalWrench() {
@@ -393,10 +382,8 @@ bool FastPhysicsBody::NeedsCollisionResponse(const Kinematics& next_kin) {
 bool FastPhysicsBody::SetObstacles(const Obstacles* obstacles,
                                    const std::vector<Eigen::Vector3d>& points) {
   if (sim_robot_.HasWheels()) return false;
-  auto corners = points.empty() ? GetBodyCorners(sim_robot_) : points;
-  const auto propellers = GetPropellerCorners(sim_robot_);
-  corners.insert(corners.end(), propellers.begin(), propellers.end());
-  if (!contacts_.SetObstacles(obstacles, corners)) return false;
+  if (!contacts_.SetObstacles(obstacles, GetRobotCorners(sim_robot_, points)))
+    return false;
   sim_robot_.GetKinematicsForStep(&kinematics_version_);
   friction_ = GetContactFriction(sim_robot_);
   return true;
@@ -436,6 +423,12 @@ void FastPhysicsModel::SetWrenchesOnPhysicsBody(
 
 void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
                                        std::shared_ptr<BasePhysicsBody> body) {
+  PlanStep(dt_nanos, body);
+  FinishStep(dt_nanos, body);
+}
+
+void FastPhysicsModel::PlanStep(TimeNano dt_nanos,
+                                std::shared_ptr<BasePhysicsBody> body) {
   // Dynamic cast to a FastPhysicsBody
   std::shared_ptr<FastPhysicsBody> fp_body =
       std::dynamic_pointer_cast<FastPhysicsBody>(body);
@@ -449,7 +442,8 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
     fp_body->sim_robot_.SetCollisionBodyProperties(
         fp_body->GetCollisionBodyProperties());
     const auto impulse = fp_body->sim_robot_.GetCollisionImpulse();
-    if (impulse) fp_body->is_grounded_ = false;  // knocked off its place
+    if (impulse || fp_body->contacts_.IsPushed())
+      fp_body->is_grounded_ = false;  // knocked off its place
 
     // Step 2 - Calculate kinematics without collisions
     if (fp_body->IsStillGrounded()) {
@@ -508,15 +502,31 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
           (next_kin.twist.angular - before.angular) / dt_sec;
     }
 
-    // Step 5 - Stay out of all obstacles, also after such an impulse
-    if (fp_body->FindsObstacles()) fp_body->AvoidObstacles(dt_sec, &next_kin);
-
-    // Step 6 - Save new kinematics to body's referenced sim robot
-    const bool is_written = fp_body->WriteRobotData(next_kin);
-    if (impulse) fp_body->sim_robot_.ClearCollisionImpulse();
-    if (is_written && fp_body->FindsObstacles())
-      fp_body->contacts_.Report(next_kin.pose.position, &fp_body->sim_robot_);
+    fp_body->has_impulse_ = static_cast<bool>(impulse);
+    fp_body->planned_ = next_kin;
+    if (fp_body->FindsObstacles()) fp_body->contacts_.Plan(next_kin);
   }
+}
+
+void FastPhysicsModel::FinishStep(TimeNano dt_nanos,
+                                  std::shared_ptr<BasePhysicsBody> body) {
+  const auto fp_body = std::dynamic_pointer_cast<FastPhysicsBody>(body);
+  if (fp_body == nullptr || !fp_body->planned_) return;
+  Kinematics next_kin = *fp_body->planned_;
+  fp_body->planned_.reset();
+
+  // Step 5 - Stay out of all obstacles, also after such an impulse
+  if (fp_body->FindsObstacles()) {
+    if (fp_body->contacts_.IsPushed())
+      fp_body->is_grounded_ = false;  // knocked off its place
+    fp_body->AvoidObstacles(SimClock::Get()->NanosToSec(dt_nanos), &next_kin);
+  }
+
+  // Step 6 - Save new kinematics to body's referenced sim robot
+  const bool is_written = fp_body->WriteRobotData(next_kin);
+  if (fp_body->has_impulse_) fp_body->sim_robot_.ClearCollisionImpulse();
+  if (is_written && fp_body->FindsObstacles())
+    fp_body->contacts_.Report(next_kin.pose.position, &fp_body->sim_robot_);
 }
 
 Kinematics FastPhysicsModel::CalcNextKinematicsGrounded(
@@ -569,8 +579,11 @@ Kinematics FastPhysicsModel::CalcNextKinematicsWithWheels(
   // get orientation yaw
   auto rpy = TransformUtils::ToRPY(orientation);
   float radians_yaw = rpy[2];
-  auto dradians_yaw =
-      atan2(rover_speed * sin(rover_steering) * dt_sec, fp_body->rover_length_);
+  // It cannot steer with only one axle
+  const float length = fp_body->rover_length_;
+  const double dradians_yaw =
+      length > 0.0f ? atan2(rover_speed * sin(rover_steering) * dt_sec, length)
+                    : 0.0;
 
   // set kin.pose.orientation with (0,0,yaw)
   kin.pose.orientation =

@@ -1720,6 +1720,54 @@ TEST_F(Obstacle, StopsABigVehicle) {
   ExpectLying();
 }
 
+// Where a rover with these of the four wheels gets that goes ahead and to the
+// right
+projectairsim::Kinematics DriveRover(const std::vector<int>& wheels) {
+  auto config = nlohmann::json::parse(rover_test_config);
+  auto& actuators = config["actors"][0]["robot-config"]["actuators"];
+  const auto all = actuators;
+  actuators.clear();
+  for (int wheel : wheels) {
+    actuators.push_back(all[wheel]);
+    // Its first wheel tells how fast it is
+    actuators.back()["wheel-settings"]["coeff-of-friction"] = 1.0;
+  }
+  projectairsim::Simulator simulator;
+  simulator.LoadSceneWithJSON(config.dump());
+  auto& rover = dynamic_cast<projectairsim::Robot&>(
+      simulator.GetScene().GetActors()[0].get());
+  std::shared_ptr<projectairsim::FastPhysicsBody> body =
+      std::make_shared<projectairsim::TestFastPhysicsBody>(rover);
+  body->SetKinematics({});
+  projectairsim::FastPhysicsModel model;
+  for (int i = 0; i < 100; ++i) {
+    for (auto* wheel : rover.GetWheels())
+      wheel->UpdateActuatorOutput({1.0f, 0.3f, 0.0f}, 10000000);
+    body->SetKinematics(model.CalcNextKinematicsWithWheels(0.01f, body, {}));
+  }
+  return body->GetKinematics();
+}
+
+TEST(FastPhysicsModel, SteersTheSameWhateverWheelComesFirst) {
+  const auto usual = DriveRover({0, 1, 2, 3});
+  EXPECT_GT(usual.pose.position.y(), 0.0f);
+  for (const auto& wheels : {std::vector<int>{2, 3, 0, 1}, {0, 2}, {2, 0}}) {
+    const auto other = DriveRover(wheels);
+    EXPECT_TRUE(other.pose.position.isApprox(usual.pose.position, 1e-3f))
+        << other.pose.position.transpose();
+    EXPECT_LT(other.pose.orientation.angularDistance(usual.pose.orientation),
+              1e-3f);
+  }
+}
+
+TEST(FastPhysicsModel, DrivesStraightOnWithoutASecondAxle) {
+  for (const auto& wheels : {std::vector<int>{0}, {0, 1}}) {
+    const auto kinematics = DriveRover(wheels);
+    EXPECT_GT(kinematics.pose.position.x(), 0.1f);
+    EXPECT_NEAR(kinematics.pose.position.y(), 0.0f, 1e-6f);
+  }
+}
+
 TEST(FastPhysicsModel, CalcNextKinematicsWithWheelsPublishesPlanarMotion) {
   // General description:
   // Verifies that the wheeled ground model reports the planar velocity and

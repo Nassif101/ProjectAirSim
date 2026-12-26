@@ -17,7 +17,6 @@ using Matrix6 = Eigen::Matrix<double, 6, 6>;
 using Vector2 = Eigen::Vector2d;
 using Vector = Eigen::Vector3d;
 
-constexpr double kBounceSpeed = 0.3;  // m/s, slower hits do not bounce
 constexpr double kStill = 1e-5;       // m/s
 constexpr double kCreeping = 1e-4;    // m/s
 constexpr double kGive = 1e-8;        // of the speed that a push changes
@@ -440,6 +439,23 @@ Motion Bounce(const Motion& start, const Motion& free, const Motion& way,
 }
 
 }  // namespace
+
+Vector GetOwnTurn(const Matrix3& inertia, const Matrix3& inertia_inv,
+                  const Vector& spin, double dt_sec) {
+  // In parts in which it turns only a little
+  const int parts = 1 + static_cast<int>(4.0 * spin.norm() * dt_sec);
+  Vector now = spin;
+  for (int part = 0; part < parts; ++part) {
+    // The mean of the spins before and after that keeps the energy
+    Vector next = now;
+    for (int i = 0; i < 6; ++i) {
+      const Vector mean = 0.5 * (now + next);
+      next = now - dt_sec / parts * inertia_inv * mean.cross(inertia * mean);
+    }
+    now = next;
+  }
+  return now - spin;
+}
 
 bool SolveContacts(const Kinematics& cur, float mass_inv,
                    const Matrix3x3& inertia_inv, const ContactSurface& surface,

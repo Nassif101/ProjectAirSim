@@ -4,8 +4,10 @@
 
 #include "robot_contacts.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <utility>
 
 #include "convex_shape.hpp"
 #include "core_sim/actuators/rotor.hpp"
@@ -16,6 +18,8 @@ namespace projectairsim {
 
 namespace {
 
+using Eigen::Vector3d;
+
 // The configuration gives a box for the drag. If not, this is the one that has
 // the same inertia.
 Vector3 GetBodyBox(const Inertial& inertial) {
@@ -25,6 +29,18 @@ Vector3 GetBodyBox(const Inertial& inertial) {
   const Vector3 squares = 6.0f / inertial.GetMass() *
                           (Vector3::Constant(moments.sum()) - 2.0f * moments);
   return squares.cwiseMax(0.0f).cwiseSqrt();
+}
+
+// Where something gets to that moves like this
+Pose MovePose(const Pose& pose, const Twist& twist, TimeSec dt_sec) {
+  Pose moved = pose;
+  moved.position += twist.linear * dt_sec;
+  const float angle = twist.angular.norm() * dt_sec;
+  if (angle > 0.0f) {
+    const Quaternion turn(AngleAxis(angle, twist.angular.normalized()));
+    moved.orientation = (pose.orientation * turn).normalized();
+  }
+  return moved;
 }
 
 }  // namespace
@@ -67,6 +83,14 @@ std::vector<Eigen::Vector3d> GetPropellerCorners(const Robot& robot) {
   return corners;
 }
 
+std::vector<Eigen::Vector3d> GetRobotCorners(
+    const Robot& robot, const std::vector<Eigen::Vector3d>& points) {
+  auto corners = points.empty() ? GetBodyCorners(robot) : points;
+  const auto propellers = GetPropellerCorners(robot);
+  corners.insert(corners.end(), propellers.begin(), propellers.end());
+  return corners;
+}
+
 float GetContactFriction(const Robot& robot) {
   constexpr float kUsualFriction = 0.5f;
   const Collision& collision = robot.GetLinks().front().GetCollision();
@@ -82,14 +106,65 @@ bool RobotContacts::SetObstacles(const Obstacles* obstacles,
   return true;
 }
 
+void RobotContacts::AddTouch(const CollisionStepper::Touch& touch) {
+  others_.push_back(touch);
+}
+
+bool RobotContacts::IsPushed() const {
+  const auto& touches = stepper_.GetTouches();
+  return !others_.empty() ||
+         std::any_of(touches.begin(), touches.end(), [&](const auto& touch) {
+           return !touch.push.isZero(0.0) &&
+                  obstacles_->IsMoving(touch.obstacle);
+         });
+}
+
 bool RobotContacts::Step(const BasePhysicsBody& body, const Kinematics& cur,
                          TimeSec dt_sec, Kinematics* next) {
-  return stepper_.Step(*obstacles_, body, cur, dt_sec, next);
+  plan_.reset();
+  if (others_.empty())
+    return stepper_.Step(*obstacles_, body, cur, dt_sec, next);
+
+  // Other robots push it. As after every contact, it goes on with the speed
+  // that it has at the end.
+  Vector3d push(0, 0, 0), turn(0, 0, 0);
+  for (const auto& touch : others_) {
+    push += touch.push;
+    turn += touch.turn;
+  }
+  const Kinematics free = *next;
+  const Vector3 spin = body.GetInertiaInv() *
+                       (cur.pose.orientation.conjugate() * turn.cast<float>());
+  next->twist.linear += body.GetMassInv() * push.cast<float>();
+  // A spin turns its own axis, and now there is another one
+  next->twist.angular += spin +
+                         GetOwnTurn(body, cur.twist.angular + spin, dt_sec) -
+                         GetOwnTurn(body, cur.twist.angular, dt_sec);
+  constexpr double kStill = 1e-5;  // m/s
+  const double reach = GetShape().GetReach();
+  if (next->twist.linear.norm() + reach * next->twist.angular.norm() < kStill)
+    next->twist = Twist::Zero();
+  next->pose = MovePose(cur.pose, next->twist, dt_sec);
+
+  // For the obstacles this is just one more force
+  const auto set_accels = [&]() {
+    const bool stands_still =
+        next->twist.linear.isZero(0.0f) && next->twist.angular.isZero(0.0f);
+    SetAccelsAfterContact(cur, free, body.GetInertiaInv(), stands_still, dt_sec,
+                          next);
+  };
+  set_accels();
+  if (stepper_.Step(*obstacles_, body, cur, dt_sec, next)) set_accels();
+  return true;
 }
 
 void RobotContacts::Report(const Vector3& position, Robot* robot) {
   const TimeNano now = SimClock::Get()->NowSimNanos();
-  for (const auto& touch : stepper_.GetTouches()) {
+  others_.insert(others_.end(), stepper_.GetTouches().begin(),
+                 stepper_.GetTouches().end());
+  const std::vector<CollisionStepper::Touch> touches = std::move(others_);
+  others_.clear();
+  for (const auto& touch : touches) {
     const bool is_known = touched_.count(touch.obstacle) > 0;
     touched_[touch.obstacle] = now;
     if (is_known) continue;

@@ -19,6 +19,10 @@
 namespace microsoft {
 namespace projectairsim {
 
+// The same as in contact_solver.hpp for a body and its spin as it feels it
+Vector3 GetOwnTurn(const BasePhysicsBody& body, const Vector3& spin,
+                   TimeSec dt_sec);
+
 // Moves one vehicle past the obstacles. A step is only accepted when a plane
 // has stayed between the vehicle and everything that is near, so it cannot get
 // into or through anything, however thin it is and however fast it comes.
@@ -43,10 +47,7 @@ class CollisionStepper {
   // The shape of the vehicle, seen from its centre of gravity
   void SetShape(const ConvexShape& shape);
   bool HasShape() const { return !shape_.points.empty(); }
-
-  // If the vehicle is one of the moving obstacles for the others, this is its
-  // number, so that it does not run into itself
-  void SetOwnNumber(int number) { own_number_ = number; }
+  const ConvexShape& GetShape() const { return shape_; }
 
   // `next` is where the vehicle gets from `cur` without obstacles. Returns
   // false and leaves it as it is if nothing is in the way.
@@ -56,12 +57,17 @@ class CollisionStepper {
   // To be called when somebody has put the vehicle somewhere else
   void Forget() {
     touches_.clear();
+    supports_.clear();
     stand_.reset();
   }
 
   // One for each obstacle that was in the way in the last step, and for each
   // one in which the vehicle was
   const std::vector<Touch>& GetTouches() const { return touches_; }
+
+  // Where obstacles touched it at the end of the last step, no matter if they
+  // had to push
+  const std::vector<Contact>& GetSupports() const { return supports_; }
 
   // All obstacles that it had contacts with in the last step, also those that
   // did not push. One can be there several times.
@@ -202,7 +208,6 @@ class CollisionStepper {
   Eigen::AlignedBox3d region_;
   int version_ = 0;
 
-  int own_number_ = -1;
   std::vector<MovingObstacle> moving_;      // that may get near in this step
   std::vector<Neighbor> moving_neighbors_;  // what these are made of
   std::vector<Motion> motions_;  // first of all that stands, then of each
@@ -218,6 +223,7 @@ class CollisionStepper {
   std::vector<WayOut> ways_out_;  // of what it is in, the deepest first
   std::vector<int> owners_;       // to which obstacle a contact belongs
   std::vector<Touch> touches_;
+  std::vector<Contact> supports_;
   std::optional<Stand> stand_;
   int solutions_left_ = 0;
   int steps_out_ = 0;  // while it may still be lifted, as it was in something

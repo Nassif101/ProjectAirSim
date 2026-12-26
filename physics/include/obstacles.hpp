@@ -116,6 +116,12 @@ class Obstacles {
   bool SetMotion(int obstacle, const Eigen::Affine3d& start,
                  const Eigen::Affine3d& end);
 
+  // Takes it out of everybody's way until SetMotion() is called again
+  void Hide(int obstacle);
+
+  // Is it one of those that move?
+  bool IsMoving(int obstacle) const;
+
   // Those that get into the region during the step
   std::vector<MovingObstacle> FindMoving(
       const Eigen::AlignedBox3d& region) const;

@@ -12,6 +12,8 @@
 namespace microsoft {
 namespace projectairsim {
 
+constexpr double kBounceSpeed = 0.3;  // m/s, slower hits do not bounce
+
 // A place where a body touches an obstacle or soon will
 struct Contact {
   // On the body at the start of the step, seen from its centre of gravity in
@@ -35,6 +37,12 @@ struct ContactSurface {
   float restitution = 0.0f;  // 1 to come back as fast as it hit, 0 to stop
   float friction = 0.0f;     // the most that it rubs, as a part of the pressure
 };
+
+// How the spin of a body changes during this time without a torque, because it
+// turns its own axes. All of it is seen along these axes at the start.
+Eigen::Vector3d GetOwnTurn(const Eigen::Matrix3d& inertia,
+                           const Eigen::Matrix3d& inertia_inv,
+                           const Eigen::Vector3d& spin, double dt_sec);
 
 // Keeps a rigid body out of the obstacles that it touches. `next` is the step
 // that the body takes from `cur` without them. Returns false and leaves `next`

@@ -6,6 +6,7 @@
 #ifndef PHYSICS_INCLUDE_FAST_PHYSICS_HPP_
 #define PHYSICS_INCLUDE_FAST_PHYSICS_HPP_
 
+#include <optional>
 #include <vector>
 
 #include "base_physics.hpp"
@@ -60,6 +61,7 @@ class FastPhysicsBody : public BasePhysicsBody {
   bool SetObstacles(const Obstacles* obstacles,
                     const std::vector<Eigen::Vector3d>& points);
   bool FindsObstacles() const { return contacts_.KnowsObstacles(); }
+  RobotContacts& GetContacts() { return contacts_; }
 
   // Changes a step of the body so that it stays out of all obstacles
   void AvoidObstacles(TimeSec dt_sec, Kinematics* next_kin);
@@ -103,13 +105,16 @@ class FastPhysicsBody : public BasePhysicsBody {
   std::vector<ExternalWrenchEntry> external_wrench_entries_;
 
   RobotContacts contacts_;  // if it finds obstacles itself
+  std::optional<Kinematics>
+      planned_;                      // where the current step ends without them
+  bool has_impulse_ = false;         // from the host, in the current step
   uint64_t kinematics_version_ = 0;  // of the robot's, after the last step
 
   CollisionInfo collision_info_;
 
   static constexpr float kGroundCollisionAxisTol = 0.01f;
   static constexpr float kCollisionOffset = 0.001f;  // land with 1 mm air gap
-  float rover_length_;                               //  for rovers
+  float rover_length_ = 0.0f;                        //  for rovers
 };
 
 // -----------------------------------------------------------------------------
@@ -122,8 +127,15 @@ class FastPhysicsModel {
 
   void SetWrenchesOnPhysicsBody(std::shared_ptr<BasePhysicsBody> body);
 
+  // The whole step of a body that is alone
   void StepPhysicsBody(TimeNano dt_nanos,
                        std::shared_ptr<BasePhysicsBody> body);
+
+  // The same in two parts: first where the body gets to if nothing is in its
+  // way, and then what the obstacles make of that. In between, others that it
+  // would hit can push it.
+  void PlanStep(TimeNano dt_nanos, std::shared_ptr<BasePhysicsBody> body);
+  void FinishStep(TimeNano dt_nanos, std::shared_ptr<BasePhysicsBody> body);
 
   Kinematics CalcNextKinematicsGrounded(const Vector3& position,
                                         const Quaternion& orientation);

@@ -330,6 +330,13 @@ Eigen::AlignedBox3d ConvexShape::GetBox() const {
   return Eigen::AlignedBox3d(box.min() - margin, box.max() + margin);
 }
 
+double ConvexShape::GetReach() const {
+  double reach = 0.0;
+  for (const Vector3d& point : points)
+    reach = std::max(reach, point.norm() + radius);
+  return reach;
+}
+
 ConvexShape MakeConvexShape(const std::vector<Vector3d>& points,
                             double radius) {
   ConvexShape shape;
@@ -395,6 +402,63 @@ ConvexShape CutShape(const ConvexShape& shape, const Eigen::AlignedBox3d& box) {
 
 // Goes from corner to corner of the difference of both solids, always towards
 // the origin (the method of Gilbert, Johnson and Keerthi)
+Column::Column(const ConvexShape& shape, const ConvexShape::Face& side) {
+  walls_.reserve(side.count);
+  for (int i = 0; i < side.count; ++i) {
+    const Vector3d& from = shape.points[shape.corners[side.first + i]];
+    const Vector3d& to =
+        shape.points[shape.corners[side.first + (i + 1) % side.count]];
+    const Vector3d outwards = (to - from).cross(side.normal).normalized();
+    walls_.push_back({outwards, outwards.dot(from)});
+  }
+}
+
+void Column::Close(const Vector3d& upwards, double place) {
+  walls_.push_back({upwards, place});
+}
+
+bool Column::Contains(const Vector3d& point, double margin) const {
+  for (const Wall& wall : walls_)
+    if (wall.outwards.dot(point) - wall.place > margin) return false;
+  return true;
+}
+
+double Column::FindEntry(const Vector3d& from, const Vector3d& to,
+                         double margin) const {
+  constexpr double kNever = std::numeric_limits<double>::infinity();
+  double enters = 0.0, leaves = 1.0;
+  for (const Wall& wall : walls_) {
+    const double beyond = wall.outwards.dot(from) - wall.place - margin;
+    const double beyond_at_end = wall.outwards.dot(to) - wall.place - margin;
+    if (beyond > 0.0 && beyond_at_end > 0.0) return kNever;
+    if (beyond > 0.0)
+      enters = std::max(enters, beyond / (beyond - beyond_at_end));
+    if (beyond_at_end > 0.0)
+      leaves = std::min(leaves, beyond / (beyond - beyond_at_end));
+  }
+  return enters <= leaves ? enters : kNever;
+}
+
+void Column::Clip(double margin, std::vector<Vector3d>* polygon) const {
+  std::vector<Vector3d> rest;
+  for (const Wall& wall : walls_) {
+    rest.clear();
+    const size_t count = polygon->size();
+    for (size_t k = 0; k < count; ++k) {
+      const Vector3d &a = (*polygon)[k], &b = (*polygon)[(k + 1) % count];
+      const double beyond_a = wall.outwards.dot(a) - wall.place - margin;
+      const double beyond_b = wall.outwards.dot(b) - wall.place - margin;
+      if (beyond_a <= 0.0) rest.push_back(a);
+      const bool is_way_back = count == 2 && k == 1;
+      if (!is_way_back && ((beyond_a < 0.0 && beyond_b > 0.0) ||
+                           (beyond_a > 0.0 && beyond_b < 0.0))) {
+        rest.push_back(a + (b - a) * (beyond_a / (beyond_a - beyond_b)));
+      }
+    }
+    polygon->swap(rest);
+  }
+}
+
 bool FindSeparation(const ConvexShape& a, const ConvexShape& b,
                     const Vector3d& guess, Separation* separation) {
   constexpr int kMaxRounds = 50;

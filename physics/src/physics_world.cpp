@@ -5,6 +5,7 @@
 
 #include "physics_world.hpp"
 
+#include <algorithm>
 #include <utility>
 
 #include "core_sim/actor/robot.hpp"
@@ -20,6 +21,7 @@ namespace projectairsim {
 
 void PhysicsWorld::AddRobot(const Robot& robot) {
   // TODO Handle case of blank robot object with nullptr to impl
+  robots_.push_back(robot);
 
   // Note: The model variants need to be constructed  in place to avoid move
   // semantics to allow for atomic/mutex data members).
@@ -95,17 +97,28 @@ const std::vector<BasePhysicsBody*>& PhysicsWorld::GetPhysicsBodies() const {
 
 bool PhysicsWorld::SetRobotBody(const std::string& robot_id,
                                 const std::vector<Eigen::Vector3d>& points) {
-  for (const auto& body : physics_bodies_) {
-    if (body->GetName() != robot_id) continue;
-    if (body->GetPhysicsType() == PhysicsType::kFastPhysics) {
-      return static_cast<FastPhysicsBody&>(*body).SetObstacles(&obstacles_,
-                                                               points);
-    }
-    if (body->GetPhysicsType() == PhysicsType::kJSBSimPhysics) {
-      return static_cast<JSBSimPhysicsBody&>(*body).SetObstacles(&obstacles_,
-                                                                 points);
-    }
+  const auto robot = std::find_if(
+      robots_.begin(), robots_.end(),
+      [&](const Robot& other) { return other.GetID() == robot_id; });
+  const auto body = std::find_if(
+      physics_bodies_.begin(), physics_bodies_.end(),
+      [&](const auto& other) { return other->GetName() == robot_id; });
+  if (robot == robots_.end() || body == physics_bodies_.end()) return false;
+
+  RobotContacts* contacts = nullptr;
+  if (auto* fast = dynamic_cast<FastPhysicsBody*>(body->get())) {
+    if (fast->SetObstacles(&obstacles_, points))
+      contacts = &fast->GetContacts();
+  } else if (auto* jsbsim = dynamic_cast<JSBSimPhysicsBody*>(body->get())) {
+    if (jsbsim->SetObstacles(&obstacles_, points))
+      contacts = &jsbsim->GetContacts();
   }
+  if (contacts != nullptr) {
+    movers_.AddRobot(*robot, *body, contacts);
+    return true;
+  }
+  movers_.AddRobot(*robot, *body,
+                   MakeConvexShape(GetRobotCorners(*robot, points)));
   return false;
 }
 
@@ -117,9 +130,12 @@ void PhysicsWorld::SetWorld(std::shared_ptr<const GeneratedWorld> world) {
 void PhysicsWorld::ClearObstacles() {
   obstacles_.Clear();
   if (world_ != nullptr) AddWorld(*world_, &obstacles_);
+  movers_.ForgetObstacles();
 }
 
 void PhysicsWorld::RemoveAllBodiesAndModels() {
+  movers_.Clear();
+  robots_.clear();
   physics_bodies_.clear();
   physics_bodies_ref_.clear();
   physics_models_.clear();
@@ -206,34 +222,25 @@ void PhysicsWorld::SetWrenchesOnPhysicsBodies() {
 }
 
 void PhysicsWorld::StepPhysicsWorld(TimeNano dt_nanos) {
-  for (auto body : physics_bodies_) {
-    switch (body->GetPhysicsType()) {
-      case PhysicsType::kFastPhysics: {
-        auto& fp_model = std::get<FastPhysicsModel>(
-            physics_models_.at(PhysicsType::kFastPhysics));
-        fp_model.StepPhysicsBody(dt_nanos, body);
-        break;
-      }
-      case PhysicsType::kMatlabPhysics: {
-        auto& matlab_model = std::get<MatlabPhysicsModel>(
-            physics_models_.at(PhysicsType::kMatlabPhysics));
-        matlab_model.StepPhysicsBody(dt_nanos, body);
-        break;
-      }
-      case PhysicsType::kUnrealPhysics: {
-        // No-op, Unreal steps physics body directly
-        break;
-      }
-      case PhysicsType::kJSBSimPhysics: {
-        auto& jsb_model = std::get<JSBSimPhysicsModel>(
-            physics_models_.at(PhysicsType::kJSBSimPhysics));
-        jsb_model.StepPhysicsBody(dt_nanos, body);
-        break;
-      }
-      default: {
-        break;
-      }
+  // First everybody finds out where it gets to alone. Those who would meet on
+  // the way push each other, and only then they go there.
+  for (const auto& body : physics_bodies_) {
+    if (auto* fast_physics = FindModel<FastPhysicsModel>(*body)) {
+      fast_physics->PlanStep(dt_nanos, body);
+    } else if (auto* jsbsim = FindModel<JSBSimPhysicsModel>(*body)) {
+      jsbsim->PlanStep(dt_nanos, body);
     }
+  }
+  movers_.Meet(SimClock::Get()->NanosToSec(dt_nanos));
+  for (const auto& body : physics_bodies_) {
+    if (auto* fast_physics = FindModel<FastPhysicsModel>(*body)) {
+      fast_physics->FinishStep(dt_nanos, body);
+    } else if (auto* jsbsim = FindModel<JSBSimPhysicsModel>(*body)) {
+      jsbsim->FinishStep(dt_nanos, body);
+    } else if (auto* matlab = FindModel<MatlabPhysicsModel>(*body)) {
+      matlab->StepPhysicsBody(dt_nanos, body);
+    }  // Unreal moves its bodies itself
+    movers_.FinishStepOf(*body);
   }
 }
 

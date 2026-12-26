@@ -285,8 +285,7 @@ int Obstacles::AddMoving(const std::string& name,
   MovingObstacle obstacle;
   for (const ConvexShape& shape : shapes) {
     if (shape.points.empty() || !AreFinite(shape.points)) return -1;
-    for (const Vector3d& point : shape.points)
-      obstacle.reach = std::max(obstacle.reach, point.norm() + shape.radius);
+    obstacle.reach = std::max(obstacle.reach, shape.GetReach());
   }
   if (shapes.empty()) return -1;
 
@@ -312,6 +311,17 @@ bool Obstacles::SetMotion(int obstacle, const Eigen::Affine3d& start,
   found->second.start = start;
   found->second.end = end;
   return true;
+}
+
+void Obstacles::Hide(int obstacle) {
+  Eigen::Affine3d nowhere = Eigen::Affine3d::Identity();
+  nowhere.translation().setConstant(kNowhere);
+  SetMotion(obstacle, nowhere, nowhere);
+}
+
+bool Obstacles::IsMoving(int obstacle) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return moving_.count(obstacle) > 0;
 }
 
 std::vector<MovingObstacle> Obstacles::FindMoving(

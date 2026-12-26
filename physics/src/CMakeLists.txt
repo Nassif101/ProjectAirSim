@@ -31,6 +31,8 @@ add_library(
     matlab_physics.cpp
     jsbsim_physics.cpp
     jsbsim_ground_callback.cpp
+    momentum_exchange.cpp
+    movers.cpp
     obstacles.cpp
     robot_contacts.cpp
     vehicle_collision.cpp

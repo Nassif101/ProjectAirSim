@@ -747,8 +747,14 @@ void JSBSimPhysicsModel::SetWrenchesOnPhysicsBody(
     std::shared_ptr<BasePhysicsBody> body) {
 }
 
-void JSBSimPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
-                                         std::shared_ptr<BasePhysicsBody> body) {
+void JSBSimPhysicsModel::StepPhysicsBody(
+    TimeNano dt_nanos, std::shared_ptr<BasePhysicsBody> body) {
+  PlanStep(dt_nanos, body);
+  FinishStep(dt_nanos, body);
+}
+
+void JSBSimPhysicsModel::PlanStep(TimeNano dt_nanos,
+                                  std::shared_ptr<BasePhysicsBody> body) {
   // Dynamic cast to a JSBSimPhysicsBody
   std::shared_ptr<JSBSimPhysicsBody> fp_body =
       std::dynamic_pointer_cast<JSBSimPhysicsBody>(body);
@@ -811,15 +817,28 @@ void JSBSimPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
       fp_body->SyncJSBSimStateToKinematics(next_kin);
     }
 
-    // Step 5 - Stay out of all obstacles, also after such an impulse
-    if (fp_body->FindsObstacles()) fp_body->AvoidObstacles(dt_sec, &next_kin);
-
-    // Step 6 - Save new kinematics to body's referenced sim robot
-    const bool is_written = fp_body->WriteRobotData(next_kin);
-    if (impulse) fp_body->sim_robot_.ClearCollisionImpulse();
-    if (is_written && fp_body->FindsObstacles())
-      fp_body->contacts_.Report(next_kin.pose.position, &fp_body->sim_robot_);
+    fp_body->has_impulse_ = static_cast<bool>(impulse);
+    fp_body->planned_ = next_kin;
+    if (fp_body->FindsObstacles()) fp_body->contacts_.Plan(next_kin);
   }
+}
+
+void JSBSimPhysicsModel::FinishStep(TimeNano dt_nanos,
+                                    std::shared_ptr<BasePhysicsBody> body) {
+  const auto fp_body = std::dynamic_pointer_cast<JSBSimPhysicsBody>(body);
+  if (fp_body == nullptr || !fp_body->planned_) return;
+  Kinematics next_kin = *fp_body->planned_;
+  fp_body->planned_.reset();
+
+  // Step 5 - Stay out of all obstacles, also after such an impulse
+  if (fp_body->FindsObstacles())
+    fp_body->AvoidObstacles(SimClock::Get()->NanosToSec(dt_nanos), &next_kin);
+
+  // Step 6 - Save new kinematics to body's referenced sim robot
+  const bool is_written = fp_body->WriteRobotData(next_kin);
+  if (fp_body->has_impulse_) fp_body->sim_robot_.ClearCollisionImpulse();
+  if (is_written && fp_body->FindsObstacles())
+    fp_body->contacts_.Report(next_kin.pose.position, &fp_body->sim_robot_);
 }
 
 Kinematics JSBSimPhysicsModel::CalcNextKinematicsGrounded(

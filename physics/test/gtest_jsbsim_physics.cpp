@@ -33,6 +33,7 @@
 #include "fast_physics.hpp"
 #include "gtest/gtest.h"
 #include "json.hpp"
+#include "movers.hpp"
 #include "obstacles.hpp"
 #include "state_manager.hpp"
 #include "topic_manager.hpp"
@@ -711,11 +712,24 @@ class AirplaneAmongObstacles : public ::testing::Test {
   void Load(const std::string& model, const std::string& ground_mode,
             const Vector3& position, const Vector3& velocity, float roll = 0.0f,
             bool has_body = true, float pitch = 0.0f) {
+    LoadRobot("Plane", model, ground_mode, position, velocity, roll, pitch);
+    body_ = std::make_shared<projectairsim::JSBSimPhysicsBody>(*robot_);
+    if (has_body)
+      body_->SetObstacles(&obstacles_, {});
+    else
+      body_->SetGround(&obstacles_);
+    projectairsim::SimClock::Get(clock_ = std::make_shared<Clock>());
+  }
+
+  void LoadRobot(const std::string& name, const std::string& model,
+                 const std::string& ground_mode, const Vector3& position,
+                 const Vector3& velocity, float roll = 0.0f,
+                 float pitch = 0.0f) {
     // Far from the equator, up and away from the centre of the earth are not
     // the same
     robot_ = std::make_unique<projectairsim::Robot>(
         projectairsim::Scene::MakeRobotAtHome(
-            "Plane", GetProjectAirSimPluginPath(),
+            name, GetProjectAirSimPluginPath(),
             projectairsim::GeoPoint(47.641468, -122.140165, 122.0f)));
     auto config = MakeJSBSimRobotConfig(model, ground_mode);
     if (model == "Rascal110-JSBSim") {  // brings its own engine and systems
@@ -734,12 +748,6 @@ class AirplaneAmongObstacles : public ::testing::Test {
         projectairsim::TransformUtils::ToQuaternion(roll, pitch, 0.0f),
         velocity));
     robot_->UpdateEnvironment();
-    body_ = std::make_shared<projectairsim::JSBSimPhysicsBody>(*robot_);
-    if (has_body)
-      body_->SetObstacles(&obstacles_, {});
-    else
-      body_->SetGround(&obstacles_);
-    projectairsim::SimClock::Get(clock_ = std::make_shared<Clock>());
   }
 
   void Step() {
@@ -803,6 +811,58 @@ TEST_F(AirplaneAmongObstacles, DoesNotFlyThroughAWall) {
 
 // Its wheels are not solid while it is upright. When it tips over at the wall,
 // they become solid, and they may be in the wall then.
+// Two of them fly into each other, and neither does JSBSim lose the push nor
+// does anybody fly through the other one
+TEST_F(AirplaneAmongObstacles, PushesAnotherOneThatItHits) {
+  projectairsim::SimClock::Get(clock_ = std::make_shared<Clock>());
+  projectairsim::Movers movers(&obstacles_);
+  std::vector<std::unique_ptr<projectairsim::Robot>> planes;
+  std::vector<std::shared_ptr<projectairsim::JSBSimPhysicsBody>> bodies;
+  for (const std::string name : {"Plane1", "Plane2"}) {
+    const bool is_first = planes.empty();
+    LoadRobot(name, "Rascal110-JSBSim", "terrain",
+              Vector3(is_first ? 0.0f : 2.5f, 0.0f, -100.0f),
+              Vector3(is_first ? 8.0f : 0.0f, 0.0f, 0.0f));
+    auto body = std::make_shared<projectairsim::JSBSimPhysicsBody>(*robot_);
+    ASSERT_TRUE(body->SetObstacles(&obstacles_, {}));
+    movers.AddRobot(*robot_, body, &body->GetContacts());
+    bodies.push_back(std::move(body));
+    planes.push_back(std::move(robot_));
+  }
+  const auto step = [&]() {
+    clock_->Step();
+    for (const auto& body : bodies) model_.PlanStep(kThreeMsNanos, body);
+    movers.Meet(0.003f);
+    for (const auto& body : bodies) {
+      model_.FinishStep(kThreeMsNanos, body);
+      movers.FinishStepOf(*body);
+    }
+  };
+  const auto get_speed = [&](int i) {
+    return planes[i]->GetKinematics().twist.linear.x();
+  };
+  const auto get_place = [&](int i) {
+    return planes[i]->GetKinematics().pose.position.x();
+  };
+
+  float before = 0.0f, together = 0.0f;
+  bool have_met = false;
+  for (int i = 0; i < 200 && !have_met; ++i) {
+    before = get_speed(1);
+    together = get_speed(0) + get_speed(1);
+    step();
+    have_met = planes[1]->GetCollisionInfo().has_collided;
+  }
+  ASSERT_TRUE(have_met);
+  EXPECT_TRUE(planes[0]->GetCollisionInfo().has_collided);
+  EXPECT_GT(get_speed(1), before + 0.5f);
+  EXPECT_NEAR(get_speed(0) + get_speed(1), together, 0.05f);
+  for (int i = 0; i < 300; ++i) {
+    step();
+    ASSERT_LT(get_place(0), get_place(1));
+  }
+}
+
 TEST_F(AirplaneAmongObstacles, StaysInFrontOfAWallWhenItTipsOver) {
   AddGround(0);
   AddBox("Wall", {20, -400, -80}, {22, 400, 0.5});
