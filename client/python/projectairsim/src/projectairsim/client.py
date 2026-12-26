@@ -286,7 +286,7 @@ class ProjectAirSimClient:
             utils.projectairsim_log().error(
                 f"Timed out receiving response for request: {request_data}."
             )
-            self.disconnect()
+            self.disconnect(unsubscribe=False)
             raise RuntimeError(
                 f"Fatal Timeout ocurred while processing request for"
                 f" method: {request_data.get('method')}"
@@ -427,15 +427,24 @@ class ProjectAirSimClient:
             callback(result)
         return result
 
-    def disconnect(self):
-        """Disconnects from the server"""
+    def disconnect(self, unsubscribe: bool = True):
+        """Disconnects from the server
+
+        Args:
+            unsubscribe (bool): tell the server that no topic is wanted any more.
+                Without an answer this takes minutes.
+        """
         projectairsim_log().info("Disconnecting from simulation server...")
         self.state = False  # stops receive loop thread
         if self.recv_topic_thread is not None and self.recv_topic_thread.is_alive():
             self.recv_topic_thread.join()
         # Unsubscribe after stopping the receive loop that processes the
         # incoming subscription messages.
-        if self.socket_topics is not None and self.socket_services is not None:
+        if (
+            unsubscribe
+            and self.socket_topics is not None
+            and self.socket_services is not None
+        ):
             self.unsubscribe_all()
         if self.socket_topics is not None:
             self.socket_topics.close()
