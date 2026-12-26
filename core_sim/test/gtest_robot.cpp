@@ -682,7 +682,7 @@ TEST(Robot, TellsSubscribersHowItMovesAndWhatItsControllerThinks) {
   auto* source = controller.get();
   robot.SetController(std::move(controller));
   robot.BeginUpdate();
-  TestClient client(topic_manager, 18994);
+  TestClient client(topic_manager, 18990);
 
   projectairsim::Kinematics truth;
   truth.pose.position = {1, 2, -3};
