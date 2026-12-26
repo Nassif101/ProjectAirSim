@@ -65,13 +65,12 @@ class JSBSimTerrainGroundCallback final : public JSBSim::FGDefaultGroundCallback
   mutable double last_valid_terrain_elevation_asl_m_;
 };
 
-// The ground is whatever lies below in the scene, with its slope. A wheel lies
-// no more than `deepest_wheel` metres in it.
+// The ground is whatever lies below the airplane in the scene, with its slope
 class JSBSimObstacleGroundCallback final
     : public JSBSim::FGDefaultGroundCallback {
  public:
   JSBSimObstacleGroundCallback(const Obstacles* obstacles, const GeoPoint& home,
-                               double deepest_wheel);
+                               const JSBSim::FGPropagate* airplane);
 
   double GetAGLevel(double t, const JSBSim::FGLocation& location,
                     JSBSim::FGLocation& contact,
@@ -79,9 +78,13 @@ class JSBSimObstacleGroundCallback final
                     JSBSim::FGColumnVector3& w) const override;
 
  private:
+  // How far above a wheel to begin. A wheel can be in the ground, but higher up
+  // there may be a ceiling or a bridge.
+  double GetStartAbove(const JSBSim::FGLocation& wheel) const;
+
   const Obstacles* obstacles_;
   std::unique_ptr<GeodeticConverter> geodetic_converter_;
-  double deepest_wheel_;
+  const JSBSim::FGPropagate* airplane_;
 };
 
 // JSBSim lets a wheel push along its strut, however flat that lies. The flatter

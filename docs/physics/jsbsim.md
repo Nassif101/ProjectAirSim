@@ -230,6 +230,9 @@ If `jsbsim-dt` is omitted, Project AirSim uses `1/120` s
    - In `constant` ground mode, the simulated ground is flat at the terrain/floor height sampled at the initial robot position. The wheels cannot rest at different heights on sloped terrain. There is no mesh-following behavior after initialization. Use `terrain` if the ground is not flat.
    - In `terrain` ground mode, JSBSim samples terrain height at several contact points and has the capacity to respond to irregular ground surfaces.
 
+2. **No airplanes near the poles**
+   - The scene `home-geo-point` has to be at least 10 km away from the North and South Pole. Closer to them, speed and attitude of an airplane do not fit its position.
+
 ## Reference
 
 Berndt, J. S., Coconnier, B., De Marco, A., & McLeod, S. (2026).

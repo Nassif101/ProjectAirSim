@@ -223,7 +223,7 @@ void JSBSimPhysicsBody::InitializeJSBSim(){
     if (ground_mode == JSBSimGroundMode::kTerrain &&
         (KnowsGround() || FindsObstacles())) {
       wheel_ground = std::make_unique<JSBSimObstacleGroundCallback>(
-          ground_, home_geo_point, GetDeepestWheel());
+          ground_, home_geo_point, model_->GetPropagate().get());
     } else if (ground_mode == JSBSimGroundMode::kTerrain) {
       wheel_ground = std::make_unique<JSBSimTerrainGroundCallback>(
           BuildTerrainCallback(sim_robot_), home_geo_point);
@@ -335,12 +335,12 @@ std::vector<Eigen::Vector3d> JSBSimPhysicsBody::GetCorners() const {
     if (gear->IsBogey() && !IsWheel(*gear)) continue;
     const auto location = gear->GetBodyLocation() * MathUtils::feets_to_meters;
     const Eigen::Vector3d place(location(1), location(2), location(3));
-    if (!gear->IsBogey() || !is_upright_) {
-      rigid.push_back(place);
-      continue;
-    }
+    if (!gear->IsBogey() || !is_upright_) rigid.push_back(place);
+    if (!gear->IsBogey()) continue;
     // Only the lowest part of a wheel gives way. If all of it did, it would get
-    // into the side of a box, and the top of that would throw it up.
+    // into the side of a box, and the top of that would throw it up. The rest
+    // is always solid: when the airplane gets up again, nothing new may become
+    // solid, because it could be in a wall then.
     for (double x : {-1.0 / 6.0, 1.0 / 6.0})
       for (double y : {-1.0 / 6.0, 1.0 / 6.0})
         rigid.push_back(place + deepest * Eigen::Vector3d(x, y, -1.0 / 3.0));
@@ -963,6 +963,10 @@ Kinematics JSBSimPhysicsModel::CalcNextKinematicsNoCollision(
 
   fp_body->model_->Setdt(total_sec / substeps);
   for (int substep = 0; substep < substeps; ++substep) {
+    // An airplane that lies on the ground falls in each of these steps, because
+    // JSBSim does not know what holds it. See UpdateGroundForces().
+    if (substep > 0 && fp_body->contacts_.IsTouching())
+      fp_body->UpdateGroundForces(Accelerations::Zero());
     fp_body->model_->Run();
   }
   fp_body->model_->Setdt(max_step_sec);
