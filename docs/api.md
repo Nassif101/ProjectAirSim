@@ -250,7 +250,7 @@ The next commands are for programs that do the first stages of the flight contro
 
 ```
 position = Vector3({"x": 0, "y": 0, "z": 0})
-orientation = Quaternion({"w": 0, "x": 0, "y": 0, "z": 0})
+orientation = Quaternion({"w": 1, "x": 0, "y": 0, "z": 0})
 linear_twist = Vector3({"x": 0, "y": 0, "z": 0})
 angular_twist = Vector3({"x": 0, "y": 0, "z": 0})
 linear_accn = Vector3({"x": 0, "y": 0, "z": 0})

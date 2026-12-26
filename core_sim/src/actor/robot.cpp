@@ -978,6 +978,15 @@ bool Robot::Impl::SetGroundTruthKinematics(
         new_kin.accels.angular == told.angular) {
       new_kin.accels = told_kinematics_.accels;
       new_kin.contact_accels = told_kinematics_.contact_accels;
+    } else if (physics_type_ == PhysicsType::kFastPhysics ||
+               physics_type_ == PhysicsType::kJSBSimPhysics) {
+      // It may also be an older state or one from the topic. Nobody knows how
+      // much of these accelerations is a hit, so the physics keeps its own.
+      new_kin.contact_accels.linear =
+          new_kin.accels.linear - kinematics_.accels.linear;
+      new_kin.contact_accels.angular =
+          new_kin.accels.angular - kinematics_.accels.angular;
+      new_kin.accels = kinematics_.accels;
     }
   }
   UpdateKinematics(new_kin);
@@ -1598,6 +1607,16 @@ void Robot::Impl::SetKinematics(const Kinematics& kinematics,
   // Copy new kinematics to robot's kinematics_
   kinematics_ = kinematics;
   ++kinematics_version_;
+
+  // Many scripts send a rotation of zeros if they do not care about it. With
+  // that the robot could never turn again.
+  Quaternion& orientation = kinematics_.pose.orientation;
+  const float length = orientation.norm();
+  if (length == 0.0f) {
+    orientation.setIdentity();
+  } else if (std::abs(length - 1.0f) > 1e-3f) {
+    orientation.coeffs() /= length;
+  }
 
   TimeNano time_stamp = external_time_stamp == -1
                             ? SimClock::Get()->NowSimNanos()

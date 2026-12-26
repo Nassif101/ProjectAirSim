@@ -634,8 +634,38 @@ TEST(Robot, TakesNoHitTwiceWhenAClientSendsItsStateBack) {
   EXPECT_EQ(ask("GetGroundTruthKinematics", json::object())["accels"],
             told["accels"]);
 
+  // But they are no reason for a robot with physics to be hit again. This state
+  // can be an old one, or one from a topic.
+  robot.SetPhysicsType(projectairsim::PhysicsType::kFastPhysics);
+  robot.UpdateKinematics(truth, 6'000'000);
+  ask("GetGroundTruthKinematics", json::object());
+  ask("SetGroundTruthKinematics", {{"kinematics", told}});
+  EXPECT_EQ(robot.GetKinematics().accels.linear, truth.accels.linear);
+  EXPECT_EQ(robot.GetKinematics().accels.angular, truth.accels.angular);
+  EXPECT_EQ(ask("GetGroundTruthKinematics", json::object())["accels"],
+            told["accels"]);
+
   nng_close(client);
   service_manager.Stop();
+}
+
+// Many scripts send zeros if they do not care. It could never turn again.
+TEST(Robot, StandsUprightAfterARotationOfZeros) {
+  using projectairsim::Quaternion;
+  projectairsim::Logger logger(
+      [](const std::string&, projectairsim::LogLevel, const std::string&) {});
+  auto robot = projectairsim::Scene::MakeRobot(
+      "Drone", logger, projectairsim::TopicManager(logger));
+  const auto turn = [&](const Quaternion& orientation) {
+    projectairsim::Kinematics kinematics = robot.GetKinematics();
+    kinematics.pose.orientation = orientation;
+    robot.UpdateKinematics(kinematics, 3'000'000);
+    return robot.GetKinematics().pose.orientation;
+  };
+  EXPECT_EQ(turn({0, 0, 0, 0}).coeffs(), Quaternion::Identity().coeffs());
+  EXPECT_TRUE(turn({3, 0, 4, 0}).isApprox(Quaternion(0.6f, 0, 0.8f, 0)));
+  const Quaternion rounded(0.6f, 0, 0.80001f, 0);
+  EXPECT_EQ(turn(rounded).coeffs(), rounded.coeffs()) << "Should stay as it is";
 }
 
 TEST(Robot, TellsSubscribersHowItMovesAndWhatItsControllerThinks) {
