@@ -21,9 +21,8 @@ Project AirSim Runtime supports:
   airspeed.
 
 Runtime does not provide cameras, LiDAR, radar, Unreal world meshes, or general
-mesh and robot-to-robot collisions. Its host-side collision support is limited
-to the flat ground plane described below and applies to Fast Physics and
-Simulink physics vehicles.
+mesh and robot-to-robot collisions. Vehicles only touch the flat ground plane
+described below. It is there for Fast Physics, JSBSim and Simulink physics.
 
 On Windows, Runtime raises the system timer resolution to 1 ms while it runs
 (`timeBeginPeriod`). Without it, Windows rounds each short sleep up to its

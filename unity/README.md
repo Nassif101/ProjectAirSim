@@ -83,9 +83,10 @@ they bounce and slide is in the robot file, not in a Physics Material.
   Unity only looks 50 times per second, whatever the speed of the simulation is,
   so a fast robot can jump over a thin trigger. A robot whose model Unity does
   not have has no collider there, so no trigger notices it.
-- **Collisions in your scripts:** Unity does not call `OnCollisionEnter` when a
-  robot touches one of your objects, because the simulator keeps the robot out
-  of it. Put a trigger around the object, or use the collision reports that the
+- **Collisions in your scripts:** Unity only calls `OnCollisionEnter` when a
+  robot touches an object that has a Rigidbody and is not kinematic. The
+  simulator keeps the robot out of the others, so Unity sees no contact there.
+  Put a trigger around such an object, or use the collision reports that the
   client gets.
 - **Changes:** Your scripts can make, remove, move and switch colliders at any
   time. What you remove, move or switch is noticed in the next few frames. New

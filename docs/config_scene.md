@@ -59,7 +59,7 @@ The scene is loaded from the JSONC file that is specified when the `World` objec
 | `origin`: `geo-point` | string of 3 floats | Alternative to `xyz`. Spawning origin position at "lat lon alt" coordinates. |
 | `origin`: `rpy` | string of 3 floats | Spawning origin orientation "Roll Pitch Yaw" angles with units of SI **radians** with right-hand rotation around the NED frame X Y Z axes. |
 | `robot-config` | string or array of strings | **Filename or array of filenames** for JSONC config file(s) for this actor's **[Robot Configuration Settings](config_robot.md)**. When multiple files are provided as an array, they are loaded in order and merged together, enabling modular configuration composition. Example: `["robot_base.jsonc", "sensors_package.jsonc"]` |
-| `start-landed` | bool | (Optional) Start standing at the spawned origin, without needing to drop onto a mesh with collision. Only for Fast Physics. The robot is held at this place until the forces on it, such as from its rotors or the wind, pull more strongly upwards than its weight, or it already moves up. In Unity and in the Project AirSim Runtime it is also let go when a script puts it somewhere else. Defaults to false if omitted. |
+| `start-landed` | bool | (Optional) Start standing at the spawned origin, without needing to drop onto a mesh with collision. Only for Fast Physics. The robot is held at this place until its rotors or an external force pull with more than its weight, in whatever direction, or it already moves up. The wind does not move it before that. In Unity and in the Project AirSim Runtime it is also let go when a script puts it somewhere else. Defaults to false if omitted. |
 
 
 ## Clock settings
