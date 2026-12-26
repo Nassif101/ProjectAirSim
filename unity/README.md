@@ -4,7 +4,7 @@
 
 The Unity integration in this directory is not actively maintained.
 
-The checked-in example project records Unity Editor version `6000.5.2f1` (Unity 6.5).
+The checked-in example project records Unity Editor version `6000.7.1f1` (Unity 6.7).
 
 ## Purpose
 

@@ -14,7 +14,6 @@ using UnityProjectAirSim.Config;
 using UnityProjectAirSim.Sensors;
 using UnityProjectAirSim.Weather;
 using UnityProjectAirSim.World;
-using UnityEditor;
 using UnityEngine;
 
 namespace UnityProjectAirSim.Robot
