@@ -361,7 +361,7 @@ void JSBSimPhysicsBody::SetJSBSimAltitudeGrounded(float delta_altitude){
 
 void JSBSimPhysicsBody::SyncJSBSimStateToKinematics(
     const Kinematics& kinematics) {
-  if (!jsbsim_initialized_ || state_diverged_ || model_ == nullptr ||
+  if (!jsbsim_initialized_ || model_ == nullptr ||
       model_->GetPropagate() == nullptr) {
     return;
   }

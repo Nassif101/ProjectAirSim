@@ -279,8 +279,14 @@ void ExpectDivergedStateIsFrozen(double corrupted_altitude_asl_ft) {
   projectairsim::JSBSimPhysicsModel model;
 
   model.StepPhysicsBody(kThreeMsNanos, body);
+  robot.SetCollisionImpulse({{900.0f, 0.0f, 0.0f},
+                             {0.0f, 0.0f, 0.0f},
+                             {1.0f, 0.0f, 0.0f},
+                             robot.GetKinematics().pose.position});
+  model.StepPhysicsBody(kThreeMsNanos, body);
   ASSERT_FALSE(body->HasDivergedState());
   const auto last_valid = robot.GetKinematics();
+  ASSERT_GT(last_valid.contact_accels.linear.x(), 1.0f);
 
   robot.GetJSBSimModel()->GetPropagate()->SetAltitudeASL(
       corrupted_altitude_asl_ft);
@@ -298,7 +304,15 @@ void ExpectDivergedStateIsFrozen(double corrupted_altitude_asl_ft) {
   EXPECT_TRUE(kin.pose.orientation.isApprox(last_valid.pose.orientation));
   EXPECT_TRUE(kin.twist.linear.isZero());
   EXPECT_TRUE(kin.twist.angular.isZero());
-  EXPECT_TRUE(kin.accels.linear.isZero());
+  EXPECT_TRUE(kin.GetTotalAccels().linear.isZero());
+
+  // A script can still put it somewhere else
+  const auto moved = MakeKinematics(
+      {7.0f, 2.0f, -50.0f}, last_valid.pose.orientation, {0.0f, 0.0f, 0.0f});
+  robot.UpdateKinematics(moved);
+  EXPECT_NO_THROW(model.StepPhysicsBody(kThreeMsNanos, body));
+  EXPECT_TRUE(
+      robot.GetKinematics().pose.position.isApprox(moved.pose.position));
 }
 
 }  // namespace
