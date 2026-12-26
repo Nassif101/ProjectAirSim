@@ -160,9 +160,9 @@ namespace UnityProjectAirSim.Rendering.Scene
         {
             _renderGISTiles = false;
 
-            foreach (var tileKey in _renderedTiles.Keys)
+            foreach (var tileObj in _renderedTiles.Values)
             {
-                var tileObj = _renderedTiles[tileKey];
+                if (tileObj == null) continue;  // somebody has destroyed it already
                 tileObj.SetActive(false);  // no obstacle in the next scene
                 Destroy(tileObj);
             }

@@ -112,7 +112,8 @@ namespace UnityProjectAirSim.World
                 () =>
                 {
                     found = _instance._spawnedObjects.Remove(name, out var obj);
-                    if (found)
+                    // A script of the world may have destroyed it already
+                    if (obj != null)
                     {
                         Obstacles.Remove(obj);
                         Destroy(obj);
@@ -258,12 +259,15 @@ namespace UnityProjectAirSim.World
         {
             if (_instance != null)
             {
-                foreach (var spawnedObj in _instance._spawnedObjects)
+                foreach (var spawnedObj in _instance._spawnedObjects.Values)
                 {
+                    // A script of the world may have destroyed it already
+                    if (spawnedObj == null) continue;
+
                     // It still exists until the end of the frame, so make sure
                     // that it is no obstacle in the next scene
-                    spawnedObj.Value.SetActive(false);
-                    Destroy(spawnedObj.Value);
+                    spawnedObj.SetActive(false);
+                    Destroy(spawnedObj);
                 }
                 _instance._spawnedObjects.Clear();
 

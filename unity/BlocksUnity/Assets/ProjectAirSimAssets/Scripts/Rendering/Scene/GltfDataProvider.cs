@@ -147,6 +147,10 @@ namespace UnityProjectAirSim.Rendering.Scene
                 ecefPos.x = -ecefPos.x; // Importer flipped from GLTF right-hand coord system to Unity left-handed
                 ecefPos = ecefPos - homeInEcef;
                 var neu = ecefToNeuRotMat.MultiplyVector(ecefPos);
+                // The earth curves away, but the world of the simulator is flat: a
+                // height is the same everywhere, see GeodeticConverter::geodetic2Ned
+                const float EarthRadius = 6371000;  // m
+                neu.z += (neu.x * neu.x + neu.y * neu.y) / (2 * EarthRadius);
                 // NEU -> Unity EUN
                 outputArray[index] = new Vector3((float)neu.y, (float)neu.z, (float)neu.x);
             }
