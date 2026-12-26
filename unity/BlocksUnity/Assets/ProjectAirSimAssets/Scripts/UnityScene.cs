@@ -110,8 +110,9 @@ namespace UnityProjectAirSim
         {
             CameraFiltersScript.InitializeSegmentationIdsDict();
 
-            if (sceneConfig.Segmentation == null ||
-                !sceneConfig.Segmentation.InitializeIds) return;
+            CameraFiltersScript.AreIdsMadeFromNames =
+                sceneConfig.Segmentation != null && sceneConfig.Segmentation.InitializeIds;
+            if (!CameraFiltersScript.AreIdsMadeFromNames) return;
 
             // Re-initialize segmentation IDs as hash of their names
             var renderers = FindObjectsOfType<Renderer>();

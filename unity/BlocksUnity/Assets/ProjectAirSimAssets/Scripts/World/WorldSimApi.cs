@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 using UnityEngine;
+using UnityProjectAirSim.Sensors;
 
 using UnityProjectAirSim.Weather;
 
@@ -166,6 +167,7 @@ namespace UnityProjectAirSim.World
             newObj.transform.rotation = UnityTransform.NEDToUnityEUN(pose.orientation);
             newObj.transform.localScale = new Vector3(scale.y, scale.z, scale.x);
             Obstacles.Add(newObj);
+            CameraFiltersScript.AddNewObject(name);
         }
 
 
