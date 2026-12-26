@@ -13,7 +13,6 @@
 
 #include "core_sim/actor.hpp"
 #include "core_sim/actor/robot.hpp"
-#include "core_sim/error.hpp"
 #include "core_sim/simulator.hpp"
 #include "core_sim/transforms/transform_utils.hpp"
 #include "fast_physics.hpp"
@@ -1144,10 +1143,20 @@ TEST_F(FreeSpin, WobblesAsFastAsItShould) {
   }
 }
 
-// Then nobody can tell how a torque turns it
-TEST_F(FreeSpin, NeedsAnInertia) {
-  body_->SetInertia(projectairsim::Vector3(0.0f, 0.017f, 0.032f).asDiagonal());
-  EXPECT_THROW(Spin(0.0f, 0.003f, 0.01f), projectairsim::Error);
+// Something as thin as a rod, or a point, which has no inertia at all
+TEST_F(FreeSpin, StaysFiniteWithoutInertiaAboutSomeAxes) {
+  for (const auto& inertia : {projectairsim::Vector3(0.0f, 0.017f, 0.017f),
+                              projectairsim::Vector3(0.0f, 0.0f, 0.0f)}) {
+    body_->SetInertia(inertia.asDiagonal());
+    Spin(0.0f, 0.003f, 1.0f);
+    EXPECT_TRUE(kinematics_.twist.angular.isZero(0.0f));
+    for (float speed : {5.0f, 80.0f}) {
+      SCOPED_TRACE(speed);
+      EXPECT_NO_THROW(Spin(speed, 0.003f, 1.0f));
+      EXPECT_TRUE(kinematics_.twist.angular.allFinite());
+      EXPECT_LT(kinematics_.twist.angular.norm(), 1.5f * speed);
+    }
+  }
 }
 
 // Such speeds make no sense, but they should not end the simulation either
