@@ -353,8 +353,10 @@ bool FastPhysicsBody::SetObstacles(const Obstacles* obstacles,
 }
 
 void FastPhysicsBody::AvoidObstacles(TimeSec dt_sec, Kinematics* next_kin) {
-  if (is_grounded_) return;  // It is held where it stands
-  contacts_.Step(*this, kinematics_, dt_sec, next_kin);
+  // Nothing moves it while it is held where it stands, but it tells the touches
+  Kinematics held_kin = *next_kin;
+  contacts_.Step(*this, kinematics_, dt_sec,
+                 is_grounded_ ? &held_kin : next_kin);
 }
 
 FastPhysicsBody::operator TransformTree::RefFrame&(void) {

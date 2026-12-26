@@ -454,6 +454,29 @@ TEST_F(RobotAmongObstacles, IsHeldAfterAStartOnTheGround) {
   }
 }
 
+TEST_F(RobotAmongObstacles, IsToldWhatTouchesItWhileItIsHeld) {
+  const std::string before = "\"name\": \"Drone1\",";
+  LoadChanged(before, before + " \"start-landed\": true,");
+  auto& obstacles = world_.GetObstacles();
+  const int car = obstacles.Add("Car", Box({1, -1, -5}, {3, 1, -3}));
+  ASSERT_TRUE(world_.SetRobotBody("Drone1",
+                                  Box({-0.2, -0.2, -0.05}, {0.2, 0.2, 0.05})));
+  const auto start = robot_->GetKinematics();
+  Fly(0.3);
+  EXPECT_TRUE(robot_->DrainStepEvents().empty());
+
+  for (int i = 1; i <= 100; ++i) {
+    obstacles.Move(car, Eigen::Affine3d(Eigen::Translation3d(-0.02 * i, 0, 0)));
+    Fly(0.003);
+  }
+  const auto events = robot_->DrainStepEvents();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_EQ(events[0]["object_name"], "Car");
+  EXPECT_EQ(robot_->GetKinematics().pose.position, start.pose.position);
+  EXPECT_TRUE(robot_->GetKinematics().twist.linear.isZero(0.0f));
+  EXPECT_TRUE(robot_->GetKinematics().accels.linear.isZero(0.0f));
+}
+
 // The runtime gets the height of the landing gear, but not how wide it is
 TEST_F(RobotAmongObstacles, StandsOnItsLandingGear) {
   projectairsim::GroundCollisionHost host({0.0f, 0.25f});

@@ -175,7 +175,7 @@ If specified as a `geometry` type (only `box` is currently supported), set the `
 }
 ```
 
-If specified as a `point-mass` type, no details are needed because the inertia matrix for this link will be all zero, and the mass will only affect the inertia of other connected links by the Parallel Axis Theorem.
+If specified as a `point-mass` type, no details are needed because the inertia matrix for this link will be all zero, and the mass will only affect the inertia of other connected links by the Parallel Axis Theorem. A robot that has no inertia at all about an axis, such as one with a single link of this type, does not turn about it.
 
 ``` json
 "inertia": {
@@ -248,7 +248,7 @@ The link's collision settings consist of an enabled flag and parameters for rest
 
 The link's visual settings consist of what visual element will be rendered for the link. Currently, only `unreal_mesh` geometry types are supported.
 
-The `visual` element can be omitted if no visual mesh is desired, such as for non-physics "computer vision" mode. In Unreal, this will also effectively disable collision detection since there is no mesh to collide with. In Unity and in the Project AirSim Runtime, the body box and the propellers of the robot still collide.
+The `visual` element can be omitted if no visual mesh is desired, such as for non-physics "computer vision" mode. In Unreal, this will also effectively disable collision detection since there is no mesh to collide with. In Unity and in the Project AirSim Runtime, the body box and the propellers of the robot still collide, but a robot with wheels falls through everything in Unity.
 
 ``` json
 "visual": {

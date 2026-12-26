@@ -111,6 +111,23 @@ TEST(FastPhysicsBody, BasePhysicsSetGetInertia) {
   EXPECT_EQ(body.GetInertiaInv(), inertia.inverse());
 }
 
+// Such as a single link with the inertia of a point mass, or two on one line
+TEST(FastPhysicsBody, DoesNotTurnAboutAxesWithoutInertia) {
+  using projectairsim::Vector3;
+  projectairsim::FastPhysicsBody body;
+  for (const Vector3& moments : {Vector3(0, 0, 0), Vector3(0, 2, 4)}) {
+    const projectairsim::Matrix3x3 inertia = moments.asDiagonal();
+    body.SetInertia(inertia);
+    EXPECT_EQ(body.GetInertia(), inertia);
+    const Vector3 expected(0, moments.y() > 0 ? 0.5f : 0.0f,
+                           moments.z() > 0 ? 0.25f : 0.0f);
+    const projectairsim::Matrix3x3 off =
+        body.GetInertiaInv() - projectairsim::Matrix3x3(expected.asDiagonal());
+    EXPECT_LT(off.norm(), 1e-6f) << body.GetInertiaInv();
+    EXPECT_GT(body.GetInertiaInv().determinant(), 0.0f);
+  }
+}
+
 TEST(FastPhysicsBody, GetPhysicsType) {
   // General description:
   // Verifies bodies built from simulated robots report FastPhysics backend
