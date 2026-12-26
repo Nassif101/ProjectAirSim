@@ -181,11 +181,12 @@ itself in every step, [as for drones](fast-physics.md#collisions):
 - The rest of the airplane is solid: the model that you see, the body box of the
   robot configuration, the wing and the contact points of the JSBSim model that
   are not wheels. It stops at walls and lies on the ground after a crash.
-- Nothing solid reaches down to the wheels: what the model and the body box have
-  below the centre of gravity does not count if the airplane has wheels. So it
-  goes through everything that is lower than its centre of gravity, like a kerb
-  or a box. With the ground height mode `terrain` the wheels climb such things,
-  with `constant` they do not notice them.
+- The lowest third of the wheels gives way: a third of the distance from the
+  lowest wheel up to the centre of gravity, about 0.4 m for a C172P. What is
+  lower than that, like a kerb, does not stop the airplane. With the ground
+  height mode `terrain` the wheels climb it, with `constant` they do not notice
+  it. Anything higher stops the airplane like a wall. What the model and the body
+  box have below the centre of gravity does not count while the wheels are out.
 - An airplane that is tilted by more than 60 degrees against the ground does not
   stand on its wheels any more. Then they are as solid as the rest.
 - An airplane without wheels, such as the Skywalker X8, lands on its body.

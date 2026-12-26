@@ -88,6 +88,8 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   Eigen::Vector3d balance_;               // from where its places are told
   JSBSimUprightGroundCallback* wheel_ground_ = nullptr;  // JSBSim owns it
   bool is_upright_ = true;
+  // What the obstacles added to its acceleration in the last step
+  Accelerations push_ = Accelerations::Zero();
   int wheels_ = 0;  // that were out when it got its shape
 
   static constexpr float kGroundCollisionAxisTol = 0.01f;
@@ -103,7 +105,7 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   bool KnowsGround() const { return ground_ != nullptr && !ground_->IsEmpty(); }
   double FindGroundAltitude(const Vector3& position);
   int CountWheels() const;
-  double GetDeepestWheel() const;
+  double GetDeepestContact(bool only_wheels) const;
   std::vector<Eigen::Vector3d> GetCorners() const;
   bool HasRoomFor(const std::vector<Eigen::Vector3d>& corners) const;
   bool IsTakeoffCommandActive() const;

@@ -69,8 +69,10 @@ class JSBSimTerrainGroundCallback final : public JSBSim::FGDefaultGroundCallback
 class JSBSimObstacleGroundCallback final
     : public JSBSim::FGDefaultGroundCallback {
  public:
+  // Looks from at least `least_above` m above a wheel
   JSBSimObstacleGroundCallback(const Obstacles* obstacles, const GeoPoint& home,
-                               const JSBSim::FGPropagate* airplane);
+                               const JSBSim::FGPropagate* airplane,
+                               double least_above);
 
   double GetAGLevel(double t, const JSBSim::FGLocation& location,
                     JSBSim::FGLocation& contact,
@@ -85,6 +87,7 @@ class JSBSimObstacleGroundCallback final
   const Obstacles* obstacles_;
   std::unique_ptr<GeodeticConverter> geodetic_converter_;
   const JSBSim::FGPropagate* airplane_;
+  double least_above_;
 };
 
 // JSBSim lets a wheel push along its strut, however flat that lies. The flatter

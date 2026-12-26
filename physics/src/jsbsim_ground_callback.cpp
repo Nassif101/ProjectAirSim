@@ -98,12 +98,13 @@ double JSBSimTerrainGroundCallback::GetAGLevel(
 
 JSBSimObstacleGroundCallback::JSBSimObstacleGroundCallback(
     const Obstacles* obstacles, const GeoPoint& home,
-    const JSBSim::FGPropagate* airplane)
+    const JSBSim::FGPropagate* airplane, double least_above)
     : JSBSim::FGDefaultGroundCallback(kWgs84SemiMajorFt, kWgs84SemiMinorFt),
       obstacles_(obstacles),
       geodetic_converter_(std::make_unique<GeodeticConverter>(
           home.latitude, home.longitude, home.altitude)),
-      airplane_(airplane) {}
+      airplane_(airplane),
+      least_above_(least_above) {}
 
 double JSBSimObstacleGroundCallback::GetAGLevel(
     double t, const JSBSim::FGLocation& location, JSBSim::FGLocation& contact,
@@ -119,7 +120,7 @@ double JSBSimObstacleGroundCallback::GetAGLevel(
                                     &ned.y(), &ned.z());
 
   Ground ground;
-  const double above = GetStartAbove(location);
+  const double above = std::max(least_above_, GetStartAbove(location));
   const bool has_ground =
       obstacles_->FindGround(ned - Eigen::Vector3d(0.0, 0.0, above), &ground);
   // Where nothing is below, the ground is far away. The height of home would

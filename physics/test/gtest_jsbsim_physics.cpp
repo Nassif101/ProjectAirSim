@@ -3,10 +3,9 @@
 // MIT License. All rights reserved.
 // Tests for JSBSim physics.
 
-#include "jsbsim_physics.hpp"
-
 #include <cmath>
 #include <limits>
+#include <map>
 #include <random>
 #include <string>
 
@@ -17,6 +16,7 @@
 #include "core_sim/physics_common_utils.hpp"
 #include "core_sim/service_manager.hpp"
 #include "core_sim/transforms/transform_utils.hpp"
+#include "jsbsim_physics.hpp"
 // Windows headers define ERROR, which collides with JSBSim's LogLevel::ERROR.
 #ifdef _WIN32
 #pragma push_macro("ERROR")
@@ -1112,6 +1112,29 @@ TEST_F(AirplaneAmongObstacles, StandsOnWhatAreNoWheels) {
   EXPECT_NEAR(Position().z(), -0.32f, 0.05f);
 }
 
+// Of these, some places are higher than the centre of gravity, and on a slope
+// they can get into the ground first
+TEST_F(AirplaneAmongObstacles, StaysAboveASlopeWithoutItsOwnCollisions) {
+  for (const auto& [model, slope] : std::map<std::string, float>{
+           {"quadrotor_x", 0.2f}, {"J3Cub", 0.3f}, {"c172p", 1.0f}}) {
+    SCOPED_TRACE(model);
+    const Vector3 up = Vector3(0, -slope, -1).normalized();
+    std::vector<Vector3d> corners;
+    for (float x : {-900.0f, 900.0f})
+      for (float y : {-900.0f, 900.0f})
+        for (float depth : {0.0f, 10.0f})
+          corners.push_back(
+              (Vector3(x, y, -y * slope) - depth * up).cast<double>());
+    obstacles_.Clear();
+    obstacles_.Add("Slope", corners);
+    Load(model, "terrain", {0, 0, -5}, {5, 0, 0}, 0.0f, false);
+    for (int i = 0; i < 3000; ++i) {
+      Step();
+      ASSERT_GT(Position().dot(up), -1.0f) << i;
+    }
+  }
+}
+
 // It lies lower than the origin of the scene. There is nothing in the gaps
 // between its slabs, and nothing beyond its end.
 TEST_F(AirplaneAmongObstacles, RollsOverTheJointsOfALowRunway) {
@@ -1228,11 +1251,15 @@ TEST_F(AirplaneAmongObstacles, SlidesSidewaysOnItsBackWithoutHopping) {
 // JSBSim holds its wheels, and its tail is as solid as the ground
 TEST_F(AirplaneAmongObstacles, StandsStillOnItsWheelsAndItsTail) {
   AddGround(0);
-  Load("c310", "terrain", {0, 0, -1.12f}, {0, 0, 0}, 0.0f, true, 0.17f);
-  Fly(20);
-  const Vector3 place = Position();
-  Fly(20);
-  EXPECT_LT((Position() - place).norm(), 1e-4f);
+  for (double jsbsim_dt : {0.01, 0.001}) {  // s
+    SCOPED_TRACE(jsbsim_dt);
+    jsbsim_dt_ = jsbsim_dt;
+    Load("c310", "terrain", {0, 0, -1.12f}, {0, 0, 0}, 0.0f, true, 0.17f);
+    Fly(20);
+    const Vector3 place = Position();
+    Fly(20);
+    EXPECT_LT((Position() - place).norm(), 1e-4f);
+  }
 }
 
 // Also when its wheels push at the same time, an accelerometer feels all that

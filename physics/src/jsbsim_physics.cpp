@@ -222,8 +222,12 @@ void JSBSimPhysicsBody::InitializeJSBSim(){
     // with the first tiles of a map
     if (ground_mode == JSBSimGroundMode::kTerrain &&
         (KnowsGround() || FindsObstacles())) {
+      // If nothing else holds it, wings that get into a hill also have to find
+      // the way out, even at the risk of being lifted onto a low ceiling
+      const double least_above =
+          FindsObstacles() ? 0.0 : GetDeepestContact(false);
       wheel_ground = std::make_unique<JSBSimObstacleGroundCallback>(
-          ground_, home_geo_point, model_->GetPropagate().get());
+          ground_, home_geo_point, model_->GetPropagate().get(), least_above);
     } else if (ground_mode == JSBSimGroundMode::kTerrain) {
       wheel_ground = std::make_unique<JSBSimTerrainGroundCallback>(
           BuildTerrainCallback(sim_robot_), home_geo_point);
@@ -298,13 +302,14 @@ int JSBSimPhysicsBody::CountWheels() const {
   return wheels;
 }
 
-// How far its wheels reach down from its centre of gravity
-double JSBSimPhysicsBody::GetDeepestWheel() const {
+// How far its wheels, or all places with which JSBSim lets it touch the ground,
+// reach down from its centre of gravity
+double JSBSimPhysicsBody::GetDeepestContact(bool only_wheels) const {
   double deepest = 0.0;
   const auto reactions = model_->GetGroundReactions();
   for (int i = 0; i < reactions->GetNumGearUnits(); ++i) {
     const auto gear = reactions->GetGearUnit(i);
-    if (gear->IsBogey())
+    if (gear->IsBogey() || !only_wheels)
       deepest = std::max(deepest, gear->GetBodyLocation(JSBSim::FGJSBBase::eZ) *
                                       MathUtils::feets_to_meters);
   }
@@ -328,7 +333,7 @@ std::vector<Eigen::Vector3d> JSBSimPhysicsBody::GetCorners() const {
                                         middle(3)));
 
   std::vector<Eigen::Vector3d> rigid;  // skids, wing tips, ...
-  const double deepest = GetDeepestWheel();
+  const double deepest = GetDeepestContact(true);
   const auto reactions = model_->GetGroundReactions();
   for (int i = 0; i < reactions->GetNumGearUnits(); ++i) {
     const auto gear = reactions->GetGearUnit(i);
@@ -407,10 +412,9 @@ void JSBSimPhysicsBody::AvoidObstacles(TimeSec dt_sec, Kinematics* next_kin) {
 
   const Twist before = next_kin->twist;
   if (!contacts_.Step(*this, kinematics_, dt_sec, next_kin)) return;
-  Accelerations push;
-  push.linear = (next_kin->twist.linear - before.linear) / dt_sec;
-  push.angular = (next_kin->twist.angular - before.angular) / dt_sec;
-  SyncJSBSimStateToKinematics(*next_kin, push);
+  push_.linear = (next_kin->twist.linear - before.linear) / dt_sec;
+  push_.angular = (next_kin->twist.angular - before.angular) / dt_sec;
+  SyncJSBSimStateToKinematics(*next_kin, push_);
   const bool stands_still = next_kin->twist.linear.isZero(0.0f) &&
                             next_kin->twist.angular.isZero(0.0f);
   if (stands_still) return;
@@ -964,9 +968,15 @@ Kinematics JSBSimPhysicsModel::CalcNextKinematicsNoCollision(
   fp_body->model_->Setdt(total_sec / substeps);
   for (int substep = 0; substep < substeps; ++substep) {
     // An airplane that lies on the ground falls in each of these steps, because
-    // JSBSim does not know what holds it. See UpdateGroundForces().
-    if (substep > 0 && fp_body->contacts_.IsTouching())
-      fp_body->UpdateGroundForces(Accelerations::Zero());
+    // JSBSim does not know what holds it. See UpdateGroundForces(). The
+    // obstacles most likely push as in the last step, and what they do in all
+    // steps up to this one is still missing in JSBSim's speed.
+    if (substep > 0 && fp_body->contacts_.IsTouching()) {
+      Accelerations push = fp_body->push_;
+      push.linear *= static_cast<float>(substep + 1);
+      push.angular *= static_cast<float>(substep + 1);
+      fp_body->UpdateGroundForces(push);
+    }
     fp_body->model_->Run();
   }
   fp_body->model_->Setdt(max_step_sec);
