@@ -22,6 +22,10 @@ constexpr int kMaxSolutions = 24;  // in one step, or it takes too long
 constexpr int kMaxAttempts = 12;   // before a step is halved
 constexpr int kMaxHalvings = 6;
 constexpr double kLeastAhead = 0.25;   // m, how far it looks beyond its reach
+
+// Obstacles that move count from this distance on. That is farther than any of
+// them can throw a vehicle in one step.
+constexpr double kNearMoving = 1.0;    // m
 constexpr double kMaxTurn = 1.0;       // rad, in one step near an obstacle
 constexpr double kImpulseless = 1e-9;  // N s
 constexpr float kExploded = 1e5f;      // m/s or rad/s, no vehicle is so fast
@@ -115,11 +119,24 @@ bool CollisionStepper::Step(const Obstacles& obstacles,
   // When the numbers of a vehicle have exploded, it would take forever to find
   // out what it hits
   if (!IsPossible(cur) || !IsPossible(*next)) return false;
-  if (KeepsStanding(obstacles, body, cur, dt_sec, next)) return true;
+
+  const Vector3d position = cur.pose.position.cast<double>();
+  const Vector3d around = Vector3d::Constant(
+      reach_ + FindLimits(body, cur, *next, dt_sec, 0.0).range + kNearMoving);
+  moving_ =
+      obstacles.FindMoving(AlignedBox3d(position - around, position + around));
+  moving_.erase(std::remove_if(moving_.begin(), moving_.end(),
+                               [&](const MovingObstacle& obstacle) {
+                                 return obstacle.number == own_number_;
+                               }),
+                moving_.end());
+  if (moving_.empty() && KeepsStanding(obstacles, body, cur, dt_sec, next))
+    return true;
   stand_.reset();
+  step_sec_ = dt_sec;
   const Kinematics free = *next;
   solutions_left_ = kMaxSolutions;
-  if (!Advance(obstacles, body, cur, dt_sec, 0, next)) {
+  if (!Advance(obstacles, body, cur, 0.0f, dt_sec, 0, next)) {
     const Pose pose = next->pose;  // it may have got there in several parts
     *next = free;
     next->pose = pose;
@@ -159,6 +176,7 @@ bool CollisionStepper::KeepsStanding(const Obstacles& obstacles,
 void CollisionStepper::RememberStand(const Kinematics& cur,
                                      const Kinematics& next,
                                      const std::vector<Contact>& contacts) {
+  if (!moving_.empty()) return;
   // Whoever has just stopped here may be held by something that was only in the
   // way of the motion that it had. And whoever was put into something stops
   // there for one step before it is moved out.
@@ -202,10 +220,10 @@ void CollisionStepper::RememberStand(const Kinematics& cur,
 
 bool CollisionStepper::Advance(const Obstacles& obstacles,
                                const BasePhysicsBody& body,
-                               const Kinematics& cur, TimeSec dt_sec,
-                               int halvings, Kinematics* next) {
+                               const Kinematics& cur, TimeSec begin_sec,
+                               TimeSec dt_sec, int halvings, Kinematics* next) {
   const Kinematics free = *next;
-  FindClose(obstacles, body, cur, free, dt_sec);
+  FindClose(obstacles, body, cur, free, begin_sec, dt_sec);
   if (close_.empty()) return false;
   if (halvings == kMaxHalvings || solutions_left_ <= 0)
     return AdvanceCarefully(body, cur, dt_sec, next);
@@ -216,7 +234,9 @@ bool CollisionStepper::Advance(const Obstacles& obstacles,
   for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
     if (next->twist.angular.norm() * dt_sec > kMaxTurn) break;
     const size_t count_before = contacts.size();
-    const bool stands_still = is_hit && IsSamePose(cur.pose, next->pose);
+    // Only what moves can get to a vehicle that stands still
+    const bool stands_still =
+        is_hit && moving_neighbors_.empty() && IsSamePose(cur.pose, next->pose);
     if (stands_still || !AddContacts(cur, *next, dt_sec, &contacts)) {
       AddTouches(cur, *next, contacts);
       if (is_hit) RememberStand(cur, *next, contacts);
@@ -228,6 +248,10 @@ bool CollisionStepper::Advance(const Obstacles& obstacles,
     --solutions_left_;
     is_hit = SolveContacts(cur, body.GetMassInv(), body.GetInertiaInv(),
                            surface, dt_sec, &contacts, next);
+    if (IsSqueezed(cur, *next, dt_sec)) {
+      *next = free;
+      return AdvanceCarefully(body, cur, dt_sec, next);
+    }
   }
 
   // Too much happens in this step, for example a fast turn after it has hit an
@@ -255,8 +279,10 @@ bool CollisionStepper::Advance(const Obstacles& obstacles,
            Quaternion(AngleAxis(angle, next->twist.angular.normalized())))
               .normalized();
     }
-    if (Advance(obstacles, body, start, half_sec, halvings + 1, next))
+    if (Advance(obstacles, body, start, begin_sec + i * half_sec, half_sec,
+                halvings + 1, next)) {
       is_any_hit = true;
+    }
     start = *next;
   }
   return is_any_hit;
@@ -271,7 +297,8 @@ bool CollisionStepper::AdvanceCarefully(const BasePhysicsBody& body,
       cur, body.GetMassInv(), body.GetInertiaInv(),
       {body.GetRestitution(), body.GetFriction()}, dt_sec, &contacts, next);
   AddTouches(cur, *next, contacts);
-  if (IsWayFree(cur, *next, dt_sec)) {
+  const bool is_squeezed = IsSqueezed(cur, *next, dt_sec);
+  if (!is_squeezed && IsWayFree(cur, *next, dt_sec)) {
     if (is_hit) RememberStand(cur, *next, contacts);
     return is_hit;
   }
@@ -283,17 +310,20 @@ bool CollisionStepper::AdvanceCarefully(const BasePhysicsBody& body,
   if (SolveContacts(start, body.GetMassInv(), 1e-9f * body.GetInertiaInv(),
                     ContactSurface(), dt_sec, &contacts, &moved)) {
     next->twist.linear = moved.twist.linear;
+    AddTouches(cur, *next, contacts);
   } else {
     moved.pose.position =
         cur.pose.position + moved.twist.linear * static_cast<float>(dt_sec);
   }
   moved.pose.orientation = cur.pose.orientation;
   next->pose = moved.pose;
-  if (!IsWayFree(cur, moved, dt_sec)) {
-    // There is no room for it at all
+  if (is_squeezed || IsSqueezed(cur, moved, dt_sec) ||
+      !IsWayFree(cur, moved, dt_sec)) {
+    // There is no room for it at all, and nobody can tell how hard that is
     next->pose = cur.pose;
     next->twist.linear.setZero();
     next->twist.angular.setZero();
+    for (Touch& touch : touches_) touch.push = touch.turn = Vector3d::Zero();
   }
   return true;
 }
@@ -349,13 +379,12 @@ bool CollisionStepper::UpdateNeighbors(const Obstacles& obstacles,
   return is_anything_new;
 }
 
-void CollisionStepper::FindClose(const Obstacles& obstacles,
-                                 const BasePhysicsBody& body,
-                                 const Kinematics& cur, const Kinematics& next,
-                                 TimeSec dt_sec) {
+CollisionStepper::Limits CollisionStepper::FindLimits(
+    const BasePhysicsBody& body, const Kinematics& cur, const Kinematics& next,
+    TimeSec dt_sec, double fastest) const {
   const Vector3d position = cur.pose.position.cast<double>();
 
-  // Obstacles never add energy. So no point of the vehicle can move farther
+  // Obstacles that stand never add energy. So no point of it can move farther
   // than if all of it went into the speed and all of it into the spin too.
   // At the start too: whoever brakes hard gets further than its last speed
   // tells
@@ -365,36 +394,103 @@ void CollisionStepper::FindClose(const Obstacles& obstacles,
            0.5 * spin.dot(body.GetInertia() * spin);
   };
   const double energy = std::max(get_energy(cur), get_energy(next));
-  const double max_speed = std::sqrt(2.0 * energy * body.GetMassInv());
-  const double max_spin = std::sqrt(2.0 * energy * body.GetInertiaInv().norm());
-  range_ = dt_sec * (max_speed + max_spin * reach_ + kMaxRecoverySpeed);
+  Limits limits;
+  limits.speed = std::sqrt(2.0 * energy * body.GetMassInv());
+  limits.spin = std::sqrt(2.0 * energy * body.GetInertiaInv().norm());
+  // What moves does. Whoever bounces off gets away from it as fast as it came,
+  // or turns, if it was hit far from its centre of gravity.
+  limits.speed += 2.0 * fastest;
+  limits.spin +=
+      fastest * std::sqrt(body.GetMass() * body.GetInertiaInv().norm());
+  limits.range =
+      dt_sec * (limits.speed + limits.spin * reach_ + kMaxRecoverySpeed);
   // Another vehicle that runs into it also moves it at once
   const double way = (next.pose.position.cast<double>() - position).norm();
-  range_ = std::max(range_, way + dt_sec * kMaxRecoverySpeed);
+  limits.range = std::max(limits.range, way + dt_sec * kMaxRecoverySpeed);
   // Far from the origin its position is rounded, and skins are thicker by that
-  range_ += std::ldexp(position.cwiseAbs().maxCoeff(), -21);
+  limits.range += std::ldexp(position.cwiseAbs().maxCoeff(), -21);
+  return limits;
+}
+
+bool CollisionStepper::IsSqueezed(const Kinematics& cur, const Kinematics& next,
+                                  TimeSec dt_sec) const {
+  if (moving_neighbors_.empty()) return false;
+  const double way =
+      (next.pose.position - cur.pose.position).cast<double>().norm();
+  return way > limits_.range || next.twist.linear.norm() > limits_.speed ||
+         next.twist.angular.norm() > limits_.spin;
+}
+
+double CollisionStepper::PlaceMoving(const Vector3d& position,
+                                     TimeSec begin_sec, TimeSec dt_sec) {
+  moving_neighbors_.clear();
+  motions_.assign(1, Motion());
+  double fastest = 0.0;
+  for (const MovingObstacle& obstacle : moving_) {
+    const Eigen::Affine3d start = obstacle.GetPlace(begin_sec / step_sec_);
+    const Eigen::Affine3d end =
+        obstacle.GetPlace((begin_sec + dt_sec) / step_sec_);
+    Motion motion;
+    motion.way = end * start.inverse();
+    motion.velocity = (motion.way * position - position) / dt_sec;
+    const Eigen::AngleAxisd turn(motion.way.linear());
+    motion.spin = turn.axis() * turn.angle() / dt_sec;
+    motion.range = (end.translation() - start.translation()).norm() +
+                   turn.angle() * obstacle.reach;
+    fastest = std::max(fastest, motion.range / dt_sec);
+    for (const ConvexShape& shape : obstacle.shapes) {
+      ConvexShape placed;
+      MoveShape(shape, start.linear(), start.translation(), &placed);
+      moving_neighbors_.push_back(
+          {ObstaclePiece(obstacle.number, false, std::move(placed)),
+           Separation()});
+      moving_neighbors_.back().separation.normal.setZero();
+      moving_neighbors_.back().motion = motions_.size();
+    }
+    motions_.push_back(motion);
+  }
+  return fastest;
+}
+
+void CollisionStepper::FindClose(const Obstacles& obstacles,
+                                 const BasePhysicsBody& body,
+                                 const Kinematics& cur, const Kinematics& next,
+                                 TimeSec begin_sec, TimeSec dt_sec) {
+  const Vector3d position = cur.pose.position.cast<double>();
+  position_at_start_ = position;
+  part_sec_ = dt_sec;
+
+  const double fastest = PlaceMoving(position, begin_sec, dt_sec);
+  limits_ = FindLimits(body, cur, next, dt_sec, fastest);
 
   close_.clear();
   owners_.clear();
-  UpdateNeighbors(obstacles, position, range_);
-  const double radius = reach_ + range_ + kSkin;
+  UpdateNeighbors(obstacles, position, limits_.range);
   around_.setEmpty();
-  for (Neighbor& neighbor : neighbors_) {
+  std::vector<Neighbor*> candidates;
+  candidates.reserve(neighbors_.size() + moving_neighbors_.size());
+  for (Neighbor& neighbor : neighbors_) candidates.push_back(&neighbor);
+  for (Neighbor& neighbor : moving_neighbors_) candidates.push_back(&neighbor);
+  for (Neighbor* candidate : candidates) {
+    Neighbor& neighbor = *candidate;
     const ObstaclePiece& piece = neighbor.piece;
+    const double way_to_it = motions_[neighbor.motion].range;
+    const double radius = reach_ + limits_.range + kSkin + way_to_it;
     if (piece.box.squaredExteriorDistance(position) > radius * radius) continue;
     if (around_.isEmpty()) {
       MoveShape(shape_, GetRotation(cur.pose), position, &shape_at_start_);
-      const Vector3d way = Vector3d::Constant(range_ + kSkin);
+      const Vector3d way = Vector3d::Constant(limits_.range + kSkin);
       const AlignedBox3d box = shape_at_start_.GetBox();
       around_ = AlignedBox3d(box.min() - way, box.max() + way);
     }
-    if (!around_.intersects(piece.box)) continue;
+    if (around_.squaredExteriorDistance(piece.box) > way_to_it * way_to_it)
+      continue;
 
     // The direction of the last step often shows already that it is far away
     const ConvexShape& obstacle = piece.GetShape();
     Separation& separation = neighbor.separation;
     const double radii = shape_.radius + obstacle.radius;
-    const double close = radii + kSkin + range_;
+    const double close = radii + kSkin + limits_.range + way_to_it;
     if (shape_at_start_.FindLowest(separation.normal) -
             obstacle.FindHighest(separation.normal) >
         close) {
@@ -484,9 +580,9 @@ void CollisionStepper::FindWaysOut() {
                close_.end());
 }
 
-ContactFinder CollisionStepper::MakeFinder(const Kinematics& cur,
-                                           const Kinematics& next,
-                                           TimeSec dt_sec) const {
+std::vector<ContactFinder> CollisionStepper::MakeFinders(const Kinematics& cur,
+                                                         const Kinematics& next,
+                                                         TimeSec dt_sec) const {
   const Vector3d center = cur.pose.position.cast<double>();
   Eigen::Affine3d motion;
   motion.linear() = GetRotation(next.pose) * GetRotation(cur.pose).transpose();
@@ -495,8 +591,20 @@ ContactFinder CollisionStepper::MakeFinder(const Kinematics& cur,
   const Vector3d speed = cur.twist.linear.cast<double>();
   const Vector3d spin =
       GetRotation(cur.pose) * cur.twist.angular.cast<double>();
-  return ContactFinder(shape_at_start_, motion, center, speed, spin, range_,
-                       dt_sec, steps_out_ > 0);
+  std::vector<ContactFinder> finders;
+  finders.reserve(motions_.size());
+  for (const Motion& other : motions_) {
+    finders.emplace_back(shape_at_start_, other.way.inverse() * motion, center,
+                         speed - other.velocity, spin - other.spin,
+                         limits_.range + other.range, dt_sec, steps_out_ > 0);
+  }
+  return finders;
+}
+
+Vector3d CollisionStepper::GetVelocity(const Motion& motion,
+                                       const Vector3d& arm) const {
+  const Vector3d place = position_at_start_ + arm;
+  return (motion.way * place - place) / part_sec_;
 }
 
 bool CollisionStepper::IsInTheWay(const Neighbor& neighbor,
@@ -508,7 +616,7 @@ bool CollisionStepper::IsInTheWay(const Neighbor& neighbor,
   // through a wall of the mesh there. Other meshes must hold it at their edges,
   // or something that pushes it would push it into them.
   constexpr double kSlow = 0.025;  // m in a step
-  if (sides.size() == 2 && range_ < kSlow &&
+  if (sides.size() == 2 && limits_.range < kSlow &&
       std::abs(sides[0].normal.dot(normal)) < 1.0 - 1e-6 &&
       std::any_of(
           close_.begin(), close_.end(),
@@ -539,14 +647,14 @@ bool CollisionStepper::IsInTheWay(const Neighbor& neighbor,
 
 bool CollisionStepper::IsWayFree(const Kinematics& cur, const Kinematics& next,
                                  TimeSec dt_sec) const {
-  const ContactFinder finder = MakeFinder(cur, next, dt_sec);
+  const std::vector<ContactFinder> finders = MakeFinders(cur, next, dt_sec);
   return std::none_of(close_.begin(), close_.end(),
                       [&](const Neighbor* neighbor) {
                         ContactFinder::Hit hit;
                         return neighbor->is_apart &&
-                               finder.FindHit(neighbor->piece.GetShape(),
-                                              neighbor->separation, true,
-                                              &hit) &&
+                               finders[neighbor->motion].FindHit(
+                                   neighbor->piece.GetShape(),
+                                   neighbor->separation, true, &hit) &&
                                IsInTheWay(*neighbor, hit.normal);
                       });
 }
@@ -558,18 +666,19 @@ bool CollisionStepper::AddContacts(const Kinematics& cur,
     Neighbor* neighbor;
     ContactFinder::Hit hit;
   };
-  const ContactFinder finder = MakeFinder(cur, next, dt_sec);
+  const std::vector<ContactFinder> finders = MakeFinders(cur, next, dt_sec);
   std::vector<NeighborHit> hits;
   double earliest = 2.0;
   Vector3d normal = Vector3d::Zero();
   const size_t count_before = contacts->size();
-  AddWaysOut(cur.pose.position.cast<double>(), finder, contacts);
+  AddWaysOut(cur.pose.position.cast<double>(), finders, contacts);
   bool is_any_resting = contacts->size() > count_before;
   for (Neighbor* neighbor : close_) {
     ContactFinder::Hit hit;
     if (!neighbor->is_apart ||
-        !finder.FindHit(neighbor->piece.GetShape(), neighbor->separation,
-                        neighbor->has_contacts, &hit) ||
+        !finders[neighbor->motion].FindHit(neighbor->piece.GetShape(),
+                                           neighbor->separation,
+                                           neighbor->has_contacts, &hit) ||
         !IsInTheWay(*neighbor, hit.normal)) {
       continue;
     }
@@ -594,7 +703,8 @@ bool CollisionStepper::AddContacts(const Kinematics& cur,
       continue;
     }
     found.clear();
-    finder.AddContacts(candidate.neighbor->piece.GetShape(), hit, &found);
+    finders[candidate.neighbor->motion].AddContacts(
+        candidate.neighbor->piece.GetShape(), hit, &found);
     if (candidate.neighbor->has_contacts) {
       // Those that are there already do not help
       found.erase(
@@ -621,6 +731,7 @@ void CollisionStepper::Take(const std::vector<Contact>& found,
   for (Contact contact : found) {
     // Whoever was put into something stops there before it is moved out
     if (!was_touching_) contact.gap = std::max(contact.gap, 0.0);
+    contact.velocity = GetVelocity(motions_[neighbor->motion], contact.arm);
     contacts->push_back(contact);
     owners_.push_back(neighbor->piece.obstacle);
   }
@@ -648,11 +759,12 @@ bool CollisionStepper::IsFreeBelow(double depth) const {
 }
 
 void CollisionStepper::AddWaysOut(const Vector3d& position,
-                                  const ContactFinder& finder,
+                                  const std::vector<ContactFinder>& finders,
                                   std::vector<Contact>* contacts) {
   for (Neighbor* neighbor : close_) {
     if (neighbor->has_contacts) continue;
     const ConvexShape& obstacle = neighbor->piece.GetShape();
+    const ContactFinder& finder = finders[neighbor->motion];
     std::vector<Contact> way;
     if (neighbor->is_apart) {
       // Round shapes can be in each other although their middles are apart
@@ -703,6 +815,7 @@ std::vector<Contact> CollisionStepper::FindSimpleContacts(
       contact.normal = normal;
       contact.level = level;
       contact.gap = normal.dot(place) - level - kSkin;
+      contact.velocity = GetVelocity(motions_[neighbor->motion], contact.arm);
       contacts.push_back(contact);
       owners_.push_back(neighbor->piece.obstacle);
     }
@@ -721,16 +834,21 @@ void CollisionStepper::AddTouches(const Kinematics& cur, const Kinematics& next,
     if (impulse <= kImpulseless) continue;
     // There is always some air between both, so this is on the obstacle
     Vector3d place = position + turn * contact.arm;
-    place += (contact.level - contact.normal.dot(place)) * contact.normal;
-    const Touch touch{owners_[i], place, contact.normal, impulse};
-    const auto known = std::find_if(
+    const double level =
+        contact.level + part_sec_ * contact.velocity.dot(contact.normal);
+    place += (level - contact.normal.dot(place)) * contact.normal;
+    auto touch = std::find_if(
         touches_.begin(), touches_.end(),
-        [&](const Touch& other) { return other.obstacle == touch.obstacle; });
-    if (known == touches_.end()) {
-      touches_.push_back(touch);
-    } else if (known->impulse < impulse) {
-      *known = touch;
+        [&](const Touch& known) { return known.obstacle == owners_[i]; });
+    if (touch == touches_.end())
+      touch = touches_.insert(touch, {owners_[i], place, contact.normal, 0.0});
+    if (touch->impulse < impulse) {
+      touch->place = place;
+      touch->normal = contact.normal;
+      touch->impulse = impulse;
     }
+    touch->push += contact.impulse;
+    touch->turn += contact.arm.cross(contact.impulse);
   }
 }
 

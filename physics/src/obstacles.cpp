@@ -20,6 +20,7 @@ using Eigen::Vector3d;
 
 constexpr double kHuge = 50.0;     // m
 constexpr double kFarthest = 1e9;  // m, nobody needs anything there
+constexpr double kNowhere = 1e12;  // m
 constexpr size_t kFew = 32;        // obstacles that need no tree
 
 AlignedBox3d MoveBox(const AlignedBox3d& box, const Eigen::Affine3d& place) {
@@ -267,8 +268,69 @@ int Obstacles::Insert(const Obstacle& obstacle) {
   return next_number_++;
 }
 
+Eigen::Affine3d MovingObstacle::GetPlace(double part) const {
+  if (part <= 0.0) return start;
+  if (part >= 1.0) return end;
+  Eigen::Affine3d place;
+  place.linear() = Eigen::Quaterniond(start.linear())
+                       .slerp(part, Eigen::Quaterniond(end.linear()))
+                       .toRotationMatrix();
+  place.translation() =
+      (1.0 - part) * start.translation() + part * end.translation();
+  return place;
+}
+
+int Obstacles::AddMoving(const std::string& name,
+                         std::vector<ConvexShape> shapes) {
+  MovingObstacle obstacle;
+  for (const ConvexShape& shape : shapes) {
+    if (shape.points.empty() || !AreFinite(shape.points)) return -1;
+    for (const Vector3d& point : shape.points)
+      obstacle.reach = std::max(obstacle.reach, point.norm() + shape.radius);
+  }
+  if (shapes.empty()) return -1;
+
+  std::lock_guard<std::mutex> lock(mutex_);
+  obstacle.number = next_number_++;
+  obstacle.name = name;
+  obstacle.shapes = std::move(shapes);
+  obstacle.start.translation().setConstant(kNowhere);
+  obstacle.end = obstacle.start;
+  moving_.emplace(obstacle.number, std::move(obstacle));
+  return next_number_ - 1;
+}
+
+bool Obstacles::SetMotion(int obstacle, const Eigen::Affine3d& start,
+                          const Eigen::Affine3d& end) {
+  for (const auto* place : {&start, &end}) {
+    if (!place->matrix().allFinite() || !IsRotation(place->linear()))
+      return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  const auto found = moving_.find(obstacle);
+  if (found == moving_.end()) return false;
+  found->second.start = start;
+  found->second.end = end;
+  return true;
+}
+
+std::vector<MovingObstacle> Obstacles::FindMoving(
+    const AlignedBox3d& region) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  std::vector<MovingObstacle> found;
+  for (const auto& [number, obstacle] : moving_) {
+    AlignedBox3d box(obstacle.start.translation());
+    box.extend(obstacle.end.translation());
+    box.min().array() -= obstacle.reach;
+    box.max().array() += obstacle.reach;
+    if (region.intersects(box)) found.push_back(obstacle);
+  }
+  return found;
+}
+
 void Obstacles::Remove(int obstacle) {
   std::lock_guard<std::mutex> lock(mutex_);
+  if (moving_.erase(obstacle) > 0) return;
   const auto found = obstacles_.find(obstacle);
   if (found == obstacles_.end()) return;
   const int mesh = found->second.mesh;
@@ -284,16 +346,19 @@ void Obstacles::Clear() {
   obstacles_.clear();
   outside_.clear();
   meshes_.clear();
+  moving_.clear();
   ++version_;
 }
 
 bool Obstacles::IsEmpty() const {
   std::lock_guard<std::mutex> lock(mutex_);
-  return obstacles_.empty();
+  return obstacles_.empty() && moving_.empty();
 }
 
 std::string Obstacles::GetName(int obstacle) const {
   std::lock_guard<std::mutex> lock(mutex_);
+  const auto moving = moving_.find(obstacle);
+  if (moving != moving_.end()) return moving->second.name;
   const auto found = obstacles_.find(obstacle);
   return found == obstacles_.end() ? "" : found->second.name;
 }

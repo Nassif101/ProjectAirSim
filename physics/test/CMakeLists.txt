@@ -32,6 +32,7 @@ add_executable(
     gtest_world_obstacles.cpp
     gtest_matlab_physics.cpp
     gtest_matlab_shutdown.cpp
+    gtest_moving_obstacles.cpp
     gtest_jsbsim_physics.cpp
     gtest_jsbsim_ground_callback.cpp
     ${CMAKE_SOURCE_DIR}/samples/projectairsim_runtime/ground_collision_host.cpp

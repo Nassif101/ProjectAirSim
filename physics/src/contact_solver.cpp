@@ -499,7 +499,11 @@ bool SolveContacts(const Kinematics& cur, float mass_inv,
       limits.push_back(hold);
     }
   }
-  if (!in_the_way && deep.empty()) return false;
+  if (!in_the_way && deep.empty()) {
+    // It only bounces when it gets there, so nothing has pushed it yet
+    for (Contact& contact : *contacts) contact.impulse.setZero();
+    return false;
+  }
   const auto get_fastest = [&](const Motion& motion) {
     return scale.Linear(motion).norm() + reach * scale.Angular(motion).norm();
   };

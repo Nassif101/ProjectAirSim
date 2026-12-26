@@ -67,6 +67,20 @@ struct Ground {
   Eigen::Vector3d normal;  // out of the obstacle
 };
 
+// An obstacle that goes its own way, and nothing can hold it up
+struct MovingObstacle {
+  // Where it is after a part of the step, from 0 to 1. The place at the end
+  // cannot be turned by much, seen from the start.
+  Eigen::Affine3d GetPlace(double part) const;
+
+  int number = -1;
+  std::string name;
+  std::vector<ConvexShape> shapes;  // seen from its place
+  double reach = 0.0;               // from there to its farthest point
+  Eigen::Affine3d start = Eigen::Affine3d::Identity();  // of the step
+  Eigen::Affine3d end = Eigen::Affine3d::Identity();
+};
+
 // Everything in the world that vehicles can hit. The program that shows the
 // world tells what there is. It may do so from another thread at any time.
 class Obstacles {
@@ -92,6 +106,19 @@ class Obstacles {
   // Puts an obstacle somewhere else. It keeps its number. Returns false if it
   // cannot be there and leaves it where it is.
   bool Move(int obstacle, const Eigen::Affine3d& place);
+
+  // Adds an obstacle that moves in every step. It is nowhere before SetMotion()
+  // is called. Its shapes are seen from its place. Returns its number, which no
+  // other obstacle has, or -1.
+  int AddMoving(const std::string& name, std::vector<ConvexShape> shapes);
+
+  // Where it is at the start and at the end of the next step
+  bool SetMotion(int obstacle, const Eigen::Affine3d& start,
+                 const Eigen::Affine3d& end);
+
+  // Those that get into the region during the step
+  std::vector<MovingObstacle> FindMoving(
+      const Eigen::AlignedBox3d& region) const;
 
   // A mesh goes together with the last obstacle that is made of it
   void Remove(int obstacle);
@@ -155,6 +182,7 @@ class Obstacles {
   mutable std::mutex mutex_;  // for everything below
   std::map<int, Obstacle> obstacles_;
   std::map<int, Mesh> meshes_;
+  std::map<int, MovingObstacle> moving_;
   int next_number_ = 0;
   std::atomic<int> version_{0};
 

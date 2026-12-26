@@ -33,12 +33,20 @@ class CollisionStepper {
     int obstacle;            // its number
     Eigen::Vector3d place;   // on its surface, where it pushed the hardest
     Eigen::Vector3d normal;  // out of the obstacle
-    double impulse;          // N s
+    double impulse;          // N s, there
+    // All that the vehicle got from this obstacle in the step, in N s and,
+    // around its centre of gravity, in N m s
+    Eigen::Vector3d push = Eigen::Vector3d::Zero();
+    Eigen::Vector3d turn = Eigen::Vector3d::Zero();
   };
 
   // The shape of the vehicle, seen from its centre of gravity
   void SetShape(const ConvexShape& shape);
   bool HasShape() const { return !shape_.points.empty(); }
+
+  // If the vehicle is one of the moving obstacles for the others, this is its
+  // number, so that it does not run into itself
+  void SetOwnNumber(int number) { own_number_ = number; }
 
   // `next` is where the vehicle gets from `cur` without obstacles. Returns
   // false and leaves it as it is if nothing is in the way.
@@ -60,14 +68,25 @@ class CollisionStepper {
   const std::vector<int>& GetContactOwners() const { return owners_; }
 
  private:
+  // How an obstacle moves in the current part of a step
+  struct Motion {
+    // Takes its points from the start to the end
+    Eigen::Affine3d way = Eigen::Affine3d::Identity();
+    // Of it where the vehicle's centre of gravity is
+    Eigen::Vector3d velocity = Eigen::Vector3d::Zero();
+    Eigen::Vector3d spin = Eigen::Vector3d::Zero();
+    double range = 0.0;  // the farthest that one of its points gets
+  };
+
   struct Neighbor {
-    ObstaclePiece piece;
+    ObstaclePiece piece;    // at the start of the step
     Separation separation;  // from the vehicle at the start of the step
     bool is_apart = false;
     bool has_contacts = false;
     // How the vehicle gets out if it is not apart. If this is zero it may leave
     // in any direction.
     Eigen::Vector3d way_out = Eigen::Vector3d::Zero();
+    size_t motion = 0;  // its place in the list of motions
   };
 
   // Where the vehicle stood still in the last step, and what held it there
@@ -87,9 +106,10 @@ class CollisionStepper {
   void RememberStand(const Kinematics& cur, const Kinematics& next,
                      const std::vector<Contact>& contacts);
 
+  // One part of the step, which begins after `begin_sec`
   bool Advance(const Obstacles& obstacles, const BasePhysicsBody& body,
-               const Kinematics& cur, TimeSec dt_sec, int halvings,
-               Kinematics* next);
+               const Kinematics& cur, TimeSec begin_sec, TimeSec dt_sec,
+               int halvings, Kinematics* next);
 
   // The last way out if even the smallest parts of a step do not work
   bool AdvanceCarefully(const BasePhysicsBody& body, const Kinematics& cur,
@@ -101,12 +121,41 @@ class CollisionStepper {
   bool UpdateNeighbors(const Obstacles& obstacles,
                        const Eigen::Vector3d& position, double range);
 
+  // What the vehicle can't exceed in a part of a step, whatever it hits
+  struct Limits {
+    double speed;  // m/s, of its centre of gravity
+    double spin;   // rad/s
+    double range;  // m, that one of its points can get
+  };
+
+  // `fastest` is the speed of the fastest obstacle
+  Limits FindLimits(const BasePhysicsBody& body, const Kinematics& cur,
+                    const Kinematics& next, TimeSec dt_sec,
+                    double fastest) const;
+
+  // Would it have to be faster than that to get out of the way of all that
+  // moves? Something else is in the way then.
+  bool IsSqueezed(const Kinematics& cur, const Kinematics& next,
+                  TimeSec dt_sec) const;
+
+  // Puts the moving obstacles to where they are in this part of the step.
+  // Returns the speed of the fastest one.
+  double PlaceMoving(const Eigen::Vector3d& position, TimeSec begin_sec,
+                     TimeSec dt_sec);
+
   // Finds the neighbors that the vehicle could reach in this step
   void FindClose(const Obstacles& obstacles, const BasePhysicsBody& body,
-                 const Kinematics& cur, const Kinematics& next, TimeSec dt_sec);
+                 const Kinematics& cur, const Kinematics& next,
+                 TimeSec begin_sec, TimeSec dt_sec);
 
-  ContactFinder MakeFinder(const Kinematics& cur, const Kinematics& next,
-                           TimeSec dt_sec) const;
+  // Makes one for each of the motions, which sees the vehicle from there
+  std::vector<ContactFinder> MakeFinders(const Kinematics& cur,
+                                         const Kinematics& next,
+                                         TimeSec dt_sec) const;
+
+  // How fast an obstacle moves there, seen from the vehicle's centre of gravity
+  Eigen::Vector3d GetVelocity(const Motion& motion,
+                              const Eigen::Vector3d& arm) const;
 
   // Adds the contacts of what the vehicle touches first if it moves like this.
   // Returns false if nothing is in its way.
@@ -117,7 +166,8 @@ class CollisionStepper {
   void FindWaysOut();
 
   // Adds the contacts that move it there
-  void AddWaysOut(const Eigen::Vector3d& position, const ContactFinder& finder,
+  void AddWaysOut(const Eigen::Vector3d& position,
+                  const std::vector<ContactFinder>& finders,
                   std::vector<Contact>* contacts);
 
   // Is there nothing else in the way if the vehicle is moved down?
@@ -152,10 +202,18 @@ class CollisionStepper {
   Eigen::AlignedBox3d region_;
   int version_ = 0;
 
-  // Of the current step
+  int own_number_ = -1;
+  std::vector<MovingObstacle> moving_;      // that may get near in this step
+  std::vector<Neighbor> moving_neighbors_;  // what these are made of
+  std::vector<Motion> motions_;  // first of all that stands, then of each
+  TimeSec step_sec_ = 0.0f;      // the whole step
+
+  // Of the current part of a step
+  Eigen::Vector3d position_at_start_;
+  TimeSec part_sec_ = 0.0f;
   ConvexShape shape_at_start_;
   Eigen::AlignedBox3d around_;    // the vehicle, and where it can get
-  double range_ = 0.0;            // that a point of the vehicle can move
+  Limits limits_;
   std::vector<Neighbor*> close_;  // that the vehicle could reach
   std::vector<WayOut> ways_out_;  // of what it is in, the deepest first
   std::vector<int> owners_;       // to which obstacle a contact belongs
