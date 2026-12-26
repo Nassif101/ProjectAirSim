@@ -723,6 +723,7 @@ class AirplaneAmongObstacles : public ::testing::Test {
       config["jsbsim-engine-path"] = model + "/Engines";
       config["jsbsim-systems-path"] = model + "/Systems";
     }
+    config["jsbsim-dt"] = jsbsim_dt_;
     if (!has_friction_) config["links"][0]["collision"].erase("friction");
     config["links"][0]["inertial"]["inertia"]["geometry"]["box"]["size"] =
         body_box_;
@@ -770,6 +771,7 @@ class AirplaneAmongObstacles : public ::testing::Test {
     return points;
   }
 
+  double jsbsim_dt_ = 0.01;   // s, longer than a step of the simulator
   bool has_friction_ = true;  // does the configuration tell it?
   std::string body_box_ = "0.180 0.110 0.040";
   projectairsim::Obstacles obstacles_;
@@ -826,6 +828,24 @@ TEST_F(AirplaneAmongObstacles, StaysInFrontOfAWallWhenItTipsOver) {
     tipped += up.z() > -0.5f;
   }
   EXPECT_GT(tipped, 3);
+}
+
+// The wall ends behind its wing. When the airplane gets up, no part of its tail
+// may become solid that is in the wall by then.
+TEST_F(AirplaneAmongObstacles, StaysInFrontOfAWallWhenItGetsUpAgain) {
+  AddGround(0);
+  AddBox("Wall", {-3, 0.4, -60}, {-0.5, 0.6, 0});
+  Load("Rascal110-JSBSim", "terrain", {0, 0, -40}, {0, 2, 0}, 1.4f);
+  auto start = robot_->GetKinematics();
+  start.twist.angular = Vector3(-6, 0, 0);
+  robot_->UpdateKinematics(start);
+  for (int i = 0; i < 300; ++i) {
+    Step();
+    const auto pose = robot_->GetKinematics().pose;
+    const Vector3 tail =
+        pose.position + pose.orientation * Vector3(-0.82f, 0, 0);
+    if (tail.x() < -0.5f) ASSERT_LT(tail.y(), 0.4f) << i;
+  }
 }
 
 // Wherever the scene has its origin, and also without collisions
@@ -1052,6 +1072,46 @@ TEST_F(AirplaneAmongObstacles, StandsOnARoof) {
   EXPECT_LT(Velocity().norm(), 0.05f);
 }
 
+// All wheels are in the ground a little, even those above its centre of gravity
+TEST_F(AirplaneAmongObstacles, LandsWithAllWheelsOnASteepSlope) {
+  const float slope = 30.0f * static_cast<float>(M_PI) / 180.0f;
+  const Vector3 up(-std::sin(slope), 0, -std::cos(slope));
+  std::vector<Vector3d> corners;
+  for (float x : {-900.0f, 900.0f})
+    for (float y : {-900.0f, 900.0f})
+      for (float depth : {0.0f, 10.0f})
+        corners.push_back(
+            (Vector3(x * std::cos(slope), y, -x * std::sin(slope)) - depth * up)
+                .cast<double>());
+  obstacles_.Add("Slope", corners);
+  Load("c310", "terrain", 1.2f * up, {0, 0, 0}, 0, true, slope);
+  for (int i = 0; i < 1000; ++i) {
+    Step();
+    for (const Vector3& point : GetContactPoints(true))
+      ASSERT_GT(point.dot(up), -0.3f) << i;
+  }
+}
+
+// Its tail wheel is higher than the others, but the bridge is higher than that
+TEST_F(AirplaneAmongObstacles, FliesBelowABridge) {
+  AddGround(0);
+  AddBox("Bridge", {2, -300, -30.1}, {8, 300, -30});
+  Load("J3Cub", "terrain", {0, 0, -29.1f}, {40, 0, 0});
+  while (Position().x() < 10.0f) {
+    Step();
+    ASSERT_LT(std::abs(Velocity().z()), 3.0f) << Position().transpose();
+  }
+  EXPECT_TRUE(robot_->DrainStepEvents().empty());
+}
+
+// Whoever has switched off its collisions still wants it to stand
+TEST_F(AirplaneAmongObstacles, StandsOnWhatAreNoWheels) {
+  AddGround(0);
+  Load("quadrotor_x", "terrain", {0, 0, -1}, {0, 0, 0}, 0.0f, false);
+  Fly(3);
+  EXPECT_NEAR(Position().z(), -0.32f, 0.05f);
+}
+
 // It lies lower than the origin of the scene. There is nothing in the gaps
 // between its slabs, and nothing beyond its end.
 TEST_F(AirplaneAmongObstacles, RollsOverTheJointsOfALowRunway) {
@@ -1131,6 +1191,14 @@ TEST_F(AirplaneAmongObstacles, ComesToRestOnItsBack) {
     Fly(30);
     EXPECT_TRUE(Velocity().isZero(0.0f)) << Velocity().norm();
   }
+}
+
+TEST_F(AirplaneAmongObstacles, ComesToRestIfJSBSimTakesShorterSteps) {
+  AddGround(0);
+  jsbsim_dt_ = 0.001;
+  Load("Rascal110-JSBSim", "constant", {0, 0, -1}, {2, 0, 0}, 3.1f, true, 0.2f);
+  Fly(60);
+  EXPECT_TRUE(Velocity().isZero(0.0f)) << Velocity().norm();
 }
 
 // Only the ground touches it, and that cannot make it hop

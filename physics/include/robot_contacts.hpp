@@ -47,6 +47,9 @@ class RobotContacts {
   bool Step(const BasePhysicsBody& body, const Kinematics& cur, TimeSec dt_sec,
             Kinematics* next);
 
+  // Did it touch an obstacle in the last step?
+  bool IsTouching() const { return !stepper_.GetTouches().empty(); }
+
   // To be called when somebody else has moved the robot
   void Forget() {
     stepper_.Forget();

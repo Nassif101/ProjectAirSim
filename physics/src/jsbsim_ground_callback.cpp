@@ -97,12 +97,13 @@ double JSBSimTerrainGroundCallback::GetAGLevel(
 }
 
 JSBSimObstacleGroundCallback::JSBSimObstacleGroundCallback(
-    const Obstacles* obstacles, const GeoPoint& home, double deepest_wheel)
+    const Obstacles* obstacles, const GeoPoint& home,
+    const JSBSim::FGPropagate* airplane)
     : JSBSim::FGDefaultGroundCallback(kWgs84SemiMajorFt, kWgs84SemiMinorFt),
       obstacles_(obstacles),
       geodetic_converter_(std::make_unique<GeodeticConverter>(
           home.latitude, home.longitude, home.altitude)),
-      deepest_wheel_(deepest_wheel) {}
+      airplane_(airplane) {}
 
 double JSBSimObstacleGroundCallback::GetAGLevel(
     double t, const JSBSim::FGLocation& location, JSBSim::FGLocation& contact,
@@ -118,13 +119,14 @@ double JSBSimObstacleGroundCallback::GetAGLevel(
                                     &ned.y(), &ned.z());
 
   Ground ground;
-  const bool has_ground = obstacles_->FindGround(
-      ned - Eigen::Vector3d(0.0, 0.0, deepest_wheel_), &ground);
+  const double above = GetStartAbove(location);
+  const bool has_ground =
+      obstacles_->FindGround(ned - Eigen::Vector3d(0.0, 0.0, above), &ground);
   // Where nothing is below, the ground is far away. The height of home would
   // throw an airplane into the air that is lower than that, for example in the
   // gap between two parts of a floor.
   constexpr double kFarBelow = 1000.0;  // m
-  const double height = has_ground ? ground.depth - deepest_wheel_ : kFarBelow;
+  const double height = has_ground ? ground.depth - above : kFarBelow;
 
   auto* mutable_this = const_cast<JSBSimObstacleGroundCallback*>(this);
   mutable_this->SetTerrainElevation((altitude - height) *
@@ -137,6 +139,20 @@ double JSBSimObstacleGroundCallback::GetAGLevel(
                                                         ground.normal.z());
   }
   return level;
+}
+
+double JSBSimObstacleGroundCallback::GetStartAbove(
+    const JSBSim::FGLocation& wheel) const {
+  constexpr int kDown = JSBSim::FGJSBBase::eZ;
+  const JSBSim::FGColumnVector3& centre = airplane_->GetLocation();
+  const JSBSim::FGColumnVector3& place = wheel;
+  const JSBSim::FGColumnVector3 arm = place - centre;
+  // The height of the centre of gravity, or of where the leg of the wheel
+  // begins. On a steep slope that can be higher.
+  const double centre_above = (airplane_->GetTec2l() * arm)(kDown);
+  const double leg_above =
+      (airplane_->GetTec2b() * arm)(kDown)*airplane_->GetTb2l()(kDown, kDown);
+  return std::max({centre_above, leg_above, 0.0}) * MathUtils::feets_to_meters;
 }
 
 JSBSimUprightGroundCallback::JSBSimUprightGroundCallback(
