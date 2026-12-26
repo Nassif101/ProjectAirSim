@@ -197,14 +197,14 @@ TEST(MavLinkApi, SendsNoMoreThanPx4CanStore) {
 }
 
 // Whoever works on PX4 starts it again and again while the scene stays loaded.
-TEST(MavLinkApi, ServesAPx4ThatWasStartedAgain) {
+void ExpectReadingsAfterEveryStart(const char* settings) {
   auto clock = std::make_shared<ManualClock>();
   projectairsim::SimClock::Get(clock);
   auto robot = projectairsim::Scene::MakePathTestRobot(
       "{}", "quadrotor-x", 0.055f, 1, 0, 0,
       R"([{"id": "IMU", "type": "imu", "enabled": true,
            "parent-link": "body"}])",
-      FakePx4::kSettings);
+      settings);
   RobotFrames frames(robot);
   robot.BeginUpdate();
   projectairsim::MavLinkApi api(robot, &frames);
@@ -231,6 +231,21 @@ TEST(MavLinkApi, ServesAPx4ThatWasStartedAgain) {
   }
   api.EndUpdate();
   robot.EndUpdate();
+}
+
+TEST(MavLinkApi, ServesAPx4ThatWasStartedAgain) {
+  ExpectReadingsAfterEveryStart(FakePx4::kSettings);
+}
+
+// The simulator is still busy with its connection for the gimbal then, because
+// somebody else has that port.
+TEST(MavLinkApi, ServesTheNextPx4AfterOneThatEndedSoon) {
+  const auto other =
+      MavLinkConnection::connectLocalUdp("other", "127.0.0.1", 14595);
+  ExpectReadingsAfterEveryStart(R"({"use-serial": false, "use-tcp": true,
+      "tcp-port": 14598, "control-port-local": 14597, "gimbal-port": 14595,
+      "parameters": {"MNT_MODE_IN": 4}})");
+  other->close();
 }
 
 // A heading of 0 means north and 90 degrees means east.

@@ -28,6 +28,7 @@ MavLinkApi::MavLinkApi(const Robot& robot, TransformTree* ptransformtree)
 
 MavLinkApi::~MavLinkApi() {
   // TODO: revisit for reload-scene / RL training
+  stopping_ = true;
   CloseAllConnections();
   if (this->connect_thread_.joinable()) {
     this->connect_thread_.join();
@@ -1104,14 +1105,23 @@ void MavLinkApi::OpenAllConnections() {
 void MavLinkApi::CloseAllConnections() { Disconnect(); }
 
 void MavLinkApi::Connect() {
-  if (!connecting_) {
+  {
+    // If PX4 has ended before everything was connected, the thread is still
+    // there. It notices that and starts again.
+    std::lock_guard<std::mutex> lock(connection_mutex_);
+    if (connecting_) return;
     connecting_ = true;
-    if (this->connect_thread_.joinable()) {
-      this->connect_thread_.join();
-    }
-    this->connect_thread_ = std::thread(&MavLinkApi::ConnectThread, this);
-    GetLogger().LogTrace(GetControllerName(), "Created connect thread");
   }
+  if (this->connect_thread_.joinable()) {
+    this->connect_thread_.join();
+  }
+  this->connect_thread_ = std::thread(&MavLinkApi::ConnectThread, this);
+  GetLogger().LogTrace(GetControllerName(), "Created connect thread");
+}
+
+bool MavLinkApi::HasLostConnection() {
+  std::lock_guard<std::mutex> lock(connection_mutex_);
+  return connection_ == nullptr || stopping_;
 }
 
 void MavLinkApi::Disconnect() {
@@ -1144,14 +1154,16 @@ void MavLinkApi::Disconnect() {
   }
 
   if (mav_vehicle_ != nullptr) {
-    mav_vehicle_->getConnection()->stopLoggingSendMessage();
+    if (const auto connection = mav_vehicle_->getConnection())
+      connection->stopLoggingSendMessage();
     mav_vehicle_->close();
     mav_vehicle_ = nullptr;
     sim_time_heartbeat_ = false;
   }
 
   if (gimbal_node_ != nullptr) {
-    gimbal_node_->getConnection()->stopLoggingSendMessage();
+    if (const auto connection = gimbal_node_->getConnection())
+      connection->stopLoggingSendMessage();
     gimbal_node_->close();
     gimbal_node_ = nullptr;
   }
@@ -1176,14 +1188,19 @@ void MavLinkApi::Disconnect() {
 
 void MavLinkApi::ConnectThread() {
   GetLogger().LogTrace(GetControllerName(), "ConnectThread is running");
-  AddStatusMessage("Waiting for mavlink vehicle...");
-  CreateMavConnection(connection_info_);
-  if (mav_vehicle_ != nullptr) {
-    // ConnectToLogViewer();
-    ConnectToQGC();
+  while (true) {
+    AddStatusMessage("Waiting for mavlink vehicle...");
+    CreateMavConnection(connection_info_);
+    if (mav_vehicle_ != nullptr) {
+      // ConnectToLogViewer();
+      ConnectToQGC();
+    }
+    std::lock_guard<std::mutex> lock(connection_mutex_);
+    if (connection_ == nullptr && !stopping_) continue;  // PX4 has ended again
+    connecting_ = false;
+    connected_ = true;
+    return;
   }
-  connecting_ = false;
-  connected_ = true;
 }
 
 void MavLinkApi::ResetState() {
@@ -1432,7 +1449,8 @@ void MavLinkApi::CreateMavEthernetConnection(
 
     // if we try and connect the UDP port too quickly it doesn't work, bug in
     // PX4 ?
-    for (int retries = 60; retries >= 0 && connecting_; retries--) {
+    for (int retries = 60; retries >= 0; retries--) {
+      if (HasLostConnection()) return;
       try {
         std::shared_ptr<mavlinkcom::MavLinkConnection> gcsConnection;
         if (remoteIpAddr == "127.0.0.1") {
@@ -1495,7 +1513,8 @@ void MavLinkApi::SetupGimbalConnection(const std::string& remoteIpAddr) {
       1, static_cast<int>(mavlinkcom::MAV_COMPONENT::MAV_COMP_ID_GIMBAL));
   std::shared_ptr<mavlinkcom::MavLinkConnection> gimbalConnection;
   AddStatusMessage("Creating connection for gimbal");
-  for (int retries = 60; retries >= 0 && connecting_; retries--) {
+  for (int retries = 60; retries >= 0; retries--) {
+    if (HasLostConnection()) return;
     try {
       if (remoteIpAddr == "127.0.0.1") {
         AddStatusMessage("Setting up local udp for local gimbal");
@@ -1537,6 +1556,7 @@ void MavLinkApi::SetupGimbalConnection(const std::string& remoteIpAddr) {
       std::this_thread::sleep_for(std::chrono::seconds(1));
     }
   }
+  if (gimbalConnection == nullptr) return;
   gimbalConnection->subscribe(
       [=](std::shared_ptr<mavlinkcom::MavLinkConnection> connection_val,
           const mavlinkcom::MavLinkMessage& msg) {

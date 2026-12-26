@@ -259,6 +259,7 @@ class MavLinkApi : public VTOLFWApiBase {
   void CloseAllConnections();
   void Connect();
   void ConnectThread();
+  bool HasLostConnection();  // while the rest is still being connected
   void Disconnect();
   void ResetState();
   void SetNormalMode();
