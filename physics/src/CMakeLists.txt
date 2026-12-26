@@ -32,6 +32,7 @@ add_library(
     jsbsim_physics.cpp
     jsbsim_ground_callback.cpp
     obstacles.cpp
+    robot_contacts.cpp
 )
 
 set_target_properties(${TARGET_NAME} PROPERTIES
