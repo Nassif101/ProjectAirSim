@@ -104,7 +104,8 @@ Shader "Hidden/SensorPictures" {
       Name "6 SurfaceNormals"
       HLSLPROGRAM
       // Unity has x east, y up, z north. The picture has red north, green east, blue up, as in
-      // the Unreal version. The sky is black.
+      // the Unreal version. The sky is black. URP only knows the front of a surface that is
+      // drawn from both sides, so from behind the direction is the opposite.
       float4 Frag(float4 position : SV_POSITION) : SV_Target {
         if (Planar(position) == 0) return float4(0, 0, 0, 1);
         return float4(normalize(Source(position).xyz).zxy * 0.5 + 0.5, 1);

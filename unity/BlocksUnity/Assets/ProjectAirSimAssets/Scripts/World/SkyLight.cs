@@ -2,7 +2,6 @@
 
 // MIT License. All rights reserved.
 
-using System.Linq;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -36,9 +35,10 @@ namespace UnityProjectAirSim.World
         /// </summary>
         public static void Apply()
         {
-            var sun = Object.FindObjectsByType<Light>()
-                .FirstOrDefault(light => light.type == LightType.Directional);
-            if (sun == null) return;
+            var sun = RenderSettings.sun;  // Unity finds it if nobody has set it
+            if (sun == null || !sun.isActiveAndEnabled) return;
+            // Unity takes the brightest light. The new brightness must not make that another one.
+            RenderSettings.sun = sun;
 
             var toSun = -sun.transform.forward;
             var height = Mathf.Max(toSun.y, 0.01f);  // sine of the angle above the horizon; TODO night
@@ -49,7 +49,10 @@ namespace UnityProjectAirSim.World
 
             // On level ground something that reflects 95 % is just not too bright
             var exposure = 1 / (0.95f * groundLight);
-            sun.intensity = exposure * sunLight / Brightness(sun.color.linear);
+            var colour = sun.color.linear;
+            if (sun.useColorTemperature)
+                colour *= Mathf.CorrelatedColorTemperatureToRGB(sun.colorTemperature);
+            sun.intensity = exposure * sunLight / Brightness(colour);
             ApplySky(toSun, exposure * skyLight, exposure * GroundReflectance * groundLight);
         }
 
@@ -70,8 +73,10 @@ namespace UnityProjectAirSim.World
             for (int face = 0; face < 6; ++face) pixels[face] = new Color[CubeSize * CubeSize];
             ForAllDirections((face, pixel, direction, solidAngle) =>
             {
+                // Only close to the horizon is there so much air that the sky turns white
+                var blue = 1 - Mathf.Exp(-4.5f * direction.y);
                 var light = direction.y > 0
-                    ? Color.Lerp(HorizonColour, ZenithColour, direction.y) *
+                    ? Color.Lerp(HorizonColour, ZenithColour, blue) *
                       (factor * ClearSky(direction, toSun))
                     : Color.white * ground;
                 pixels[face][pixel] = light;

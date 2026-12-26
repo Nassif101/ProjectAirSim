@@ -147,11 +147,14 @@ namespace UnityProjectAirSim.Editor
             Set(pipeline, "m_SoftShadowsSupported", 1);
             Set(pipeline, "m_AdditionalLightShadowsSupported", 1);
             pipeline.useAdaptivePerformance = false;  // would change the images when it is warm
+            // With more, small things far away have no shadow
+            pipeline.shadowDepthBias = 0.4f;
+            pipeline.shadowNormalBias = 0.4f;
             EditorUtility.SetDirty(pipeline);
             return pipeline;
         }
 
-        // Chosen at the start of the app with -screen-quality <name>, the first if not given
+        // UnityScene chooses one at the start of the app. Only name and pipeline may differ.
         private static void SetQualityLevels(params (string name, UniversalRenderPipelineAsset pipeline)[] ours)
         {
             var quality = new SerializedObject(

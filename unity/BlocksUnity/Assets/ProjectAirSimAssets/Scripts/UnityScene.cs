@@ -29,8 +29,30 @@ namespace UnityProjectAirSim
 
         void Awake()
         {
+            ChooseQuality();
             SkyLight.Apply();
             _mainCamera = Camera.main;
+        }
+
+        // Without a window, Unity itself does not follow the switch -screen-quality
+        private static void ChooseQuality()
+        {
+            if (Application.isEditor) return;
+
+            var arguments = Environment.GetCommandLineArgs();
+            var place = Array.IndexOf(arguments, "-screen-quality") + 1;
+            var wanted = place > 0 && place < arguments.Length ? arguments[place] : null;
+            var level = Array.FindIndex(QualitySettings.names, name =>
+                name.Equals(wanted, StringComparison.OrdinalIgnoreCase));
+            if (level < 0 && wanted != null)
+            {
+                Debug.LogWarning($"There is no quality '{wanted}', only " +
+                                 string.Join(", ", QualitySettings.names));
+            }
+
+            // SetQualityLevel() would also count for later starts without the switch
+            QualitySettings.renderPipeline =
+                QualitySettings.GetRenderPipelineAssetAt(Math.Max(level, 0));
         }
 
         // Start is called before the first frame update
