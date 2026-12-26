@@ -33,6 +33,7 @@ class AUnrealScene;
 class FProjectAirSimVehicleSubstepSampler;
 class UUnrealCamera;
 class UChaosWheeledVehicleMovementComponent;
+class USceneCaptureComponent2D;
 
 // A usable default for permissive AWheeledVehiclePawn configurations that
 // leave their wheel slots on the inert ChaosVehicleWheel base class. Custom
@@ -149,11 +150,12 @@ class AUnrealRobot : public AActor {
 
   bool QueueWheeledVehicleControl(int32 Index, float Value);
 
-  void ApplyThrottle(float Value);
+  // Chaos throttle in [-1, 1] plus brake in [0, 1]. A throttle against the
+  // direction of travel brakes; once nearly stopped, a negative throttle
+  // drives in reverse gear.
+  void ApplyChaosThrottleAndBrake(float Throttle, float Brake);
 
   void ApplySteering(float Value);
-
-  void ApplyBrake(float Value);
 
   void TickProjectAirSimVehicle(float DeltaTime);
 
@@ -185,6 +187,7 @@ class AUnrealRobot : public AActor {
   TimeNano KinematicsUpdatedTimeStamp = 0;
 
   bool bHasUnrealPoseUpdated = false;
+  bool bIsMovingRootLink = false;  // hits come from our own sweep
   TimeNano UnrealPoseUpdatedTimeStamp = 0;
 
   TMap<FString, ActuatedFTransform> RobotActuatedTransforms;

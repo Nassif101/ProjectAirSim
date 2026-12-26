@@ -257,6 +257,44 @@ TEST_F(RobotAmongObstacles, TellsWhereItHasTouched) {
   }
 }
 
+// The other one reaches 5 cm into it when the hit is found, so it moves on by
+// that much at once
+TEST_F(RobotAmongObstacles, IsPushedByAnotherVehicleButNotIntoAWall) {
+  world_.GetObstacles().Add("Wall", Box({3, -99, -99}, {3.01, 99, 99}));
+  ASSERT_TRUE(
+      world_.SetRobotBody("Drone1", Box({-0.5, -0.5, -0.1}, {0.5, 0.5, 0.1})));
+  for (float distance : {2.0f, 0.02f}) {
+    for (float push : {20.0f, 0.2f}) {
+      SCOPED_TRACE(testing::Message() << distance << " m, " << push << " m/s");
+      Put({2.5f - distance, 0, -6});
+      Fly(0.003);
+      const auto before = robot_->GetKinematics();
+      const float mass_inv =
+          robot_->GetCollisionBodyState().properties.mass_inv;
+      ASSERT_GT(mass_inv, 0.0f);
+      robot_->SetCollisionImpulse(
+          {{push / mass_inv, 0, 0},
+           {0, 0, 0},
+           {1, 0, 0},
+           before.pose.position + projectairsim::Vector3(0.05f, 0, 0)});
+
+      Fly(0.003);
+      const auto after = robot_->GetKinematics();
+      if (distance > 1.0f) {
+        EXPECT_NEAR(after.twist.linear.x(), push, 1e-3f);
+        EXPECT_NEAR(after.pose.position.x(), 0.55f, 1e-5f);
+      }
+      EXPECT_NEAR(after.GetTotalAccels().linear.x() * 0.003f,
+                  after.twist.linear.x() - before.twist.linear.x(), 1e-3f)
+          << "Its sensors should feel it";
+      for (int i = 0; i < 100; ++i) {
+        ASSERT_LT(robot_->GetKinematics().pose.position.x(), 2.5f) << i;
+        Fly(0.003);
+      }
+    }
+  }
+}
+
 TEST_F(RobotAmongObstacles, TellsWhenNothingTouchesItAnyMore) {
   auto& obstacles = world_.GetObstacles();
   const int box = obstacles.Add("Box", Box({-9, -9, -2}, {9, 9, -1}));

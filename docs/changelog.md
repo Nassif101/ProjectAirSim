@@ -9,9 +9,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Optional `lumen-gi-enabled` / `lumen-reflections-enabled` camera capture settings so RGB captures match the viewport's Lumen GI and reflections by default ([#181](https://github.com/iamaisim/ProjectAirSim/pull/181))
 - Tile-map support classes (`ATileCameraActor`, `ATileHttpServerActor`, `UTileMercatorLibrary`) and documentation for use with QGroundControl custom maps ([#112](https://github.com/iamaisim/ProjectAirSim/pull/112))
 
+- Optional `max-speed` for `unreal-vehicle` actuators: the control signal of a Chaos vehicle's throttle sets a speed, so PX4 rovers brake and steer correctly in go-to and missions
+### Changed
+- Updated the pinned JSBSim dependency from v1.1.12 to v1.3.3
+
 ### Fixed
 - Other robots' weather actors are hidden from each robot's cameras so multi-robot weather no longer stacks in scene captures ([#243](https://github.com/iamaisim/ProjectAirSim/pull/243))
 - Fast Physics vehicles now weigh the sum of all their links instead of only the root link, so configs with massive non-root links (including the sample quadrotors: 1.22 kg, previously simulated as 1.0 kg) need more thrust to hover ([#239](https://github.com/iamaisim/ProjectAirSim/issues/239)).
+- Rotors now report the thrust, torque and power at the local air density, matching the forces they apply, so `rotor-power-discharge-mode` batteries drain slightly slower above sea level.
 
 ## [1.1.0] - 2026-09-24
 

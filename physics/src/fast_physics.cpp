@@ -18,6 +18,7 @@
 #include "core_sim/physics_common_types.hpp"
 #include "core_sim/physics_common_utils.hpp"
 #include "core_sim/transforms/transform_utils.hpp"
+#include "vehicle_collision.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -330,6 +331,8 @@ bool FastPhysicsBody::IsLandingCollision() {
 }
 
 bool FastPhysicsBody::NeedsCollisionResponse(const Kinematics& next_kin) {
+  if (collision_info_.exchanges_momentum) return false;
+
   const bool is_moving_into_collision =
       (collision_info_.normal.dot(next_kin.twist.linear) < 0.0f);
 
@@ -394,6 +397,10 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
 
     // Step 1 - Update physics body's data from robot's latest data
     fp_body->ReadRobotData();
+    fp_body->sim_robot_.SetCollisionBodyProperties(
+        fp_body->GetCollisionBodyProperties());
+    const auto impulse = fp_body->sim_robot_.GetCollisionImpulse();
+    if (impulse) fp_body->is_grounded_ = false;  // knocked off its place
 
     // Step 2 - Calculate kinematics without collisions
     if (fp_body->IsStillGrounded()) {
@@ -411,9 +418,8 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
     next_kin.contact_spin = Vector3::Zero();
 
     // Step 3 - Calculate kinematics with collision response if needed
-    if (fp_body->FindsObstacles()) {
-      fp_body->AvoidObstacles(dt_sec, &next_kin);
-    } else if (fp_body->NeedsCollisionResponse(next_kin)) {
+    if (!fp_body->FindsObstacles() &&
+        fp_body->NeedsCollisionResponse(next_kin)) {
       if (fp_body->IsLandingCollision()) {
         // Calculate the landed position to stick at by offsetting back
         // along the collision normal with an additional kCollisionOffset margin
@@ -442,8 +448,24 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
           (next_kin.accels.linear + cur_kin.accels.linear) * 0.5f;
     }
 
-    // Step 4 - Save new kinematics to body's referenced sim robot
-    if (fp_body->WriteRobotData(next_kin) && fp_body->FindsObstacles())
+    // Step 4 - Add the impulse from a collision with another vehicle
+    if (impulse) {
+      const Twist before = next_kin.twist;
+      ApplyCollisionImpulse(*impulse, fp_body->GetCollisionBodyProperties(),
+                            next_kin);
+      next_kin.contact_accels.linear +=
+          (next_kin.twist.linear - before.linear) / dt_sec;
+      next_kin.contact_accels.angular +=
+          (next_kin.twist.angular - before.angular) / dt_sec;
+    }
+
+    // Step 5 - Stay out of all obstacles, also after such an impulse
+    if (fp_body->FindsObstacles()) fp_body->AvoidObstacles(dt_sec, &next_kin);
+
+    // Step 6 - Save new kinematics to body's referenced sim robot
+    const bool is_written = fp_body->WriteRobotData(next_kin);
+    if (impulse) fp_body->sim_robot_.ClearCollisionImpulse();
+    if (is_written && fp_body->FindsObstacles())
       fp_body->contacts_.Report(next_kin.pose.position, &fp_body->sim_robot_);
   }
 }
@@ -512,8 +534,23 @@ Kinematics FastPhysicsModel::CalcNextKinematicsWithWheels(
   kin.pose.position.y() += dm_per_sec_y * dt_sec;
   kin.pose.position.z() = landed_position.z();
 
-  // Update velocities
-  kin.twist.angular.z() = dradians_yaw / dt_sec;
+  // Update velocities and accelerations in the world frame so that sensors
+  // (GPS velocity, IMU specific force) and autopilots see the planar motion.
+  // The rover stays on the ground, so vertical and tilt rates are zero.
+  const Vector3 prev_linear_vel = kin.twist.linear;
+  const Vector3 prev_angular_vel = kin.twist.angular;
+  kin.twist.linear = Vector3(dm_per_sec_x, dm_per_sec_y, 0.0f);
+  kin.twist.angular = Vector3(0.0f, 0.0f, dt_sec > 0 ? dradians_yaw / dt_sec : 0.0f);
+  if (dt_sec > 0) {
+    kin.accels.linear = (kin.twist.linear - prev_linear_vel) / dt_sec;
+    kin.accels.linear.z() = 0.0f;
+    kin.accels.angular = (kin.twist.angular - prev_angular_vel) / dt_sec;
+    kin.accels.angular.x() = 0.0f;
+    kin.accels.angular.y() = 0.0f;
+  } else {
+    kin.accels.linear = Vector3::Zero();
+    kin.accels.angular = Vector3::Zero();
+  }
 
   return kin;
 }
