@@ -283,6 +283,20 @@ TEST_F(ContactSolver, BouncesOffWhenItIsFast) {
   }
 }
 
+// Friction makes the end of a tilted rod press harder. There is not enough
+// energy to give all of that back, but it still bounces.
+TEST_F(ContactSolver, BouncesAsHighAsItsEnergyAllows) {
+  surface_.friction = surface_.restitution = 1.0f;
+  Place({0, 0, -0.3}, Rotation::Identity(), {0, 0, 3}, Vector::Zero());
+  std::vector<projectairsim::Contact> contacts(1);
+  contacts[0].arm = Vector(0.3, 0, 0.3);
+  contacts[0].normal = normal_;
+  auto next = Free(Vector::Zero());
+  ASSERT_TRUE(Solve(&contacts, &next));
+  EXPECT_LT(SpeedAt(next, contacts[0].arm).z(), -1);
+  EXPECT_LT(Energy(next), 1.00001 * Energy(state_));
+}
+
 TEST_F(ContactSolver, DoesNotHoldABodyThatLeaves) {
   SetSize({0.2, 0.2, 0.05});
   surface_.friction = 1.0f;
@@ -553,6 +567,11 @@ TEST_F(ContactSolver, StopsABodyThatOnlyCreeps) {
   Place({0, 0, -0.05}, Rotation::Identity(), {5e-6, 0, 0}, {0, 0, 0});
   Fly(2 * kStep, Weight());
   EXPECT_EQ(Speed(state_), Vector::Zero());
+
+  // But without friction nothing stops one that slides, even slowly
+  Place({0, 0, -0.05}, Rotation::Identity(), {5e-4, 0, 0}, {0, 0, 0});
+  Fly(2 * kStep, Weight());
+  EXPECT_NEAR(Speed(state_).x(), 5e-4, 1e-8);
 }
 
 TEST_F(ContactSolver, MovesAlongWithAMovingObstacle) {
@@ -635,7 +654,7 @@ TEST_F(ContactSolver, NeverGivesEnergy) {
 TEST_F(ContactSolver, KeepsTheLawOfFriction) {
   for (bool is_crowd : {false, true}) {
     int wrong = 0;
-    for (int i = 0; i < 3000; ++i) {
+    for (int i = 0; i < (is_crowd ? 3000 : 20000); ++i) {
       auto contacts = HitAnything(is_crowd ? 7 + i % 60 : 1 + i % 5);
       surface_.friction = static_cast<float>(0.5 + 0.5 * Any());
       surface_.restitution = 0.0f;
@@ -656,8 +675,8 @@ TEST_F(ContactSolver, KeepsTheLawOfFriction) {
       }
       if (fault > 1e-3) ++wrong;
     }
-    // With other random numbers it is 0 to 3, and 0 to 7 in a crowd
-    EXPECT_LT(wrong, is_crowd ? 15 : 8);
+    // With other random numbers it is 0 to 9, and 0 to 7 in a crowd
+    EXPECT_LT(wrong, is_crowd ? 10 : 14);
   }
 }
 

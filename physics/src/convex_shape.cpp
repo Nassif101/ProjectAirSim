@@ -82,7 +82,9 @@ class Simplex {
     return Keep({{0, 1.0 - t}, {1, t}});
   }
 
-  // From Christer Ericson's "Real-Time Collision Detection", chapter 5.1.5
+  // From Christer Ericson's "Real-Time Collision Detection", chapter 5.1.5. But
+  // the nearest place is never between the first two corners alone: they were
+  // there before the third one, which is nearer to the origin.
   Vector3d FindNearestOnTriangle() {
     const Vector3d &a = corners_[0].place, &b = corners_[1].place,
                    &c = corners_[2].place;
@@ -91,11 +93,6 @@ class Simplex {
     if (d1 <= 0.0 && d2 <= 0.0) return Keep({{0, 1.0}});
     const double d3 = -ab.dot(b), d4 = -ac.dot(b);
     if (d3 >= 0.0 && d4 <= d3) return Keep({{1, 1.0}});
-    const double vc = d1 * d4 - d3 * d2;
-    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
-      const double t = d1 / (d1 - d3);
-      return Keep({{0, 1.0 - t}, {1, t}});
-    }
     const double d5 = -ab.dot(c), d6 = -ac.dot(c);
     if (d6 >= 0.0 && d5 <= d6) return Keep({{2, 1.0}});
     const double vb = d5 * d2 - d1 * d6;
@@ -108,6 +105,7 @@ class Simplex {
       const double t = (d4 - d3) / ((d4 - d3) + (d5 - d6));
       return Keep({{1, 1.0 - t}, {2, t}});
     }
+    const double vc = d1 * d4 - d3 * d2;
     // The corners of something long are far away. Their mean would lose the
     // digits that the direction to something close needs.
     const Vector3d normal = ab.cross(ac);
@@ -132,8 +130,7 @@ class Simplex {
       const Vector3d normal =
           (triangle[1].place - a).cross(triangle[2].place - a);
       const double inwards = normal.dot(corners_[side[3]].place - a);
-      const bool is_flat = inwards * inwards <= 1e-18 * normal.squaredNorm();
-      if (!is_flat && -normal.dot(a) * inwards > 0.0) continue;
+      if (-normal.dot(a) * inwards > 0.0) continue;
       const Vector3d place = triangle.FindNearest();
       if (place.squaredNorm() < least) {
         least = place.squaredNorm();

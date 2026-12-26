@@ -18,6 +18,7 @@
 #include "ground_collision_host.hpp"
 #include "gtest/gtest.h"
 #include "physics_world.hpp"
+#include "robot_contacts.hpp"
 #include "test_data/physics_test_config.hpp"  // defines physics_test_config
 
 namespace projectairsim = microsoft::projectairsim;
@@ -405,6 +406,20 @@ TEST_F(RobotAmongObstacles, HasPropellersWhateverItsShape) {
   }
 }
 
+// What tilts a rotor has no propeller of its own
+TEST_F(RobotAmongObstacles, HasPropellersOnlyAtItsRotors) {
+  const auto before = projectairsim::GetPropellerCorners(*robot_);
+  const std::string actuators = "\"actuators\": [";
+  LoadChanged(actuators, actuators + R"({
+      "name": "Tilt", "type": "tilt", "enabled": true,
+      "parent-link": "Frame", "child-link": "Prop_FL",
+      "tilt-settings": {"target": "Prop_FL_actuator", "angle-min": 0.0,
+                        "angle-max": 1.57, "axis": "0.0 -1.0 0.0",
+                        "smoothing-tc": 0.5}},)");
+  ASSERT_EQ(robot_->GetActuators().size(), 5u);
+  EXPECT_EQ(projectairsim::GetPropellerCorners(*robot_), before);
+}
+
 TEST_F(RobotAmongObstacles, StaysOnTheGroundWhereverItIsPut) {
   world_.GetObstacles().Add("Floor", Box({-99, -99, 0}, {99, 99, 10}));
   ASSERT_TRUE(world_.SetRobotBody("Drone1",
@@ -516,6 +531,26 @@ TEST_F(RobotAmongObstacles, IsLiftedAfterItWasPutBelowTheGround) {
     Fly(4.0);
     EXPECT_NEAR(Height(), 0.051, 5e-4);
   }
+}
+
+// JSBSim looks after the wheels of an airplane, but not after its body
+TEST_F(RobotAmongObstacles, StandsOnThemAsAnAirplaneToo) {
+  simulator_ = projectairsim::Simulator(
+      [](const std::string&, projectairsim::LogLevel, const std::string&) {},
+      projectairsim::LogLevel::kError,
+      std::string(PROJECTAIRSIM_SOURCE_DIR) +
+          "/unreal/Blocks/Plugins/ProjectAirSim");
+  LoadChanged("\"fast-physics\"",
+              "\"jsbsim-physics\", \"jsbsim-model\": \"c310\"");
+  world_.GetObstacles().Add("Roof", Box({-99, -99, -2}, {99, 99, -1}));
+  Put({0, 0, -3.2f});
+  Fly(4.0);
+  EXPECT_NEAR(Height(), 2.0 + 1.02, 0.05) << "Should stand on its wheels";
+
+  ASSERT_TRUE(world_.SetRobotBody("Drone1", Box({-3, -3, -1}, {3, 3, 1.5})));
+  Put({0, 0, -3.7f});
+  Fly(4.0);
+  EXPECT_NEAR(Height(), 2.0 + 1.5, 0.05) << "Should lie on its body";
 }
 
 TEST_F(RobotAmongObstacles, NeedsReportsIfItDoesNotKnowThem) {
