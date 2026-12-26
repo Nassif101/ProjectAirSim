@@ -565,4 +565,10 @@ class ProjectAirSimClient:
 
                     callbacks = self.subs[topic_name]["callbacks"]
                     for callback in callbacks:
-                        callback(topic, msg)
+                        try:
+                            callback(topic, msg)
+                        except Exception:  # must not stop the other topics
+                            utils.projectairsim_log().error(
+                                f"A callback for '{topic_name}' failed.",
+                                exc_info=True,
+                            )

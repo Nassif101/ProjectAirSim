@@ -5,6 +5,8 @@ MIT License.
 Pytest end-end test script for base ProjectAirSim client functionality
 """
 
+import time
+
 import pytest
 
 from projectairsim import ProjectAirSimClient
@@ -28,6 +30,22 @@ class TestClientBase:
         robo.client.connect()
         assert robo.client.state is True
         assert len(robo.client.socket_topics.dialers) > 0
+
+    def test_an_error_in_a_callback_does_not_stop_the_messages(self, robo):
+        received = []
+
+        def fail(_, message):
+            received.append(message)
+            raise ValueError("An error in the program of the user")
+
+        robo.client.get_topic_info()
+        clock = next(topic for topic in robo.client.topics if topic.endswith("/clock"))
+        robo.client.subscribe(clock, fail)
+        end = time.time() + 5
+        while len(received) < 2 and time.time() < end:
+            time.sleep(0.01)
+        robo.client.unsubscribe(clock)
+        assert len(received) >= 2
 
     def test_disconnect(self, robo):
         robo.client.disconnect()
