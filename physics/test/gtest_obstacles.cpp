@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <ctime>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -125,6 +126,22 @@ TEST(BoxTree, CanHaveEqualBoxes) {
       tree.Find(AlignedBox3d(Vector3d(2, 0, 0), Vector3d(3, 1, 1))).empty());
 }
 
+// Vehicles ask it in many steps, and a city has a lot of triangles
+TEST(BoxTree, DoesNotLookAtAllBoxes) {
+  std::vector<AlignedBox3d> boxes;
+  for (int i = 0; i < 400; ++i) {
+    for (int k = 0; k < 400; ++k)
+      boxes.emplace_back(Vector3d(i, k, 0), Vector3d(i + 1, k + 1, 1));
+  }
+  const BoxTree tree(boxes);
+  const std::clock_t start = std::clock();
+  for (int i = 0; i < 2000; ++i) {
+    const Vector3d place(0.17 * i + 0.5, 200.5, 0.5);
+    ASSERT_FALSE(tree.Find(AlignedBox3d(place, place)).empty());
+  }
+  EXPECT_LT(static_cast<double>(std::clock() - start) / CLOCKS_PER_SEC, 0.1);
+}
+
 TEST(Obstacles, FindsWhatIsNear) {
   Obstacles obstacles;
   const int house = obstacles.Add("House", BoxCorners({0, 0, -5}, {9, 9, 0}));
@@ -224,6 +241,7 @@ TEST(Obstacles, PlacesAMeshSeveralTimes) {
   std::vector<int> numbers;
   for (const auto& place : places)
     numbers.push_back(obstacles.Place("Mesh", mesh, place));
+  EXPECT_EQ(obstacles.GetName(numbers[1]), "Mesh");
 
   int count = 0;
   for (int i = 0; i < 100; ++i) {
@@ -450,6 +468,7 @@ TEST(Obstacles, KnowWhatIsTheGround) {
        {Thing{"Field", BoxCorners({-30, -30, 0}, {30, 30, 1}), 0.0, true},
         Thing{"Street", BoxCorners({-500, -4, 0}, {500, 4, 1}), 0.0, false},
         Thing{"Wall", BoxCorners({-200, -0.2, -9}, {200, 0.2, 9}), 0.0, false},
+        Thing{"Sail", {{20, -99, 0}, {20, 99, 0}, {-25, 0, 0}}, 0.0, false},
         Thing{"Power line", {{-100, 0, 0}, {100, 0, 0}}, 0.02, false},
         Thing{"Tower", {{0, 0, -300}, {0, 0, 300}}, 5.0, false},
         Thing{"Dome", {{0, 0, 0}}, 30.0, true},
@@ -498,10 +517,12 @@ TEST(Obstacles, TellsWhatLiesBelow) {
     EXPECT_LT((ground.normal - normal).norm(), 1e-3);
   };
   check({0, 0, -9}, 8.0, up);     // on the table
+  check({-1, -1, -9}, 8.0, up);   // on its corner
   check({0, 0, -0.5}, 0.5, up);   // under it
   check({1.01, 0, -9}, 9.0, up);  // beside it
   check({100, 100, -5000}, 5000, up);
   check({5, 0, -9}, 6.5, up);
+  check({5, 0, -2.2}, 2.2, up);  // inside the ball
   const double half = std::sqrt(0.5);
   check({5.5 - 0.5 * (1 - half), 0, -9}, 7 - 0.5 * half, {half, 0, -half});
   for (double x : {0.5, 1.0, 3.9})
@@ -550,6 +571,15 @@ TEST(Obstacles, RefuseHeightsThatMakeNoSense) {
     EXPECT_TRUE(is_refused([&](HeightField* f) { f->count_x = count; }));
     EXPECT_TRUE(is_refused([&](HeightField* f) { f->count_y = count; }));
   }
+  // One row of heights has no cells
+  EXPECT_TRUE(is_refused([&](HeightField* f) {
+    f->count_x = 1;
+    f->depths.resize(2);
+  }));
+  EXPECT_TRUE(is_refused([&](HeightField* f) {
+    f->count_y = 1;
+    f->depths.resize(3);
+  }));
   // So many that a multiplication would overflow
   EXPECT_TRUE(is_refused([&](HeightField* f) {
     f->count_x = f->count_y = 1 << 16;
@@ -639,6 +669,35 @@ TEST(Obstacles, CanMove) {
                   .GetShape()
                   .FindHighest(Vector3d::UnitY()),
               54, 1e-9);
+}
+
+// Whoever stands on something wants to know whether it is still the same
+TEST(Obstacles, TellWhetherSomethingIsNew) {
+  Obstacles obstacles;
+  const int block =
+      obstacles.Add("Block", BoxCorners({-30, -30, -20}, {30, 30, 20}));
+  const int mesh =
+      obstacles.AddMesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {0, 1, 2});
+  const int sail = obstacles.Place("Sail", mesh, Eigen::Affine3d::Identity());
+  const auto find = [&] {
+    return obstacles.Find({Vector3d(-1, -1, -1), Vector3d(1, 1, 1)});
+  };
+  const auto before = find();
+  ASSERT_EQ(before.size(), 2u);
+  EXPECT_TRUE(before == find());
+
+  EXPECT_TRUE(obstacles.Move(
+      sail, Eigen::Affine3d(Eigen::Translation3d(0.1, 0.0, 0.0))));
+  EXPECT_TRUE(before[0] == find()[0]);
+  EXPECT_FALSE(before[1] == find()[1]);
+
+  // On its side the block is not the ground any more. So it does not lift
+  // whoever is inside, even if everything around still belongs to it.
+  EXPECT_TRUE(before[0].is_ground);
+  EXPECT_TRUE(obstacles.Move(block, Eigen::Affine3d(Eigen::AngleAxisd(
+                                        0.5 * EIGEN_PI, Vector3d::UnitX()))));
+  EXPECT_EQ(before[0].GetShape().points, find()[0].GetShape().points);
+  EXPECT_FALSE(before[0] == find()[0]);
 }
 
 TEST(Obstacles, RefusesToMoveWhatMakesNoSense) {

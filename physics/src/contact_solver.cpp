@@ -198,11 +198,12 @@ bool IsExact(const Motion& change, const Motion& free) {
 // six equations, but which ones depends on where the body presses, sticks and
 // slides. So this assumes what it sees in the guess, solves them, and looks
 // again. It mostly takes 2 or 3 steps. Returns false if it goes back and forth
-// without an end, or if it is careful and cannot get any closer.
+// without an end. If it is careful, it makes a step shorter, up to a limit, that
+// does not bring it closer.
 bool SolveDirectly(const Motion& free, bool is_careful,
                    std::vector<Hold>* holds, Motion* motion) {
   constexpr double kSmallError = 1e-10;
-  constexpr int kMaxTries = 12;
+  constexpr int kMaxTries = 8;
   const int max_steps = is_careful ? 15 : 10;
 
   FindLifts(*motion, holds);
@@ -219,7 +220,6 @@ bool SolveDirectly(const Motion& free, bool is_careful,
       FindLifts(*motion, holds);
       error = FindPushes(free, *motion, holds);
     } while (is_careful && error.norm() > allowed && ++tries < kMaxTries);
-    if (tries == kMaxTries) return false;
     if (IsExact(change, free)) return true;
   }
   return false;
@@ -291,12 +291,8 @@ Motion SolveAllPushes(const Motion& free, double friction,
     }
     double change = (motion - before).norm();
     for (const auto& hold : *holds) {
-      const double lift = friction * hold.Slide(motion).norm();
       const double goes_in = (hold.press - hold.known_press) * hold.give;
-      if (hold.press > 0.0 || hold.known_press > 0.0) {
-        change = std::max({change, std::abs(goes_in) / hold.out.norm(),
-                           std::abs(lift - hold.lift) / hold.out.norm()});
-      }
+      change = std::max(change, std::abs(goes_in) / hold.out.norm());
     }
     if (round > 0 && change < kSmallChange * (1.0 + free.norm())) return motion;
     softness = std::max(kHarder * softness, kHardest);
@@ -305,10 +301,7 @@ Motion SolveAllPushes(const Motion& free, double friction,
   // It is close, but it may still go into an obstacle a little. So press there
   std::vector<Hold> last = *holds;
   forget(&last);
-  for (auto& hold : last) {
-    hold.given = 0.0;
-    hold.Begin(0.0, kGive);
-  }
+  for (auto& hold : last) hold.Begin(0.0, kGive);
   const Motion found = motion;
   SolveWithFixedLifts(found, &last, &motion);
   for (size_t i = 0; i < holds->size(); ++i) (*holds)[i].press += last[i].press;

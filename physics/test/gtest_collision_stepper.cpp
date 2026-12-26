@@ -350,6 +350,15 @@ TEST_F(CollisionStepperTest, LeavesAFreeFlightAsItIs) {
   }
 }
 
+TEST_F(CollisionStepperTest, LetsAVehicleThroughThatHasNoShape) {
+  AddGround();
+  stepper_.SetShape(ConvexShape());
+  Start({0, 0, -0.001}, {0, 0, 1});
+  Step(Vector3d::Zero());
+  EXPECT_FALSE(is_hit_);
+  EXPECT_EQ(now_.pose.position, free_.pose.position);
+}
+
 // A body that spins turns its own axis, even without a torque
 TEST_F(CollisionStepperTest, TellsHowTheNewSpinTurns) {
   AddGround();
@@ -365,6 +374,30 @@ TEST_F(CollisionStepperTest, TellsHowTheNewSpinTurns) {
   ASSERT_TRUE(stepper_.Step(obstacles_, body_, now_, 0.003, &next));
   ASSERT_GT((next.twist.angular - now_.twist.angular).norm(), 5.0f);
   EXPECT_LT((next.accels.angular - accel(next.twist.angular)).norm(), 0.01f);
+}
+
+// The push of the ground goes through the middle of a ball. So it turns as it
+// does in the air, even if its steps are taken in several parts.
+TEST_F(CollisionStepperTest, SpinsOnSmoothGroundAsInTheAir) {
+  AddGround();
+  body_.SetFriction(0.0f);
+  stepper_.SetShape(MakeConvexShape({{0, 0, 0}}, 0.2));
+  body_.SetInertia(Vector3(0.012f, 0.021f, 0.034f).asDiagonal());
+  const Vector3d spin(200, 100, 300);
+  for (double motors : {0.0, 900.0}) {
+    SCOPED_TRACE(motors);
+    turn_ = {0, 0, motors};
+    std::vector<Vector3> spins;
+    for (double height : {0.201, 50.0}) {
+      Start({0, 0, -height}, Vector3d::Zero(), 0, 0, 0, spin);
+      now_.accels.linear.z() = kGravity;
+      now_.accels.angular = (TurnsItself(spin) + turn_).cast<float>();
+      Hurry(0.03);
+      EXPECT_EQ(is_hit_, height < 1.0);
+      spins.push_back(now_.twist.angular);
+    }
+    EXPECT_LT((spins[0] - spins[1]).norm(), 20.0f);
+  }
 }
 
 // The place is on the obstacle, and the vehicle is there after the step and not
@@ -418,6 +451,48 @@ TEST_F(CollisionStepperTest, TellsWhereItIsInSomething) {
   ASSERT_EQ(stepper_.GetTouches().size(), 1u);
   EXPECT_LT((stepper_.GetTouches()[0].place - Vector3d(2, 0, -25)).norm(),
             1e-6);
+}
+
+// It is so deep in a block that this does not push it, but the ground does
+TEST_F(CollisionStepperTest, TellsWhatItIsInWhileItStands) {
+  const int ground = AddGround();
+  const int block = AddBox({-1, -1, -3}, {1, 1, 0});
+  Start({0, 0, -0.101});
+  Hurry(0.5);
+  for (double lift : {0.0, 0.9}) {
+    SCOPED_TRACE(lift);
+    const double needed = (1 - lift) * body_.GetMass() * kGravity * step_sec_;
+    for (int i = 0; i < 5; ++i) {
+      Step({0, 0, -lift * kGravity});
+      ASSERT_TRUE(StandsStill());
+      ASSERT_EQ(stepper_.GetTouches().size(), 2u);
+      for (const auto& touch : stepper_.GetTouches()) {
+        if (touch.obstacle == block) {
+          EXPECT_EQ(touch.impulse, 0.0);
+        } else {
+          EXPECT_EQ(touch.obstacle, ground);
+          EXPECT_GT(touch.impulse, 0.1 * needed);
+          EXPECT_LT(touch.impulse, 1.001 * needed);
+        }
+      }
+    }
+  }
+}
+
+// It has leaned on a wall, and then it only stands beside it
+TEST_F(CollisionStepperTest, TellsNothingAboutAWallThatDoesNotPush) {
+  const int ground = AddGround();
+  AddBox({0.26, -1, -1}, {1, 1, 0});
+  Start({0, 0, -0.101});
+  Hurry(1.0, {0.8 * kGravity, 0, 0});
+  ASSERT_TRUE(StandsStill());
+  EXPECT_EQ(stepper_.GetTouches().size(), 2u);
+  for (int i = 0; i < 5; ++i) {
+    Step(Vector3d::Zero());
+    EXPECT_TRUE(StandsStill());
+    ASSERT_EQ(stepper_.GetTouches().size(), 1u);
+    EXPECT_EQ(stepper_.GetTouches()[0].obstacle, ground);
+  }
 }
 
 // Whatever it hits, an accelerometer and a gyroscope feel all that changes its
@@ -478,6 +553,40 @@ TEST_F(CollisionStepperTest, StopsAtAWallAndFliesAway) {
       Fly(1.0, {-5, 0, -kGravity});
       EXPECT_LT(Place().x(), before.x() - 1.0) << "Should fly away";
     }
+  }
+}
+
+// It only looks for new obstacles when it leaves the region that it knows. This
+// wall is just outside of that.
+TEST_F(CollisionStepperTest, KeepsItsDistanceToAWallThatWasFarAway) {
+  shape_ = MakeConvexShape({{0, 0, 0}}, 0.2);
+  step_sec_ = 0.001;
+  for (double place = 0.45; place < 0.456; place += 1e-4) {
+    SCOPED_TRACE(place);
+    obstacles_.Clear();
+    solids_.clear();
+    stepper_.SetShape(shape_);
+    AddBox({place, -1, -1}, {place + 1, 1, 1});
+    Start({0, 0, 0}, {0.5, 0, 0});
+    Hurry(0.48, {0, 0, -kGravity});
+    Fly(0.04, {0, 0, -kGravity});
+    EXPECT_GT(least_room_, 0.95 * kSkin);
+  }
+}
+
+// Much of its mass is outside of its shape. So it turns with more energy than
+// its shape tells, and one end moves twice as fast as its middle.
+TEST_F(CollisionStepperTest, HitsAWallWithItsFasterEnd) {
+  SetVehicle({0.01, 0.01, 0.3}, 0.1);
+  body_.SetInertia(Matrix3x3::Identity() * 0.1f);
+  for (double place = 0.02; place < 0.1; place += 0.002) {
+    SCOPED_TRACE(place);
+    obstacles_.Clear();
+    solids_.clear();
+    AddBox({place, -3, -3}, {place + 0.002, 3, 3});
+    Start({0, 0, 0}, {10, 0, 0}, 0, 0, 0, {0, 33, 0});
+    Fly(0.03, {0, 0, -kGravity});
+    ExpectNothingWasEntered();
   }
 }
 
@@ -639,6 +748,19 @@ TEST_F(CollisionStepperTest, StandsStillAtAnyHeightOfTheSkin) {
   }
 }
 
+// Somebody has put it exactly on the ground
+TEST_F(CollisionStepperTest, IsLiftedToTheUsualHeight) {
+  AddGround();
+  for (double gap : {0.0, 1e-5, 5e-5, 9e-5}) {
+    SCOPED_TRACE(gap);
+    Start({0, 0, -0.1 - gap});
+    stepper_.Forget();
+    Hurry(0.5);
+    EXPECT_TRUE(StandsStill());
+    EXPECT_NEAR(Room(), kSkin, 4e-4);
+  }
+}
+
 // Whoever stands on tips and ridges has to feel them in every step
 TEST_F(CollisionStepperTest, StandsStillOnTipsAndRidges) {
   const auto add_ridge = [this](double x, double y, double depth, double half) {
@@ -769,22 +891,53 @@ TEST_F(CollisionStepperTest, StandsUntilSomethingChanges) {
   }
 }
 
-// The motors push a bit differently in each step. A search for all contacts of
-// so many small triangles each time would take up half of the step
-TEST_F(CollisionStepperTest, StandsOnSmallTrianglesWhileItsMotorsRun) {
-  AddField(100, [](int i, int k) {
-    return Vector3d(0.02 * i - 1, 0.02 * k - 1, 0);
-  });
-  Start({0.013, 0.027, -0.102}, Vector3d::Zero(), 0.0, 0.0, 0.3);
-  Hurry(0.5);
-  ASSERT_TRUE(StandsStill());
-  double used = 0.0;
-  for (int i = 0; i < 1000; ++i) {
-    turn_ = Vector3d(25 * std::sin(1.3 * i), 25 * std::cos(1.9 * i), 0);
-    used += Hurry(step_sec_, {std::sin(1.7 * i), std::cos(2.3 * i),
-                              -2.0 + 2.0 * std::sin(3.1 * i)});
+TEST_F(CollisionStepperTest, StandsWhileSomethingMovesBesideIt) {
+  AddGround();
+  const int car = AddBox({-1, -1, -1}, {0, 1, -0.02});
+  Start({0, 0, -0.101});
+  for (int i = 0; i < 100; ++i) {
+    const Eigen::Translation3d place(-0.2515 - 1e-5 * i, 0, 0);
+    ASSERT_TRUE(obstacles_.Move(car, Eigen::Affine3d(place)));
+    Step(Vector3d::Zero());
+    if (i > 50) EXPECT_TRUE(StandsStill()) << i;
   }
-  EXPECT_LT(used, 0.15) << "1000 steps";
+}
+
+// The motors push a bit differently in each step. A search for all contacts of
+// so many small triangles each time would take longer than the step. So it must
+// remember what holds it, also if it leans on a wall.
+TEST_F(CollisionStepperTest, StandsOnSmallTrianglesWhileItsMotorsRun) {
+  for (bool is_wall : {false, true}) {
+    SCOPED_TRACE(is_wall);
+    obstacles_.Clear();
+    turn_.setZero();
+    AddField(is_wall ? 40 : 100, [&](int i, int k) {
+      const double first = is_wall ? -0.4 : -1.0;
+      return Vector3d(0.02 * i + first, 0.02 * k + first, 0);
+    });
+    if (is_wall) {
+      AddField(40, [](int i, int k) {
+        return Vector3d(0.27, 0.02 * i - 0.4, 0.02 - 0.02 * k);
+      });
+    }
+    const Vector3d wind((is_wall ? 0.8 : 0.0) * kGravity, 0, 0);
+    if (is_wall) {
+      Start({0.0185, 0.007, -0.1015});
+    } else {
+      Start({0.013, 0.027, -0.102}, Vector3d::Zero(), 0.0, 0.0, 0.3);
+    }
+    Hurry(is_wall ? 0.1 : 0.5, wind);
+    ASSERT_TRUE(StandsStill());
+    const double most = is_wall ? 45.0 : 25.0;
+    double used = 0.0;
+    for (int i = 0; i < 1000; ++i) {
+      turn_ = most * Vector3d(std::sin(1.3 * i), std::cos(1.9 * i), 0);
+      const Vector3d push(std::sin(1.7 * i), std::cos(2.3 * i),
+                          -2.0 + 2.0 * std::sin(3.1 * i));
+      used += Hurry(step_sec_, wind + push);
+    }
+    EXPECT_LT(used, 0.15) << "1000 steps";
+  }
 }
 
 // A robot tells everybody when it begins to touch something and when it leaves
@@ -1214,12 +1367,16 @@ TEST_F(CollisionStepperTest, NeverHangsInTheAir) {
     for (int step = 0; step < 700 && hangs < 5; ++step) {
       const Pose before = now_.pose;
       Fly(step_sec_);
+      if ((now_.twist.linear - free_.twist.linear).norm() > 0.1f)
+        EXPECT_FALSE(stepper_.GetTouches().empty()) << "Should tell who did it";
       const bool moves =
           now_.pose.position != before.position ||
           now_.pose.orientation.coeffs() != before.orientation.coeffs();
       hangs = moves || StandsStill() ? 0 : hangs + 1;
     }
     EXPECT_LT(hangs, 5) << "Hangs at a height of " << -Place().z();
+    EXPECT_NEAR(Speed().y(), velocity.y(), 1e-3)
+        << "The ground and the wall are smooth";
     ExpectNothingWasEntered();
     // It hits something in many steps one after the other, and each time
     // gravity does not slow it down until the end of the step
@@ -1341,6 +1498,34 @@ TEST_F(CollisionStepperTest, GetsOutOfAWallThatStandsOnTheGround) {
   Fly(1.0);
   EXPECT_TRUE(StandsStill());
   EXPECT_NEAR(Place().z(), -0.056, 5e-4);
+}
+
+// The ground lifts everybody through what is above him. But this one is only in
+// the wall.
+TEST_F(CollisionStepperTest, IsHeldByACeilingWhileItGetsOutOfAWall) {
+  AddGround();
+  AddBox({0, -3, -3}, {1, 3, 0});
+  AddBox({-3, -3, -0.2055}, {0, 3, -0.2035});
+  for (double depth : {0.01, 0.03, 0.045}) {
+    SCOPED_TRACE(depth);
+    Start({-0.25 + depth, 0, -0.102});
+    stepper_.Forget();
+    Hurry(0.5, {0, 0, -5 * kGravity});
+    EXPECT_LT(Place().x(), -0.25);
+    EXPECT_GT(Place().z(), -0.104);
+  }
+}
+
+TEST_F(CollisionStepperTest, IsPushedDownOutOfACeiling) {
+  AddBox({-2, -2, -3}, {2, 2, -2});
+  for (double depth : {0.005, 0.02, 0.045}) {
+    SCOPED_TRACE(depth);
+    Start({0, 0, -1.9 - depth});
+    stepper_.Forget();
+    Hurry(1.0, {0, 0, -kGravity});
+    EXPECT_GT(Room(), 1e-4);
+    EXPECT_LT(Place().z(), -1.8);
+  }
 }
 
 // It is squeezed between both, but nothing pulls it up through the ceiling
@@ -1684,6 +1869,27 @@ TEST_F(CollisionStepperTest, IsNotPushedIntoTheEdgeOfAMesh) {
   }
 }
 
+// It is a little in the floor. The edges of that mesh do not hold it then, but
+// its walls do.
+TEST_F(CollisionStepperTest, StopsAtAWallOfTheMeshThatItIsIn) {
+  const std::vector<Vector3d> corners = {{-2, -2, 0}, {0, -2, 0},  {0, 2, 0},
+                                         {-2, 2, 0},  {0, -2, -2}, {0, 2, -2}};
+  obstacles_.Place(
+      "Room", obstacles_.AddMesh(corners, {0, 1, 2, 0, 2, 3, 1, 4, 5, 1, 5, 2}),
+      Eigen::Affine3d::Identity());
+  for (double speed : {0.2, 1.0}) {
+    for (double depth : {0.01, 0.03}) {
+      SCOPED_TRACE(testing::Message() << speed << " m/s, " << depth << " m");
+      Start({-0.255, 0.1, -0.1 + depth}, {speed, 0, 0});
+      stepper_.Forget();
+      for (int i = 0; i < 100; ++i) {
+        Step({3, 0, 0});
+        ASSERT_LT(BoxAroundIt().max().x(), 0.0) << i;
+      }
+    }
+  }
+}
+
 // A pad jumps under one side of a drone that falls and turns
 TEST_F(CollisionStepperTest, StaysOverTheGroundBesideAPadThatLiftsIt) {
   AddHeights(41, 0.1, [](double, double) { return 0.0; });
@@ -1857,7 +2063,8 @@ TEST_F(CollisionStepperTest, IsSqueezedAgainstAWallByACar) {
   }
 }
 
-// It would take forever to find what stops it
+// It would take forever to find what stops it. Its numbers can explode before
+// the step or in it.
 TEST_F(CollisionStepperTest, LetsAVehicleGoWhoseNumbersHaveExploded) {
   AddGround();
   const double nothing = std::numeric_limits<double>::quiet_NaN();
@@ -1869,10 +2076,16 @@ TEST_F(CollisionStepperTest, LetsAVehicleGoWhoseNumbersHaveExploded) {
       SCOPED_TRACE(speed.transpose());
       SCOPED_TRACE(spin.transpose());
       Start({0, 0, -0.11}, speed, 0, 0, 0, spin);
-      Kinematics next = now_;
-      next.pose.position.z() = 0.1f;
-      EXPECT_FALSE(stepper_.Step(obstacles_, body_, now_, 0.003, &next));
-      EXPECT_EQ(next.pose.position.z(), 0.1f);
+      const Twist exploded = now_.twist;
+      for (int when = 0; when < 3; ++when) {
+        SCOPED_TRACE(when);
+        Kinematics next = now_;
+        next.pose.position.z() = 0.1f;
+        next.twist = when == 0 ? Twist::Zero() : exploded;
+        now_.twist = when == 1 ? Twist::Zero() : exploded;
+        EXPECT_FALSE(stepper_.Step(obstacles_, body_, now_, 0.003, &next));
+        EXPECT_EQ(next.pose.position.z(), 0.1f);
+      }
     }
   }
 }

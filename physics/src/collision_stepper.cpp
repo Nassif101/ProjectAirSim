@@ -410,19 +410,17 @@ void CollisionStepper::FindClose(const Obstacles& obstacles,
   }
 
   steps_out_ = std::max(steps_out_ - 1, 0);
-  bool is_in_anything = false;
   for (const Neighbor* neighbor : close_) {
     constexpr double kTooClose = 1e-4;  // m, nobody gets there by a landing
     const double radii = shape_.radius + neighbor->piece.GetShape().radius;
-    is_in_anything = is_in_anything || !neighbor->is_apart;
     if (!neighbor->is_apart || neighbor->separation.gap < radii + kTooClose)
       steps_out_ = 50;
   }
-  ways_out_.clear();
-  if (is_in_anything) FindWaysOut();
+  FindWaysOut();
 }
 
 void CollisionStepper::FindWaysOut() {
+  ways_out_.clear();
   std::vector<std::pair<Neighbor*, WayOut>> ways;
   const auto add_way = [&](Neighbor* neighbor, bool is_way_down_free) {
     const ObstaclePiece& piece = neighbor->piece;

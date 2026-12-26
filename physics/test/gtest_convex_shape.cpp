@@ -108,6 +108,19 @@ TEST(ConvexShape, LeavesOutWhatIsInside) {
   const auto box = MakeConvexShape(points);
   EXPECT_EQ(box.points.size(), 8u);
   EXPECT_EQ(box.faces.size(), 6u);
+
+  // The last one is on an edge, but sticks out as much as others for a while
+  points = {{0, 1, 1}, {0, 2, 0}, {2, 0, 0}, {2, 2, 0}, {2, 2, 2}, {1, 2, 0}};
+  EXPECT_EQ(MakeConvexShape(points).points.size(), 5u);
+}
+
+// One corner is a bit away from where it should be
+TEST(ConvexShape, KeepsASideThatIsAlmostFlat) {
+  for (double low : {0.0003, 0.002}) {
+    auto points = BoxCorners({-1, -1, -1}, {1, 1, 1});
+    points.back().z() -= low;
+    EXPECT_EQ(MakeConvexShape(points).faces.size(), low < 0.001 ? 6u : 7u);
+  }
 }
 
 TEST(ConvexShape, CanBeFlatOrThin) {

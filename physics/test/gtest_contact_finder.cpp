@@ -132,6 +132,11 @@ TEST_F(ContactFinderTest, StandsOnItsFourCorners) {
     sum += contact.arm;
   }
   EXPECT_NEAR(sum.head<2>().norm(), 0.0, kExact);
+
+  // Gravity alone does not bring anybody down that much in a step
+  Put({0, 0, -0.051}, {0, 0, 1e-3});
+  EXPECT_TRUE(Find(MakeBox({-5, -5, 0}, {5, 5, 1})));
+  EXPECT_FALSE(hit_.is_resting);
 }
 
 TEST_F(ContactFinderTest, KnowsWhatIsTooFarAway) {
@@ -146,6 +151,10 @@ TEST_F(ContactFinderTest, KnowsWhatIsTooFarAway) {
   EXPECT_NEAR(hit_.time, 0.449 / 0.6, kExact);
   ExpectNormals({0, 0, -1});
   EXPECT_NEAR(FindLeastGap(), 0.449, kExact);
+  // It comes into the skin, but not through it
+  Put({0, 0, -0.0515}, {0, 0, 6e-4});
+  EXPECT_TRUE(Find(ground));
+  EXPECT_NEAR(hit_.time, 0.5 / 0.6, 1e-5);
 }
 
 // Whoever is held by contacts may come into the skin, but not through it
@@ -170,6 +179,34 @@ TEST_F(ContactFinderTest, StandsWithAPartOverAnEdge) {
   }
   EXPECT_NEAR(low, -0.2, 1e-3);
   EXPECT_NEAR(high, 0.05, 1e-3);  // the edge holds it, not its own corners
+
+  // Its back gets over the side in the next step, but not in this one
+  Put({0, 0, -0.051}, {0.06, 0, 1e-4});
+  EXPECT_TRUE(Find(MakeBox({-0.1, -5, 0}, {5, 5, 1})));
+  ASSERT_GE(contacts_.size(), 4u);
+  for (const auto& contact : contacts_) EXPECT_GT(contact.arm.x(), -0.161);
+}
+
+// One of its corners passes the corner of a table and never is over it
+TEST_F(ContactFinderTest, StandsOnlyOnWhatIsBelowIt) {
+  Put({-0.17, 0.18, -0.052}, {-0.05, 0.05, 0.01});
+  EXPECT_TRUE(Find(MakeBox({-5, -5, 0}, {0, 0, 1})));
+  ASSERT_GE(contacts_.size(), 3u);
+  ExpectNormals({0, 0, -1});
+  for (const auto& contact : contacts_) EXPECT_LT(contact.arm.x(), 0.181);
+}
+
+// It stands on its front edge, right over the joint of two tiles
+TEST_F(ContactFinderTest, StandsOnBothSidesOfAJoint) {
+  PutTilted(Vector3d(0, 0, -0.001) - Tilted({0.2, 0, 0.05}, -0.1), -0.1);
+  Go(center_, {0, 0, 1e-4});
+  for (double x : {-5.0, 0.0}) {
+    SCOPED_TRACE(x);
+    EXPECT_TRUE(Find(MakeBox({x, -5, 0}, {x + 5.0, 5, 1})));
+    EXPECT_TRUE(hit_.is_resting);
+    EXPECT_NEAR(hit_.time, 0.0, 1e-5);
+    ExpectNormals({0, 0, -1});
+  }
 }
 
 TEST_F(ContactFinderTest, StandsOnSomethingSmaller) {
@@ -375,6 +412,24 @@ TEST_F(ContactFinderTest, LeavesALittleRoomWhereItIsVeryClose) {
   }
   Put({0, 0, -0.05 - 1e-6}, {0, 0, 1e-7});
   EXPECT_TRUE(Find(ground, true)) << "It is as close as anybody may get";
+  Put({0, 0, -0.05 - 5e-7}, {1e-4, 0, 0});
+  EXPECT_FALSE(Find(ground, true)) << "Even here it can slide";
+}
+
+// Its front edge is this close to a ridge that runs ahead
+TEST_F(ContactFinderTest, KnowsThePlaceHoweverCloseItIs) {
+  std::vector<Vector3d> roof;
+  for (double x : {2.0, 4.0}) {
+    roof.emplace_back(x, 0, 0);
+    roof.emplace_back(x, -1, 1);
+    roof.emplace_back(x, 1, 1);
+  }
+  const Vector3d place(3, 0, -1.5e-9);
+  PutTilted(place - Tilted({0.2, 0, 0.05}, -0.1), -0.1);
+  Go(center_, {0, 0, 1e-6});
+  EXPECT_TRUE(Find(MakeConvexShape(roof)));
+  ASSERT_EQ(contacts_.size(), 1u);
+  EXPECT_LT((contacts_[0].arm - (place - center_)).norm(), 1e-6);
 }
 
 // The direction to the edge of a side can be so close to that of the side that
@@ -442,6 +497,24 @@ TEST_F(ContactFinderTest, HitsWithTheSideThatComesDown) {
   EXPECT_EQ(corners, 2);
 }
 
+// One end of a beam is higher than the other, but it hits both in this step
+TEST_F(ContactFinderTest, HitsBothEndsOfABeam) {
+  std::vector<Vector3d> beam;
+  for (double y : {-0.1, 0.1}) {
+    const double z = 0.0025 + 0.025 * y;
+    beam.emplace_back(0, y, z);
+    beam.emplace_back(-0.1, y, z + 0.1);
+    beam.emplace_back(0.1, y, z + 0.1);
+  }
+  Put({0, 0, -0.06}, {0, 0, 0.03});
+  EXPECT_TRUE(Find(MakeConvexShape(beam)));
+  ASSERT_EQ(contacts_.size(), 2u);
+  ExpectNormals({0, 0, -1});
+  EXPECT_NEAR(contacts_[0].arm.y() + contacts_[1].arm.y(), 0.0, kExact);
+  EXPECT_NEAR(contacts_[0].gap + contacts_[1].gap, 0.025 - 2 * kEdgeSkin,
+              kExact);
+}
+
 TEST_F(ContactFinderTest, TouchesATriangleFromBothSides) {
   const auto sheet = MakeTriangle({-5, -5, 0}, {5, -5, 0}, {0, 5, 0});
   Put({0, 0, -0.06}, {0, 0, 0.03});
@@ -490,6 +563,12 @@ TEST_F(ContactFinderTest, PushesOutTheShortestWay) {
   ASSERT_EQ(contacts_.size(), 2u);
   ExpectNormals({0, 0, -1});
   EXPECT_NEAR(contacts_[0].gap, -0.011, kExact);
+
+  // Nor does the tip of a steep triangle push it aside
+  FindInside(MakeTriangle({0, 0, 0.04}, {0.5, -1, 0.9}, {0.5, 1, 0.9}));
+  ASSERT_EQ(contacts_.size(), 1u);
+  ExpectNormals({0, 0, -1});
+  EXPECT_NEAR(contacts_[0].gap, -0.011, kExact);
 }
 
 // A floor can be so thin that the way down is shorter. But whoever reaches well
@@ -525,6 +604,25 @@ TEST_F(ContactFinderTest, LiftsWhoeverWasPutIntoAFloor) {
   FindInside(MakeTriangle({0.19, -9, 9}, {0.19, 9, 9}, {0.19, 0, -9}));
   ASSERT_FALSE(contacts_.empty());
   ExpectNormals({-1, 0, 0});
+}
+
+// It looks out at both sides of a ridge
+TEST_F(ContactFinderTest, LiftsToTheSideOfARoofOnWhichItIs) {
+  std::vector<Vector3d> roof;
+  for (double y : {-5.0, 5.0}) {
+    roof.emplace_back(0, y, 0);
+    for (double x : {-6.0, 6.0}) {
+      roof.emplace_back(x, y, 2);
+      roof.emplace_back(x, y, 5);
+    }
+  }
+  for (double x : {-0.1, 0.1}) {
+    SCOPED_TRACE(x);
+    Put({x, 0, 0.04});
+    FindInside(MakeConvexShape(roof));
+    ASSERT_FALSE(contacts_.empty());
+    ExpectNormals(Vector3d(x > 0.0 ? 1 : -1, 0, -3).normalized());
+  }
 }
 
 // Where a triangle ends, the next one of the wall begins
