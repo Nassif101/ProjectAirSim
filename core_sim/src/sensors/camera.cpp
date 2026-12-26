@@ -483,8 +483,8 @@ void Camera::Impl::CreateTopics() {
   image_entries_[ImageType::kDisparityNormalized].Set(
       Topic("disparity_normalized_camera", topic_path_, TopicType::kPublished,
             60, MessageType::kImage),
-      Topic("disparity_normalized_camera", topic_path_, TopicType::kPublished,
-            60, MessageType::kCameraInfo));
+      Topic("disparity_normalized_camera_info", topic_path_,
+            TopicType::kPublished, 60, MessageType::kCameraInfo));
 
   image_entries_[ImageType::kSurfaceNormals].Set(
       Topic("surface_normals_camera", topic_path_, TopicType::kPublished, 60,
