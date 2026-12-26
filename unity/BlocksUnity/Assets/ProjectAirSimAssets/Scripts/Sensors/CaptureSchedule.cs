@@ -148,7 +148,11 @@ namespace UnityProjectAirSim.Sensors
                 }
                 moment = next;
 
-                foreach (var (robot, state) in moment.Robots) robot.Place(state);
+                // A script of the world may have destroyed one of them
+                foreach (var (robot, state) in moment.Robots)
+                {
+                    if (robot != null) robot.Place(state);
+                }
                 foreach (var sensor in moment.Sensors)
                 {
                     try
@@ -165,7 +169,10 @@ namespace UnityProjectAirSim.Sensors
 
             if (moment != null)
             {
-                foreach (var (robot, _) in moment.Robots) robot.Place(robot.GetState());
+                foreach (var (robot, _) in moment.Robots)
+                {
+                    if (robot != null) robot.Place(robot.GetState());
+                }
             }
         }
 

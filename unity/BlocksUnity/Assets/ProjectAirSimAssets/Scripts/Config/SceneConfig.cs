@@ -7,6 +7,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Schema;
 using System;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Text;
 
@@ -126,12 +127,14 @@ namespace UnityProjectAirSim.Config
                 return new InteropVector3(0, 0, 0);
             }
 
-            string[] strNums = value.Trim().Split(' ');
+            // As in the core, there may be any white space between the numbers
+            string[] strNums = value.Split((char[])null,
+                                           StringSplitOptions.RemoveEmptyEntries);
             var vec = new InteropVector3
             {
-                x = float.Parse(strNums[0]),
-                y = float.Parse(strNums[1]),
-                z = float.Parse(strNums[2]),
+                x = float.Parse(strNums[0], CultureInfo.InvariantCulture),
+                y = float.Parse(strNums[1], CultureInfo.InvariantCulture),
+                z = float.Parse(strNums[2], CultureInfo.InvariantCulture),
             };
 
             return vec;

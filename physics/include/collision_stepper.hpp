@@ -137,9 +137,9 @@ class CollisionStepper {
                  TimeSec dt_sec) const;
 
   // Forbids every corner to cross the planes that are between the vehicle and
-  // its neighbors now, or those to which it has to get if it is in something.
-  // This is more than needed but simple.
-  std::vector<Contact> FindSimpleContacts(const Kinematics& cur, double range);
+  // its neighbors now. This is more than needed but simple. What the vehicle is
+  // in does not hold or push it here.
+  std::vector<Contact> FindSimpleContacts(const Kinematics& cur);
 
   void AddTouches(const Kinematics& cur, const Kinematics& next,
                   const std::vector<Contact>& contacts);

@@ -28,12 +28,13 @@ namespace UnityProjectAirSim.Config
             set;
         }
 
+        // As in the core, a robot does not need joints or sensors
         [JsonProperty(PropertyName = "joints")]
         public JointConfig[] Joints
         {
             get;
             set;
-        }
+        } = new JointConfig[0];
 
         [JsonProperty(PropertyName = "sensors",
                       ItemTypeNameHandling = TypeNameHandling.All)]
@@ -41,7 +42,7 @@ namespace UnityProjectAirSim.Config
         {
             get;
             set;
-        }
+        } = new SensorConfig[0];
     }
 
     [JsonObject(MemberSerialization.OptOut)]

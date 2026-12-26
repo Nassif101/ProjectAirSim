@@ -57,9 +57,15 @@ class BasePhysicsBody {
     mass_inv_ = 1.0f / mass;
   }
 
+  // Nothing can turn a body about axes about which it has no inertia. But zeros
+  // in the inverse would be hard to calculate with.
   void SetInertia(const Matrix3x3& inertia) {
     inertia_ = inertia;
     inertia_inv_ = inertia.inverse();
+    if (!inertia_inv_.allFinite()) {
+      inertia_inv_ = inertia.completeOrthogonalDecomposition().pseudoInverse() +
+                     1e-9f * Matrix3x3::Identity();
+    }
   }
 
   void SetKinematics(const Kinematics& kinematics) { kinematics_ = kinematics; }
