@@ -123,10 +123,6 @@ class CollisionStepper {
   // Is there nothing else in the way if the vehicle is moved down?
   bool IsFreeBelow(double depth) const;
 
-  // From now on contacts only stop the vehicle and do not push it out any more.
-  // Returns false if none did.
-  bool StopsToPush(std::vector<Contact>* contacts);
-
   // Adds those that were found for a neighbor
   void Take(const std::vector<Contact>& found, Neighbor* neighbor,
             std::vector<Contact>* contacts);
@@ -168,7 +164,6 @@ class CollisionStepper {
   int solutions_left_ = 0;
   int steps_out_ = 0;  // while it may still be lifted, as it was in something
   bool was_touching_ = false;  // in the step before
-  bool may_push_ = false;      // the vehicle out of what it is too close to
 };
 
 }  // namespace projectairsim

@@ -213,8 +213,6 @@ bool CollisionStepper::Advance(const Obstacles& obstacles,
   if (halvings == kMaxHalvings || solutions_left_ <= 0)
     return AdvanceCarefully(body, cur, dt_sec, next);
 
-  // Whoever was put into something stops there before it is moved out
-  may_push_ = was_touching_;
   const ContactSurface surface{body.GetRestitution(), body.GetFriction()};
   std::vector<Contact> contacts;
   bool is_hit = false;
@@ -227,12 +225,8 @@ bool CollisionStepper::Advance(const Obstacles& obstacles,
       if (is_hit) RememberStand(cur, *next, contacts);
       return is_hit;
     }
-    if (contacts.size() == count_before) {
-      // The contacts are there and it still goes in. Where there is not enough
-      // room for it one of them pushes it into the next, so it only stops
-      // there. Otherwise it turns too much.
-      if (!StopsToPush(&contacts)) break;
-    }
+    // The contacts are there and it still goes in, because it turns too much
+    if (contacts.size() == count_before) break;
     *next = free;
     --solutions_left_;
     is_hit = SolveContacts(cur, body.GetMassInv(), body.GetInertiaInv(),
@@ -504,28 +498,26 @@ bool CollisionStepper::IsInTheWay(const Neighbor& neighbor,
                                   const Vector3d& normal) const {
   const ObstaclePiece& piece = neighbor.piece;
   const auto& sides = piece.GetShape().faces;
-  // To whoever gets out of a mesh, the edges of its other triangles would be
-  // like stones. But whoever is fast could get through a wall of it there.
+  // The edges of a mesh would hold back whoever gets out of another triangle of
+  // it, like stones. But they may carry it, and whoever is fast could get
+  // through a wall of the mesh there.
   constexpr double kSlow = 0.025;  // m in a step
   if (sides.size() == 2 && range_ < kSlow &&
       std::abs(sides[0].normal.dot(normal)) < 1.0 - 1e-6 &&
       std::any_of(
           close_.begin(), close_.end(),
           [&](const Neighbor* other) {
-            return !other->is_apart && other->piece.obstacle == piece.obstacle;
+            return !other->is_apart &&
+                   other->piece.obstacle == piece.obstacle &&
+                   other->way_out.dot(normal) < kFlatEnough;
           })) {
     return false;
   }
   if (piece.is_ground) return true;
 
-  // What it leaves on its way out too must not hold it back, but may carry it
-  bool is_left = false;
-  for (const WayOut& way : ways_out_) {
-    if (!Leaves(piece, way)) continue;
-    if (way.direction.dot(normal) > kFlatEnough) return true;
-    is_left = true;
-  }
-  return !is_left;
+  // What it leaves on its way out too must not hold it back
+  return std::none_of(ways_out_.begin(), ways_out_.end(),
+                      [&](const WayOut& way) { return Leaves(piece, way); });
 }
 
 bool CollisionStepper::IsWayFree(const Kinematics& cur, const Kinematics& next,
@@ -606,21 +598,12 @@ bool CollisionStepper::AddContacts(const Kinematics& cur,
   return true;
 }
 
-bool CollisionStepper::StopsToPush(std::vector<Contact>* contacts) {
-  bool is_any = false;
-  for (Contact& contact : *contacts) {
-    is_any = is_any || contact.gap < 0.0;
-    contact.gap = std::max(contact.gap, 0.0);
-  }
-  may_push_ = false;
-  return is_any;
-}
-
 void CollisionStepper::Take(const std::vector<Contact>& found,
                             Neighbor* neighbor,
                             std::vector<Contact>* contacts) {
   for (Contact contact : found) {
-    if (!may_push_) contact.gap = std::max(contact.gap, 0.0);
+    // Whoever was put into something stops there before it is moved out
+    if (!was_touching_) contact.gap = std::max(contact.gap, 0.0);
     contacts->push_back(contact);
     owners_.push_back(neighbor->piece.obstacle);
   }
@@ -685,10 +668,8 @@ std::vector<Contact> CollisionStepper::FindSimpleContacts(const Kinematics& cur,
   owners_.clear();
   for (const Neighbor* neighbor : close_) {
     const ConvexShape& obstacle = neighbor->piece.GetShape();
-    const Vector3d& normal =
-        neighbor->is_apart ? neighbor->separation.normal : neighbor->way_out;
-    if (normal.isZero(0.0)) continue;
-    if (neighbor->is_apart && !IsInTheWay(*neighbor, normal)) continue;
+    const Vector3d& normal = neighbor->separation.normal;
+    if (!neighbor->is_apart || !IsInTheWay(*neighbor, normal)) continue;
     const double level = obstacle.FindHighest(normal) + obstacle.radius;
     for (const Vector3d& corner : shape_at_start_.points) {
       const Vector3d place = corner - normal * shape_at_start_.radius;
@@ -698,7 +679,6 @@ std::vector<Contact> CollisionStepper::FindSimpleContacts(const Kinematics& cur,
       contact.level = level;
       contact.gap = normal.dot(place) - level - kSkin;
       if (contact.gap > range) continue;
-      if (!was_touching_) contact.gap = std::max(contact.gap, 0.0);
       contacts.push_back(contact);
       owners_.push_back(neighbor->piece.obstacle);
     }

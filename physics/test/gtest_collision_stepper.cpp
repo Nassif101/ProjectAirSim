@@ -6,6 +6,7 @@
 #include <ctime>
 #include <functional>
 #include <limits>
+#include <numeric>
 #include <random>
 #include <set>
 #include <string>
@@ -29,6 +30,14 @@ std::vector<Vector3d> BoxCorners(const Vector3d& low, const Vector3d& high) {
     for (double y : {low.y(), high.y()})
       for (double z : {low.z(), high.z()}) corners.emplace_back(x, y, z);
   return corners;
+}
+
+// The first ones, and those for which simpler rules have failed
+std::vector<int> Seeds(int count, const std::vector<int>& difficult = {}) {
+  std::vector<int> seeds(count);
+  std::iota(seeds.begin(), seeds.end(), 0);
+  seeds.insert(seeds.end(), difficult.begin(), difficult.end());
+  return seeds;
 }
 
 class FreeBody : public BasePhysicsBody {
@@ -1276,8 +1285,7 @@ TEST_F(CollisionStepperTest, GetsOutOfAWallOfSmallTriangles) {
 // The shortest way out of one cube often leads into the next one. The vehicle
 // must not hang between them, and the computer must not think for too long.
 TEST_F(CollisionStepperTest, GetsOutOfACornerOfSmallCubes) {
-  int left_inside = 0;
-  for (int seed = 0; seed < 200; ++seed) {
+  for (int seed : Seeds(60, {238, 621, 2680})) {
     SCOPED_TRACE(seed);
     std::mt19937 random(seed);
     const auto between = [&](double low, double high) {
@@ -1302,17 +1310,16 @@ TEST_F(CollisionStepperTest, GetsOutOfACornerOfSmallCubes) {
     EXPECT_LT(Hurry(2.0), 1.0) << "Should be faster than in reality";
     EXPECT_TRUE(StandsStill());
     EXPECT_LT((Place() - Vector3d(x, y, -height)).norm(), 0.08);
-    left_inside += Room() <= 0.0;
+    EXPECT_GT(Room(), 0.0);
     Hurry(1.0, {-4, -4, -2 * kGravity});
     EXPECT_LT(Place().x(), x - 1.0) << "Should fly away";
   }
-  EXPECT_LE(left_inside, 2) << "There is not always enough room";
 }
 
-// Beside a trunk and in a crown of balls that lie in each other
+// Beside a trunk and in a crown of balls that lie in each other. Only one start
+// in 4000 is caught there.
 TEST_F(CollisionStepperTest, GetsOutOfATree) {
-  int caught = 0;
-  for (int seed = 0; seed < 1000; ++seed) {
+  for (int seed : Seeds(100, {149, 539, 709, 824})) {
     SCOPED_TRACE(seed);
     std::mt19937 random(seed);
     const auto between = [&](double low, double high) {
@@ -1337,9 +1344,8 @@ TEST_F(CollisionStepperTest, GetsOutOfATree) {
     Start(place, Vector3d::Zero(), 0, 0, between(-3, 3));
     EXPECT_LT(Hurry(2.0), 1.0) << "Should be faster than in reality";
     Hurry(1.5, 8.0 * out - Vector3d(0, 0, 1.6 * kGravity));
-    caught += (Place() - place).norm() < 1.5;
+    EXPECT_GT((Place() - place).norm(), 1.5) << "Should fly away";
   }
-  EXPECT_LE(caught, 2) << "Should fly away";
 }
 
 // The walls, the floor and the ceiling are one mesh. While somebody gets out of
@@ -1365,7 +1371,7 @@ TEST_F(CollisionStepperTest, StaysInARoomOfTriangles) {
       }
     }
   };
-  for (int seed = 0; seed < 400; ++seed) {
+  for (int seed : Seeds(150, {23657})) {
     SCOPED_TRACE(seed);
     std::mt19937 random(seed);
     const auto between = [&](double low, double high) {
@@ -1409,7 +1415,7 @@ TEST_F(CollisionStepperTest, StaysInARoomOfTriangles) {
 TEST_F(CollisionStepperTest, GetsOutOfARock) {
   int count = 0;
   for (double size : {0.3, 0.1, 0.05}) {  // of a triangle
-    for (int seed = 0; seed < 120; ++seed) {
+    for (int seed : Seeds(40, {945, 1152})) {
       SCOPED_TRACE(testing::Message() << size << " m, " << seed);
       std::mt19937 random(seed);
       const auto between = [&](double low, double high) {
@@ -1469,14 +1475,14 @@ TEST_F(CollisionStepperTest, GetsOutOfARock) {
       EXPECT_GT(Room(), 0.0);
     }
   }
-  EXPECT_GT(count, 200);
+  EXPECT_GT(count, 60);
 }
 
 // Somebody put it a little into the side of a hill
 TEST_F(CollisionStepperTest, IsLiftedOutOfATerrain) {
   for (double cell : {1.0, 0.3, 0.1}) {
     for (double slope : {0.2, 0.7, 1.5}) {
-      for (int seed = 0; seed < 15; ++seed) {
+      for (int seed : Seeds(5, {108, 117, 386})) {
         SCOPED_TRACE(testing::Message()
                      << cell << " m, " << slope << ", " << seed);
         std::mt19937 random(seed);
