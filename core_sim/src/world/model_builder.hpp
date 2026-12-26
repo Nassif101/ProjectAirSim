@@ -5,6 +5,7 @@
 #define CORE_SIM_SRC_WORLD_MODEL_BUILDER_HPP_
 
 #include <Eigen/Geometry>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,10 @@ class ModelBuilder {
 
   // Which look the shapes from now on belong to. 0 has the most details.
   void SetLook(int look);
+
+  // From now on, sides with four corners are divided into pieces that are not
+  // larger than this in m, because light can only change from point to point
+  void SetLargestPiece(double size) { largest_piece_ = size; }
 
   // A flat side without dents. Seen from outside, the corners go round against
   // the clock.
@@ -97,10 +102,14 @@ class ModelBuilder {
 
  private:
   WorldMesh& GetMesh(const std::string& material);
+  void AddPieces(const std::vector<Eigen::Vector3d>& corners,
+                 std::vector<Eigen::Vector3d>* points,
+                 std::vector<int>* triangles) const;
 
   WorldModel model_;
   Eigen::Affine3d place_ = Eigen::Affine3d::Identity();
   int look_ = 0;
+  double largest_piece_ = std::numeric_limits<double>::infinity();
 };
 
 }  // namespace projectairsim

@@ -4,7 +4,10 @@
 // Tests of the worlds that the simulator makes itself. Those that need to know
 // what a drone hits are in physics/test/gtest_world_obstacles.cpp.
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -15,6 +18,8 @@
 
 namespace projectairsim = microsoft::projectairsim;
 
+using Eigen::AlignedBox3d;
+using Eigen::Vector2d;
 using Eigen::Vector3d;
 using nlohmann::json;
 using projectairsim::GeneratedWorld;
@@ -53,6 +58,68 @@ int Count(const GeneratedWorld& world, const std::string& name) {
     }
   }
   return count;
+}
+
+// A triangle of a mesh, where it is in the world
+struct Face {
+  std::string name;  // of its thing
+  std::string material;
+  Vector3d normal;
+  AlignedBox3d box;
+};
+
+// Those of all things with such a name
+std::vector<Face> GetFaces(const GeneratedWorld& world,
+                           const std::string& name) {
+  std::vector<Face> faces;
+  for (const auto& thing : world.things) {
+    if (thing.name.compare(0, name.size(), name) != 0) continue;
+    for (const WorldMesh& mesh : world.models[thing.model].looks[0]) {
+      for (size_t i = 0; i < mesh.triangles.size(); i += 3) {
+        Face face{thing.name, mesh.material, Vector3d::Zero(), {}};
+        for (size_t k = i; k < i + 3; ++k) {
+          const int point = mesh.triangles[k];
+          face.box.extend(thing.place +
+                          thing.turn * mesh.points[point].cast<double>());
+          face.normal = thing.turn * mesh.normals[point].cast<double>();
+        }
+        faces.push_back(face);
+      }
+    }
+  }
+  return faces;
+}
+
+std::map<std::string, AlignedBox3d> GetBoxes(const GeneratedWorld& world,
+                                             const std::string& name) {
+  std::map<std::string, AlignedBox3d> boxes;
+  for (const Face& face : GetFaces(world, name))
+    boxes[face.name].extend(face.box);
+  return boxes;
+}
+
+// The space over each floor, without the walls around it
+std::vector<AlignedBox3d> GetInsides(const GeneratedWorld& world) {
+  const Vector3d edge(0.08, 0.08, 0.0), high(0.0, 0.0, 2.8);
+  std::vector<AlignedBox3d> insides;
+  for (const auto& [name, floor] : GetBoxes(world, "Floor"))
+    insides.emplace_back(floor.min() + edge - high, floor.max() - edge);
+  return insides;
+}
+
+// Around all solids of things with such a name
+std::vector<AlignedBox3d> GetSolids(const GeneratedWorld& world,
+                                    const std::string& name) {
+  std::vector<AlignedBox3d> boxes;
+  for (const auto& thing : world.things) {
+    if (thing.name.compare(0, name.size(), name) != 0) continue;
+    for (const auto& solid : world.models[thing.model].solids) {
+      boxes.emplace_back();
+      for (const Vector3d& point : solid.points)
+        boxes.back().extend(thing.place + thing.turn * point);
+    }
+  }
+  return boxes;
 }
 
 }  // namespace
@@ -199,6 +266,30 @@ TEST(WorldGenerator, ExplainsWhatIsWrong) {
 }
 
 // One tree on 49 m² is easy, one on 25 m² is hard
+// The label of a thing in pictures only comes from the letters of its name, see
+// docs/sensors/segmentation.md
+TEST(WorldGenerator, HasNoTwoNamesWithTheSameLabel) {
+  std::map<int, std::set<std::string>> names;
+  const auto add = [&](std::string name) {
+    name = name.substr(0, name.find_first_of("_0123456789"));
+    int sum = 5;
+    for (const char letter : name) sum += std::tolower(letter);
+    names[sum % 256].insert(name);
+  };
+  add("Ground");
+  add("Drone");
+  for (const std::string& type : projectairsim::GetWorldTypes()) {
+    for (const int seed : {1, 2, 3}) {
+      const auto world =
+          Make({{"type", type}, {"seed", seed}, {"difficulty", 1}});
+      for (const auto& thing : world.things) add(thing.name);
+    }
+  }
+  EXPECT_GT(names.size(), 15u);
+  for (const auto& [label, same] : names)
+    EXPECT_EQ(same.size(), 1u) << *same.begin() << " and " << *same.rbegin();
+}
+
 TEST(ForestWorld, HasMoreTreesIfItIsHarder) {
   for (double difficulty : {0.0, 0.5, 1.0}) {
     const double spacing = 7.0 - 2.0 * difficulty;
@@ -268,6 +359,83 @@ TEST(RoomsWorld, LeavesAsMuchRoomAsADoorEverywhere) {
                                          {"turns", size.turns}});
       EXPECT_LT(world.measures.narrowest_gap, size.door + 0.001) << seed;
       EXPECT_GT(world.measures.narrowest_gap, size.door - 0.08) << seed;
+    }
+  }
+}
+
+// Walls of brick are only bricks on the outside
+TEST(RoomsWorld, ShowsNoBricksInside) {
+  int bricks = 0;
+  for (int seed = 0; seed < 10; ++seed) {
+    const GeneratedWorld world =
+        Make({{"type", "rooms"}, {"seed", seed}, {"difficulty", 0.1 * seed}});
+    const auto insides = GetInsides(world);
+    for (const Face& face : GetFaces(world, "Brickwall")) {
+      if (face.material != "brick") continue;
+      ++bricks;
+      for (const AlignedBox3d& inside : insides) {
+        ASSERT_FALSE(inside.intersects(face.box))
+            << face.name << " at " << face.box.center().transpose()
+            << " with seed " << seed;
+      }
+    }
+  }
+  EXPECT_GT(bricks, 1000);
+}
+
+// Two surfaces in the same place would flicker
+TEST(RoomsWorld, HasWallsThatMeetWithoutOverlapping) {
+  for (int seed = 0; seed < 5; ++seed) {
+    const GeneratedWorld world =
+        Make({{"type", "rooms"}, {"seed", seed}, {"difficulty", 0.25 * seed}});
+    const auto insides = GetInsides(world);
+    const auto faces = GetFaces(world, "Brickwall");
+    for (size_t i = 0; i < faces.size(); ++i) {
+      const Face& face = faces[i];
+      for (size_t j = 0; j < i; ++j) {
+        if (face.name == faces[j].name || face.normal != faces[j].normal)
+          continue;
+        const AlignedBox3d both = face.box.intersection(faces[j].box);
+        if (both.isEmpty() || (both.sizes().array() > 0.001).count() < 2)
+          continue;
+        const Vector3d before = both.center() + 0.01 * face.normal;
+        for (const AlignedBox3d& inside : insides) {
+          ASSERT_FALSE(inside.contains(before))
+              << face.name << " and " << faces[j].name << " at "
+              << before.transpose() << " with seed " << seed;
+        }
+      }
+    }
+  }
+}
+
+// Above the doors, there is no way out of a room and so no gap in a corner
+TEST(RoomsWorld, HasClosedWalls) {
+  constexpr double kHeight = 2.5;  // m
+  for (int seed = 0; seed < 5; ++seed) {
+    const GeneratedWorld world =
+        Make({{"type", "rooms"}, {"seed", seed}, {"difficulty", 0.25 * seed}});
+    std::vector<Eigen::AlignedBox2d> walls;
+    for (const AlignedBox3d& box : GetSolids(world, "Brickwall")) {
+      if (box.min().z() < -kHeight && box.max().z() > -kHeight)
+        walls.emplace_back(box.min().head<2>(), box.max().head<2>());
+    }
+    for (const auto& [name, floor] : GetBoxes(world, "Floor")) {
+      const Vector2d middle = floor.center().head<2>();
+      int ways_out = 0;
+      for (int i = 0; i < 7200; ++i) {
+        const double angle = M_PI / 3600.0 * (i + 0.37);
+        const Vector2d way(std::cos(angle), std::sin(angle));
+        const bool is_stopped =
+            std::any_of(walls.begin(), walls.end(), [&](const auto& wall) {
+              const Vector2d a = (wall.min() - middle).cwiseQuotient(way);
+              const Vector2d b = (wall.max() - middle).cwiseQuotient(way);
+              const double entry = a.cwiseMin(b).maxCoeff();
+              return entry > 0.0 && entry <= a.cwiseMax(b).minCoeff();
+            });
+        if (!is_stopped) ++ways_out;
+      }
+      EXPECT_EQ(ways_out, 0) << name << " with seed " << seed;
     }
   }
 }

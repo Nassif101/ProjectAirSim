@@ -93,6 +93,32 @@ void ModelBuilder::AddTriangles(const std::vector<Vector3d>& points,
   for (int point : triangles) mesh.triangles.push_back(first + point);
 }
 
+void ModelBuilder::AddPieces(const std::vector<Vector3d>& corners,
+                             std::vector<Vector3d>* points,
+                             std::vector<int>* triangles) const {
+  const auto get_count = [&](double one, double other) {
+    const double length = std::max(one, other) - 1e-6;
+    return std::max(1, static_cast<int>(std::ceil(length / largest_piece_)));
+  };
+  const int across = get_count((corners[1] - corners[0]).norm(),
+                               (corners[2] - corners[3]).norm());
+  const int along = get_count((corners[3] - corners[0]).norm(),
+                              (corners[2] - corners[1]).norm());
+  for (int i = 0; i <= along; ++i) {
+    const double part = static_cast<double>(i) / along;
+    const Vector3d from = corners[0] + part * (corners[3] - corners[0]);
+    const Vector3d to = corners[1] + part * (corners[2] - corners[1]);
+    for (int k = 0; k <= across; ++k)
+      points->push_back(from + static_cast<double>(k) / across * (to - from));
+  }
+  for (int i = 0; i < along; ++i) {
+    for (int k = 0; k < across; ++k) {
+      const int a = i * (across + 1) + k, b = a + across + 1;
+      triangles->insert(triangles->end(), {a, a + 1, b + 1, a, b + 1, b});
+    }
+  }
+}
+
 void ModelBuilder::AddSide(const std::vector<Vector3d>& corners,
                            const std::string& material) {
   const Vector3d normal =
@@ -109,16 +135,22 @@ void ModelBuilder::AddSide(const std::vector<Vector3d>& corners,
     if (width > height) directions = {-directions.up, directions.right};
   }
 
+  std::vector<Vector3d> points;
+  std::vector<int> triangles;
+  if (corners.size() == 4) {
+    AddPieces(corners, &points, &triangles);
+  } else {
+    points = corners;
+    for (int i = 2; i < static_cast<int>(corners.size()); ++i)
+      triangles.insert(triangles.end(), {0, i - 1, i});
+  }
   std::vector<Vector2d> picture_places;
-  for (const Vector3d& corner : corners) {
-    const Vector3d place = place_ * corner;
+  for (const Vector3d& point : points) {
+    const Vector3d place = place_ * point;
     picture_places.emplace_back(place.dot(directions.right),
                                 place.dot(directions.up));
   }
-  std::vector<int> triangles;
-  for (int i = 2; i < static_cast<int>(corners.size()); ++i)
-    triangles.insert(triangles.end(), {0, i - 1, i});
-  AddTriangles(corners, std::vector<Vector3d>(corners.size(), normal),
+  AddTriangles(points, std::vector<Vector3d>(points.size(), normal),
                picture_places, triangles, material);
 }
 

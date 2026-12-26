@@ -33,7 +33,7 @@ struct Gap {
 // origin.
 WorldModel MakeWall(const Gap& gap, double width, double height,
                     double thickness) {
-  ModelBuilder builder("Wall");
+  ModelBuilder builder("Brickwall");
   const auto add_box = [&](double west, double east, double low, double high) {
     if (east - west < 1e-3 || high - low < 1e-3) return;
     builder.AddBox(

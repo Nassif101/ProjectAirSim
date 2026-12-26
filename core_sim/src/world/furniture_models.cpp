@@ -214,7 +214,7 @@ Furniture MakeBoxes(WorldRandom* random) {
 Furniture MakeBin(WorldRandom* random) {
   const double height = random->Get(0.35, 0.6), radius = 0.4 * height;
   const char* const material = random->IsTrue(0.5) ? "metal" : "plastic_black";
-  ModelBuilder builder("Bin");
+  ModelBuilder builder("Basket");
   builder.AddPost(Vector3d::Zero(), height * kUpwards, radius, 16, material);
   return {builder.Take(), {2.0 * radius, 2.0 * radius}};
 }

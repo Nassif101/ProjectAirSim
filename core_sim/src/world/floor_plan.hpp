@@ -5,6 +5,7 @@
 #define CORE_SIM_SRC_WORLD_FLOOR_PLAN_HPP_
 
 #include <Eigen/Geometry>
+#include <utility>
 #include <vector>
 
 #include "world_random.hpp"
@@ -32,6 +33,10 @@ struct PlanWall {
   int line;           // where it is in the other direction
   int from, to;       // units, where it starts and ends
   int before, after;  // the areas on its south or west side and on the other
+
+  // The same two areas behind its start and behind its end. They tell which
+  // other walls it meets there.
+  std::pair<int, int> next[2];
 };
 
 struct PlanSizes {

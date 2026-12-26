@@ -29,9 +29,11 @@ using Eigen::Vector2d;
 using Eigen::Vector3d;
 
 constexpr double kThickness = 0.15;     // m, of the walls
+constexpr double kBricks = 0.02;        // m, on their side to the outdoors
 constexpr double kCeiling = 2.8;        // m over the floor
 constexpr double kDoorHeight = 2.1;     // m
 constexpr double kFlightHeight = 1.25;  // m, over tables and below doors
+constexpr double kLargestPiece = 0.7;   // m, of walls, floors and ceilings
 
 // A hole in a wall, in m
 struct Opening {
@@ -62,9 +64,38 @@ AlignedBox2d ToBox(const PlanBlock& block) {
                       kPlanUnit * block.max().cast<double>());
 }
 
+// How much longer than on the plan a wall is at its start or its end, so that
+// it meets the other walls there without a gap and without being in the same
+// place. Where only two walls meet, the one to the north fills the corner.
+double GetMoreAtEnd(const PlanWall& plan, const std::pair<int, int>& next) {
+  constexpr double kHalf = 0.5 * kThickness;
+  const bool goes_on = next.first != next.second;
+  const bool is_open_before = plan.before == next.first;
+  const bool is_open_after = plan.after == next.second;
+  if (goes_on) {
+    const bool is_crossing = !is_open_before && !is_open_after;
+    return is_crossing && !plan.goes_north ? -kHalf : 0.0;
+  }
+  const bool is_corner = is_open_before || is_open_after;
+  return is_corner && plan.goes_north ? kHalf : -kHalf;
+}
+
+// The same for the bricks on its side to the outdoors
+double GetMoreBricksAtEnd(const PlanWall& plan,
+                          const std::pair<int, int>& next) {
+  constexpr double kHalf = 0.5 * kThickness;
+  const bool is_before = plan.before == kOutdoors;
+  const int outside = is_before ? next.first : next.second;
+  const int inside = is_before ? next.second : next.first;
+  if (outside != kOutdoors) return -kHalf;
+  if (inside != kOutdoors) return 0.0;
+  return plan.goes_north ? kHalf + kBricks : kHalf;
+}
+
 // Adds a layer of a wall without its openings, between two distances to the
 // middle of the wall
-void AddLayer(const Wall& wall, double begin, double end, double more_at_ends,
+void AddLayer(const Wall& wall, double begin, double end,
+              double (*get_more)(const PlanWall&, const std::pair<int, int>&),
               const std::string& material, bool is_solid,
               ModelBuilder* builder) {
   const auto add = [&](double from, double to, double low, double high) {
@@ -79,24 +110,26 @@ void AddLayer(const Wall& wall, double begin, double end, double more_at_ends,
       builder->AddThinBox(center, box, material);
     }
   };
-  double place = -more_at_ends;
+  double place = -get_more(wall.plan, wall.plan.next[0]);
   for (const Opening& opening : wall.openings) {
     add(place, opening.from, 0.0, kCeiling);
     add(opening.from, opening.to, 0.0, opening.low);
     add(opening.from, opening.to, opening.high, kCeiling);
     place = opening.to;
   }
-  add(place, wall.GetLength() + more_at_ends, 0.0, kCeiling);
+  add(place, wall.GetLength() + get_more(wall.plan, wall.plan.next[1]), 0.0,
+      kCeiling);
 }
 
 WorldModel MakeWall(const Wall& wall) {
   constexpr double kHalf = 0.5 * kThickness;
-  ModelBuilder builder("Wall");
-  AddLayer(wall, -kHalf, kHalf, kHalf, "plaster", true, &builder);
+  ModelBuilder builder("Brickwall");
+  builder.SetLargestPiece(kLargestPiece);
+  AddLayer(wall, -kHalf, kHalf, GetMoreAtEnd, "plaster", true, &builder);
+  builder.SetLargestPiece(kCeiling);
   if (wall.plan.before == kOutdoors || wall.plan.after == kOutdoors) {
-    constexpr double kBricks = 0.02;  // m
     const double side = wall.plan.before == kOutdoors ? -1.0 : 1.0;
-    AddLayer(wall, side * kHalf, side * (kHalf + kBricks), kHalf + kBricks,
+    AddLayer(wall, side * kHalf, side * (kHalf + kBricks), GetMoreBricksAtEnd,
              "brick", false, &builder);
   }
 
@@ -154,6 +187,7 @@ WorldModel MakeWindow(const Wall& wall, const Opening& opening) {
 WorldModel MakeSlab(const std::string& name, const AlignedBox2d& box,
                     double low, double high, const std::string& material) {
   ModelBuilder builder(name);
+  builder.SetLargestPiece(kLargestPiece);
   builder.AddBox(
       Vector3d(box.center().x(), box.center().y(), -0.5 * (low + high)),
       Vector3d(box.sizes().x(), box.sizes().y(), high - low), material);

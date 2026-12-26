@@ -24,6 +24,7 @@ using projectairsim::GeneratedWorld;
 using projectairsim::Obstacles;
 using projectairsim::WorldMesh;
 using projectairsim::WorldModel;
+using projectairsim::WorldThing;
 
 namespace {
 
@@ -48,6 +49,17 @@ double GetDistance(const Vector3d& place, const WorldModel& model) {
     distance = std::min(distance, separation.gap - solid.radius);
   }
   return std::max(0.0, distance);
+}
+
+double GetDistance(const Vector3d& place, const GeneratedWorld& world) {
+  double distance = 1e9;
+  for (const WorldThing& thing : world.things) {
+    const Vector3d there =
+        thing.turn.conjugate() * (place - thing.place) / thing.size;
+    const double here = GetDistance(there, world.models[thing.model]);
+    distance = std::min(distance, thing.size * here);
+  }
+  return distance;
 }
 
 // To the closest place on a triangle, see "Real-Time Collision Detection" by
@@ -101,17 +113,26 @@ INSTANTIATE_TEST_SUITE_P(Types, ObstaclesOfWorld,
                          testing::ValuesIn(projectairsim::GetWorldTypes()),
                          [](const auto& info) { return info.param; });
 
-// Whoever flies into something that a camera shows has to hit it
+// Whoever flies into something that a camera shows has to hit it, or something
+// else that is there: at the corner of a house, the bricks of one wall cover
+// the end of the other one
 TEST_P(ObstaclesOfWorld, AreWhereSomethingIsToBeSeen) {
   const GeneratedWorld world = Make(GetParam(), 1, 1.0);
-  for (const WorldModel& model : world.models) {
-    double farthest = 0.0;
-    for (const WorldMesh& mesh : model.looks[0]) {
+  std::vector<std::vector<Vector3d>> far_away(world.models.size());
+  for (size_t i = 0; i < world.models.size(); ++i) {
+    for (const WorldMesh& mesh : world.models[i].looks[0]) {
       if (IsSoft(mesh.material)) continue;
-      for (const auto& point : mesh.points)
-        farthest = std::max(farthest, GetDistance(point.cast<double>(), model));
+      for (const auto& point : mesh.points) {
+        if (GetDistance(point.cast<double>(), world.models[i]) > kAccuracy)
+          far_away[i].push_back(point.cast<double>());
+      }
     }
-    EXPECT_LT(farthest, kAccuracy) << model.name;
+  }
+  for (const WorldThing& thing : world.things) {
+    for (const Vector3d& point : far_away[thing.model]) {
+      const Vector3d place = thing.place + thing.turn * (thing.size * point);
+      EXPECT_LT(GetDistance(place, world), kAccuracy) << thing.name;
+    }
   }
 }
 
@@ -257,7 +278,7 @@ TEST(PhysicsWorld, KeepsItsOwnWorld) {
   };
   const auto names = get_names();
   EXPECT_EQ(names.count("Ground"), 1u);
-  EXPECT_EQ(names.count("Wall_1"), 1u);
+  EXPECT_EQ(names.count("Brickwall_1"), 1u);
 
   // The program that shows the world adds something and forgets it again
   physics.GetObstacles().Add("Balloon", {Vector3d(0, 0, -5)}, 1.0);

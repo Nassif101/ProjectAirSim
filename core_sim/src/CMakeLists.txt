@@ -35,6 +35,7 @@ add_library(
     world/world_filler.cpp
     world/world_generator.cpp
     world/world_ground.cpp
+    world/world_light.cpp
     world/world_map.cpp
     world/world_random.cpp
     world/world_settings.cpp

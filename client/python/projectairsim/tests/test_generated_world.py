@@ -151,10 +151,10 @@ def test_a_drone_gets_to_the_goal_along_the_route(client, kind):
 def test_a_wall_stops_a_drone(client):
     world = load(client, "gap", speed_up=8, seed=1, difficulty=0.0)
     info = world.get_world_info()
-    (wall,) = [thing for thing in info["things"] if thing["name"] == "Wall_1"]
+    (wall,) = [thing for thing in info["things"] if thing["name"] == "Brickwall_1"]
     beside_the_gap = [wall["max"][0] + 5.0, wall["min"][1] + 2.0, -1.5]
 
     hits, end = fly(client, world, [[0.0, beside_the_gap[1], -1.5], beside_the_gap], 3.0)
 
-    assert "Wall_1" in hits
+    assert "Brickwall_1" in hits
     assert end[0] < wall["min"][0]

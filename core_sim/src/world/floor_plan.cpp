@@ -207,8 +207,13 @@ std::vector<PlanWall> FloorPlan::FindWalls() const {
         if (areas.first != areas.second) {
           const int across = goes_north ? origin.y() : origin.x();
           const int along = goes_north ? origin.x() : origin.y();
-          walls.push_back({goes_north, across + line, along + from, along + to,
-                           areas.first, areas.second});
+          walls.push_back({goes_north,
+                           across + line,
+                           along + from,
+                           along + to,
+                           areas.first,
+                           areas.second,
+                           {get_areas(from - 1), get_areas(to)}});
         }
         from = to;
       }

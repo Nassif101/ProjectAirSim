@@ -173,6 +173,31 @@ TEST(ModelBuilder, MakesClosedShapes) {
   }
 }
 
+TEST(ModelBuilder, DividesLargeSides) {
+  const auto build = [](double largest) {
+    ModelBuilder builder("Wall");
+    if (largest > 0.0) builder.SetLargestPiece(largest);
+    builder.AddThinBox(Vector3d(0, 0, -1), Vector3d(0.2, 4, 2), "brick");
+    return builder.Take();
+  };
+  const WorldModel whole = build(0.0), divided = build(0.7);
+  EXPECT_NEAR(GetVolume(divided), 1.6, 1e-5);
+  EXPECT_GT(divided.looks[0][0].triangles.size(),
+            2 * whole.looks[0][0].triangles.size());
+  const WorldMesh& mesh = divided.looks[0][0];
+  for (size_t i = 0; i < mesh.triangles.size(); i += 3) {
+    for (int side = 0; side < 3; ++side) {
+      const size_t from = mesh.triangles[i + side];
+      const size_t to = mesh.triangles[i + (side + 1) % 3];
+      const double length = (mesh.points[from] - mesh.points[to]).norm();
+      EXPECT_LE(length, 0.7 * std::sqrt(2.0) + 1e-5);
+      // The picture goes on over all pieces
+      EXPECT_NEAR((mesh.picture_places[from] - mesh.picture_places[to]).norm(),
+                  length, 1e-5);
+    }
+  }
+}
+
 TEST(ModelBuilder, PutsPicturesTheRightWayUp) {
   ModelBuilder builder("Wall");
   builder.AddThinBox(Vector3d(0, 0, -1), Vector3d(0.2, 4, 2), "brick");
