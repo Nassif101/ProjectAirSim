@@ -124,6 +124,15 @@ JSBSimPhysicsBody::JSBSimPhysicsBody(const Robot& robot)
   InitializeJSBSimPhysicsBody(robot);
 }
 
+JSBSimPhysicsBody::~JSBSimPhysicsBody() {
+  // JSBSim asks for the ground once more when it ends. It belongs to the robot,
+  // so the obstacles may be gone by then.
+  if (jsbsim_initialized_ && model_->GetInertial() != nullptr) {
+    model_->GetInertial()->SetGroundCallback(
+        new JSBSimConstantGroundCallback(home_geopoint_.z()));
+  }
+}
+
 void JSBSimPhysicsBody::InitializeJSBSimPhysicsBody(
     const Robot& robot) {
       const auto& links = sim_robot_.GetLinks();
@@ -165,21 +174,10 @@ void JSBSimPhysicsBody::InitializeJSBSim(){
   const auto& home_geo_point =
       sim_robot_.GetEnvironment().home_geo_point.geo_point;
   const auto ground_mode = sim_robot_.GetJSBSimGroundSettings().mode;
-  double terrain_elevation_asl_m = home_geo_point.altitude;
-
-  auto terrain_elevation_cb = BuildTerrainCallback(sim_robot_);
-  const auto& position = sim_robot_.GetKinematics().pose.position;
-  const auto terrain_cb_val = terrain_elevation_cb(position.x(), position.y());
-  if (std::isfinite(terrain_cb_val)) {
-    terrain_elevation_asl_m = terrain_cb_val;
-  }
-  Ground ground;
-  if (KnowsGround() && ground_->FindGround(position.cast<double>(), &ground)) {
-    // Not from the height of its environment: that belongs to the place where
-    // it was loaded, and a script may have moved it since
-    terrain_elevation_asl_m =
-        home_geo_point.altitude - (position.z() + ground.depth);
-  }
+  // Not from the height of its environment: that belongs to the place where it
+  // was loaded, and a script may have moved it since
+  const double terrain_elevation_asl_m =
+      FindGroundAltitude(sim_robot_.GetKinematics().pose.position);
 
   // Set terrain elevation at initial position
   init.SetTerrainElevationFtIC(terrain_elevation_asl_m *
@@ -217,7 +215,7 @@ void JSBSimPhysicsBody::InitializeJSBSim(){
           ground_, home_geo_point, GetDeepestWheel());
     } else if (ground_mode == JSBSimGroundMode::kTerrain) {
       wheel_ground = std::make_unique<JSBSimTerrainGroundCallback>(
-          terrain_elevation_cb, home_geo_point);
+          BuildTerrainCallback(sim_robot_), home_geo_point);
     } else {
       auto constant_ground = std::make_unique<JSBSimConstantGroundCallback>(
           terrain_elevation_asl_m);
@@ -250,6 +248,32 @@ bool JSBSimPhysicsBody::SetObstacles(
   ground_ = obstacles;
   friction_ = GetContactFriction(sim_robot_);
   return true;
+}
+
+// How high the ground below this place is above the sea
+double JSBSimPhysicsBody::FindGroundAltitude(const Vector3& position) {
+  const double home =
+      sim_robot_.GetEnvironment().home_geo_point.geo_point.altitude;
+  if (KnowsGround() || FindsObstacles()) {
+    const double altitude = home - position.z();
+    Ground ground;
+    if (ground_->FindGround(position.cast<double>(), &ground))
+      return altitude - ground.depth;
+    // Nothing is below. The height of home would throw an airplane into the air
+    // that is lower than that.
+    constexpr double kFarBelow = 1000.0;  // m
+    return home < altitude ? home : altitude - kFarBelow;
+  }
+
+  const auto get_terrain = sim_robot_.GetTerrainElevationCallback();
+  if (get_terrain == nullptr) return home;
+  const double terrain = get_terrain(position.x(), position.y());
+  if (!std::isfinite(terrain)) return home;
+  // Unreal stores it once per frame, so that may still be the height of the
+  // place from which a script has moved the airplane
+  if (std::isfinite(sim_robot_.GetCachedTerrainElevationASL()))
+    sim_robot_.SetCachedTerrainElevationASL(terrain);
+  return terrain;
 }
 
 // How far its wheels reach down from its centre of gravity
@@ -586,12 +610,9 @@ void JSBSimPhysicsBody::ReadRobotData() {
     contacts_.Forget();
     // There the ground may have another height than where it was before. That
     // one would throw it into the air from a lower place.
-    const auto& position = kinematics_.pose.position;
-    Ground ground;
-    if (constant_ground_ != nullptr && KnowsGround() &&
-        ground_->FindGround(position.cast<double>(), &ground)) {
-      constant_ground_->SetHeight(cur_env.home_geo_point.geo_point.altitude -
-                                  (position.z() + ground.depth));
+    if (jsbsim_initialized_) {
+      const double ground = FindGroundAltitude(kinematics_.pose.position);
+      if (constant_ground_ != nullptr) constant_ground_->SetHeight(ground);
     }
     SyncJSBSimStateToKinematics(kinematics_);
   }

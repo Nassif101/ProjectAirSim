@@ -139,7 +139,7 @@ JSBSim robots support two ground height modes through the robot config field
 
 | Mode | Behavior |
 | ---- | -------- |
-| `constant` | Default. Uses the terrain/floor height at the initial robot position as one fixed ground height for the whole simulation. So the wheels roll on a flat ground, whatever is really there. Falls back to the scene `home-geo-point.altitude` if no terrain sample is available. |
+| `constant` | Default. Uses the terrain/floor height at the initial robot position as one fixed ground height, until a script puts the airplane somewhere else. So the wheels roll on a flat ground, whatever is really there. Falls back to the scene `home-geo-point.altitude` if no terrain sample is available. |
 | `terrain` | Asks for the terrain/floor height under every wheel during the simulation. In Unity and in the Project AirSim Runtime also for its slope. |
 
 ### Terrain Callback Usage
@@ -151,15 +151,16 @@ That initial sample is used to set JSBSim's initial terrain elevation before
 `RunIC()`. In Unity and in the Project AirSim Runtime there is no such callback.
 There the initial height is the one of the first obstacle straight below the
 place where the airplane starts, also if that is a roof or a tree, and the home
-altitude if nothing is below. With `constant` it is looked up again whenever
-a script puts the airplane somewhere else.
+altitude if nothing is below and the airplane is higher than that. With
+`constant` the height is looked up again whenever a script puts the airplane
+somewhere else.
 
 After initialization, the callback installed into JSBSim depends on
 `jsbsim-ground-mode`:
 
 | Mode | JSBSim callback | Runtime usage |
 | ---- | --------------- | ------------- |
-| `constant` | `JSBSimConstantGroundCallback` | The Project AirSim terrain callback is sampled once at initialization. During the simulation, JSBSim receives the same fixed terrain elevation for every `GetAGLevel()` query. Unreal terrain is not queried again for JSBSim ground height. |
+| `constant` | `JSBSimConstantGroundCallback` | The Project AirSim terrain callback is sampled at initialization and again whenever a script puts the airplane somewhere else. In between, JSBSim receives the same fixed terrain elevation for every `GetAGLevel()` query. Unreal terrain is not queried again for JSBSim ground height. |
 | `terrain` in Unreal | `JSBSimTerrainGroundCallback` | JSBSim calls back during `GetAGLevel()` queries. The callback converts JSBSim latitude/longitude to Project AirSim NED coordinates, samples the scene terrain elevation at that location, and updates JSBSim's terrain elevation before JSBSim computes AGL/contact data. If the sample is invalid, the last valid value is reused, then the home altitude fallback is used. |
 | `terrain` in Unity and in the runtime | `JSBSimObstacleGroundCallback` | Looks for the ground among the obstacles that the simulator knows, at the exact place of each wheel. JSBSim gets its height and its slope. Where nothing is below, nothing carries the wheels. |
 

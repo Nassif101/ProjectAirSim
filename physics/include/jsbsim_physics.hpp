@@ -28,7 +28,7 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
  public:
   JSBSimPhysicsBody() {}
   explicit JSBSimPhysicsBody(const Robot& robot);
-  ~JSBSimPhysicsBody() override {}
+  ~JSBSimPhysicsBody() override;
 
   void InitializeJSBSimPhysicsBody(const Robot& robot);
   double GetJSBSimDtSec() const { return jsbsim_dt_sec_; }
@@ -99,6 +99,7 @@ class JSBSimPhysicsBody : public BasePhysicsBody {
   void InitializeJSBSim();
   // The program that shows the world may not tell what is in it
   bool KnowsGround() const { return ground_ != nullptr && !ground_->IsEmpty(); }
+  double FindGroundAltitude(const Vector3& position);
   double GetDeepestWheel() const;
   std::vector<Eigen::Vector3d> GetCorners() const;
   bool HasRoomFor(const std::vector<Eigen::Vector3d>& corners) const;

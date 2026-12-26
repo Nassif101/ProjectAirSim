@@ -288,15 +288,24 @@ void ExpectDivergedStateIsFrozen(double corrupted_altitude_asl_ft) {
   const auto last_valid = robot.GetKinematics();
   ASSERT_GT(last_valid.contact_accels.linear.x(), 1.0f);
 
+  // Another vehicle hits it in the same step, too
   robot.GetJSBSimModel()->GetPropagate()->SetAltitudeASL(
       corrupted_altitude_asl_ft);
+  robot.SetCollisionImpulse({{900.0f, 0.0f, 0.0f},
+                             {0.0f, 0.0f, 0.0f},
+                             {1.0f, 0.0f, 0.0f},
+                             last_valid.pose.position});
   EXPECT_NO_THROW(model.StepPhysicsBody(kThreeMsNanos, body));
   EXPECT_TRUE(body->HasDivergedState());
+  EXPECT_TRUE(robot.GetKinematics().twist.linear.isZero());
 
   const double frozen_jsbsim_time = robot.GetJSBSimModel()->GetSimTime();
   for (int tick = 0; tick < 10; ++tick) {
     EXPECT_NO_THROW(model.StepPhysicsBody(kThreeMsNanos, body));
   }
+  EXPECT_FALSE(robot.GetCollisionImpulse().has_value());
+  EXPECT_EQ(robot.GetCollisionBodyState().properties.mass_inv, 0.0f)
+      << "Nobody can push it away";
   // JSBSim is no longer stepped and the robot stays at its last valid pose.
   EXPECT_DOUBLE_EQ(robot.GetJSBSimModel()->GetSimTime(), frozen_jsbsim_time);
   const auto kin = robot.GetKinematics();
@@ -432,6 +441,49 @@ TEST(JSBSimPhysicsModel, ConstantGroundModeUsesInitialTerrainSample) {
       robot.GetJSBSimModel()->GetPropagate()->GetTerrainElevation() *
       projectairsim::MathUtils::feets_to_meters;
   EXPECT_NEAR(terrain_elevation_asl_m, kTerrainElevationASLM, 1e-4);
+}
+
+// Unreal tells the height of the terrain. With the mode "terrain" it stores the
+// one below the airplane once per frame, so not at once when a script moves it.
+TEST(JSBSimPhysicsModel, StandsWhereAScriptPutsItOnLowerTerrain) {
+  const auto get_terrain = [](double x, double) {
+    return x < 500.0 ? 0.0 : -20.0;
+  };
+  for (const char* ground_mode : {"constant", "terrain"}) {
+    SCOPED_TRACE(ground_mode);
+    auto robot = projectairsim::Scene::MakeRobot("moved_to_lower_terrain",
+                                                 GetProjectAirSimPluginPath());
+    const auto config = MakeJSBSimRobotConfig("c310", ground_mode);
+    projectairsim::Scene::LoadRobot(robot, config);
+    robot.SetStartLanded(false);
+    robot.SetCallbackTerrainElevationUpdated(get_terrain);
+    const auto put_to = [&robot](float x, float z) {
+      robot.UpdateKinematics(
+          MakeKinematics({x, 0.0f, z}, projectairsim::Quaternion::Identity(),
+                         projectairsim::Vector3::Zero()));
+    };
+    put_to(0.0f, -1.2f);
+    robot.UpdateEnvironment();
+    if (robot.GetJSBSimGroundSettings().mode ==
+        projectairsim::JSBSimGroundMode::kTerrain) {
+      robot.SetCachedTerrainElevationASL(get_terrain(0.0, 0.0));
+    }
+
+    auto body = std::make_shared<projectairsim::JSBSimPhysicsBody>(robot);
+    projectairsim::JSBSimPhysicsModel model;
+    const auto expect_stands_at = [&](float z) {
+      for (int tick = 0; tick < 1000; ++tick) {
+        model.StepPhysicsBody(kThreeMsNanos, body);
+        ASSERT_LT(robot.GetKinematics().twist.linear.norm(), 3.0f) << tick;
+      }
+      EXPECT_NEAR(robot.GetKinematics().pose.position.z(), z, 0.01f);
+    };
+    expect_stands_at(-1.012f);
+    put_to(1000.0f, 20.0f - 1.2f);
+    expect_stands_at(20.0f - 1.012f);
+    put_to(0.0f, -1.2f);
+    expect_stands_at(-1.012f);
+  }
 }
 
 TEST(JSBSimPhysicsModel, StepPhysicsBodyStartLandedStillAdvancesJSBSim) {
@@ -968,6 +1020,28 @@ TEST_F(AirplaneAmongObstacles, StandsWhereverAScriptPutsItLater) {
   }
 }
 
+// For example before all tiles of a map are there, or beyond their end
+TEST_F(AirplaneAmongObstacles, FliesOnWhereNothingIsBelow) {
+  AddBox("Hill", {-300, -300, -20}, {300, 300, 0});
+  for (const char* ground_mode : {"constant", "terrain"})
+    for (float height : {-15.0f, 50.0f})  // above and below the scene's origin
+      for (bool starts_there : {false, true}) {
+        SCOPED_TRACE(ground_mode);
+        SCOPED_TRACE(height);
+        SCOPED_TRACE(starts_there);
+        const Vector3 place(1000, 0, height), velocity(60, 0, 0);
+        Load("c310", ground_mode, starts_there ? place : Vector3(0, 0, -21.2f),
+             starts_there ? velocity : Vector3(0, 0, 0));
+        Step();
+        if (!starts_there) {
+          robot_->UpdateKinematics(MakeKinematics(
+              place, projectairsim::Quaternion::Identity(), velocity));
+        }
+        Fly(0.3);
+        EXPECT_LT((Velocity() - velocity).norm(), 3.0f);
+      }
+}
+
 TEST_F(AirplaneAmongObstacles, StandsOnARoof) {
   AddGround(0);
   AddBox("Roof", {-20, -20, -30}, {20, 20, -29});
@@ -1074,6 +1148,19 @@ TEST_F(AirplaneAmongObstacles, IsPushedByAnotherVehicleButNotIntoAWall) {
       Step();
       EXPECT_NEAR(Velocity().x(), 20.0f, 0.3f) << "JSBSim should know it";
     }
+  }
+}
+
+// As when Unity leaves the play mode
+TEST_F(AirplaneAmongObstacles, MayLiveLongerThanTheObstacles) {
+  for (const char* ground_mode : {"constant", "terrain"}) {
+    Load("c310", ground_mode, {0, 0, -50}, {60, 0, 0});
+    auto obstacles = std::make_unique<projectairsim::Obstacles>();
+    body_->SetObstacles(obstacles.get(), {});
+    Step();
+    body_.reset();
+    obstacles.reset();
+    robot_.reset();  // must not ask the obstacles any more
   }
 }
 
@@ -1447,6 +1534,27 @@ TEST(VehicleCollision, HitPushesTheOtherVehicleAndKeepsMomentum) {
   }
 }
 
+// A script resets both after a crash, before the next step
+TEST(VehicleCollision, HitDoesNotPullAVehicleBackThatAScriptHasMoved) {
+  for (const bool second_is_jsbsim : {true, false}) {
+    SCOPED_TRACE(second_is_jsbsim ? "JSBSim" : "FastPhysics");
+    VehiclePair pair(second_is_jsbsim, {20.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f});
+    pair.Hit();
+    ASSERT_TRUE(pair.second.GetCollisionImpulse().has_value());
+
+    const projectairsim::Vector3 start(-100.0f, 0.0f, -100.0f);
+    pair.second.UpdateKinematics(
+        MakeKinematics(start, projectairsim::Quaternion::Identity(),
+                       projectairsim::Vector3::Zero()));
+    pair.Step();
+    const auto kinematics = pair.second.GetKinematics();
+    EXPECT_LT((kinematics.pose.position - start).norm(), 0.01f);
+    EXPECT_LT(kinematics.twist.linear.norm(), 0.1f);
+    EXPECT_LT(pair.GetVelocity(pair.first).x(), 19.0f)
+        << "The other one was still hit";
+  }
+}
+
 TEST(VehicleCollision, StationaryVehicleIsPushedAway) {
   VehiclePair pair(false, {15.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f});
   pair.Hit();
@@ -1459,7 +1567,9 @@ TEST(VehicleCollision, RepeatedReportsApplyOneImpulse) {
   pair.Hit();
   const auto impulse = pair.first.GetCollisionImpulse();
   ASSERT_TRUE(impulse.has_value());
-  pair.Hit();  // still pending
+  projectairsim::ExchangeCollisionImpulse(  // still pending
+      pair.first, pair.second, {-1.0f, 0.0f, 0.0f}, {0.5f, -0.3f, -100.0f},
+      pair.position_1, pair.position_2);
   EXPECT_EQ(pair.first.GetCollisionImpulse()->impulse, impulse->impulse);
   pair.Step();
   EXPECT_FALSE(pair.first.GetCollisionImpulse().has_value());
@@ -1470,10 +1580,66 @@ TEST(VehicleCollision, RepeatedReportsApplyOneImpulse) {
 }
 
 TEST(VehicleCollision, VehicleHitIsNotAlsoAHitWithAFixedObject) {
-  VehiclePair pair(true, {15.0f, 0.0f, 0.0f}, {15.0f, 0.0f, 0.0f});
-  auto info = MakeWallCollision(pair.position_1, {0.5f, 0.0f, 0.0f});
-  info.exchanges_momentum = true;
-  pair.first.UpdateCollisionInfo(info);
+  VehiclePair pair(false, {15.0f, 0.0f, 0.0f}, {15.0f, 0.0f, 0.0f});
+  for (auto* robot : {&pair.first, &pair.second}) {
+    auto info = MakeWallCollision(robot->GetKinematics().pose.position,
+                                  {0.5f, 0.0f, 0.0f});
+    info.exchanges_momentum = true;
+    robot->UpdateCollisionInfo(info);
+  }
   pair.Step();
-  EXPECT_GT(pair.GetVelocity(pair.first).x(), 14.0f);
+  EXPECT_GT(pair.GetVelocity(pair.first).x(), 14.0f) << "JSBSim";
+  EXPECT_GT(pair.GetVelocity(pair.second).x(), 14.0f) << "FastPhysics";
+}
+
+TEST(VehicleCollision, SensorsFeelTheHit) {
+  for (const bool second_is_jsbsim : {true, false}) {
+    SCOPED_TRACE(second_is_jsbsim ? "JSBSim" : "FastPhysics");
+    VehiclePair pair(second_is_jsbsim, {20.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f});
+    const auto before = pair.second.GetKinematics().twist;
+    pair.Hit();
+    pair.Step();
+    const auto after = pair.second.GetKinematics();
+    const auto told = after.GetTotalAccels();
+    const projectairsim::Vector3 speed = after.twist.linear - before.linear;
+    const projectairsim::Vector3 spin = after.twist.angular - before.angular;
+    EXPECT_GT(speed.norm(), 5.0f);
+    EXPECT_GT(spin.norm(), 0.1f);
+    EXPECT_LT((told.linear * 0.003f - speed).norm(), 0.02f * speed.norm());
+    EXPECT_LT((told.angular * 0.003f - spin).norm(), 0.02f * spin.norm());
+  }
+}
+
+TEST(VehicleCollision, HitMovesALandedVehicle) {
+  auto robot = VehiclePair::MakeRobot("landed", false, {0.0f, 0.0f, 0.0f},
+                                      {0.0f, 0.0f, 0.0f});
+  robot.SetStartLanded(true);
+  auto body = std::make_shared<projectairsim::FastPhysicsBody>(robot);
+  projectairsim::FastPhysicsModel model;
+  model.StepPhysicsBody(kThreeMsNanos, body);
+  ASSERT_TRUE(robot.GetKinematics().twist.linear.isZero(0.0f));
+
+  const float mass_inv = robot.GetCollisionBodyState().properties.mass_inv;
+  robot.SetCollisionImpulse({{5.0f / mass_inv, 0.0f, 0.0f},
+                             {0.0f, 0.0f, 0.0f},
+                             {1.0f, 0.0f, 0.0f},
+                             robot.GetKinematics().pose.position});
+  for (int tick = 0; tick < 10; ++tick)
+    model.StepPhysicsBody(kThreeMsNanos, body);
+  EXPECT_NEAR(robot.GetKinematics().twist.linear.x(), 5.0f, 0.2f);
+}
+
+// Also where rubbing past each other turns both of them away from the contact
+TEST(VehicleCollision, VehiclesNeverPullEachOther) {
+  const projectairsim::Vector3 normal(-1.0f, 0.0f, 0.0f);
+  for (float side : {-1.0f, -0.3f, 0.3f, 1.0f}) {
+    SCOPED_TRACE(side);
+    VehiclePair pair(false, {2.0f, 20.0f, 0.0f}, {0.0f, 0.0f, 0.0f});
+    projectairsim::ExchangeCollisionImpulse(pair.first, pair.second, normal,
+                                            {0.5f, side, -100.0f},
+                                            pair.position_1, pair.position_2);
+    const auto impulse = pair.first.GetCollisionImpulse();
+    ASSERT_TRUE(impulse.has_value());
+    EXPECT_GT(impulse->impulse.dot(normal), 0.0f);
+  }
 }

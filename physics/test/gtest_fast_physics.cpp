@@ -1688,4 +1688,28 @@ TEST(FastPhysicsModel, CalcNextKinematicsWithWheelsPublishesPlanarMotion) {
   EXPECT_LT(kin.twist.linear.dot(heading), -0.1f);
 }
 
+TEST(FastPhysicsModel, RoverFeelsItsLandingOnlyOnce) {
+  projectairsim::Simulator simulator;
+  simulator.LoadSceneWithJSON(rover_test_config);
+  auto actors = simulator.GetScene().GetActors();
+  auto& robot = dynamic_cast<projectairsim::Robot&>(actors[0].get());
+  robot.SetStartLanded(false);
+  projectairsim::Kinematics falling;
+  falling.twist.linear = {0.0f, 0.0f, 2.0f};
+  robot.UpdateKinematics(falling);
+  auto body = std::make_shared<projectairsim::FastPhysicsBody>(robot);
+  projectairsim::FastPhysicsModel model;
+  constexpr TimeNano kStep = 3000000;
+
+  robot.UpdateCollisionInfo(projectairsim::CollisionInfo(
+      true, {0, 0, -1}, {0, 0, 0}, {0, 0, 0}, 0.0f, 0, "Ground", 0));
+  model.StepPhysicsBody(kStep, body);
+  EXPECT_LT(robot.GetKinematics().GetTotalAccels().linear.z(), -100.0f);
+  EXPECT_EQ(robot.GetKinematics().twist.linear.z(), 0.0f);
+
+  robot.UpdateCollisionInfo(projectairsim::CollisionInfo());
+  model.StepPhysicsBody(kStep, body);
+  EXPECT_TRUE(robot.GetKinematics().GetTotalAccels().linear.isZero());
+}
+
 // TODO TEST(FastPhysicsModel, SetWrenchesOnPhysicsBody) {}

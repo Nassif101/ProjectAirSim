@@ -1660,6 +1660,8 @@ void Robot::Impl::UpdateActuators(const TimeNano sim_time,
 void Robot::Impl::UpdateKinematics(const Kinematics& kinematics,
                                    TimeNano external_time_stamp) {
   std::lock_guard<std::mutex> lock(update_lock_);
+  // It was hit where it was before, not where it is now
+  collision_impulse_.reset();
   SetKinematics(kinematics, external_time_stamp);
 }
 
