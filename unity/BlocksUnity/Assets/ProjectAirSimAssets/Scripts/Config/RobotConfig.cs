@@ -488,7 +488,7 @@ namespace UnityProjectAirSim.Config
         }
 
         [JsonProperty(PropertyName = "horizontal-rotation-frequency")]
-        public int HorizontalRotationFrequency
+        public float HorizontalRotationFrequency
         {
             get;
             set;
@@ -517,6 +517,13 @@ namespace UnityProjectAirSim.Config
 
         [JsonProperty(PropertyName = "vertical-fov-lower-deg")]
         public float VerticalFovLowerDeg
+        {
+            get;
+            set;
+        }
+
+        [JsonProperty(PropertyName = "disable-self-hits")]
+        public bool DisableSelfHits
         {
             get;
             set;

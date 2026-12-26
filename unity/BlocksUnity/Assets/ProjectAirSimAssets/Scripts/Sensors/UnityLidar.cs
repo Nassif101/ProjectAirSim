@@ -339,7 +339,15 @@ namespace UnityProjectAirSim.Sensors
 
             // Debug.DrawLine(lidarBodyLoc, endTrace, Color.white, 0.02f, false);
 
-            return Physics.Linecast(lidarBodyLoc, endTrace, out hitInfo);
+            const float behind = 0.001f;  // m, where it goes on after what it passes through
+            while (Physics.Linecast(lidarBodyLoc, endTrace, out hitInfo))
+            {
+                var isOwn = _lidarSettings.DisableSelfHits &&
+                            hitInfo.collider.transform.IsChildOf(transform.parent);
+                if (!isOwn) return true;
+                lidarBodyLoc = hitInfo.point + behind * rayDirectionVector;
+            }
+            return false;
         }
 
         // void OnDrawGizmos()
