@@ -4,6 +4,7 @@
 // MIT License. All rights reserved.
 // Tests for Env Actor class
 
+#include <cmath>
 #include <memory>
 
 #include "core_sim/actor/env_actor.hpp"
@@ -261,9 +262,11 @@ TEST(EnvActor, GetKinematicsAfterLastWayPointWithLoop) {
   TimeSec curr_time = 13;
   // Act: run `env_actor.UpdateKinematics(curr_time);`.
   env_actor.UpdateKinematics(curr_time);
-  // Assert: check result from `EXPECT_EQ(env_actor.GetKinematics().pose.position, Vector3(1, 3, 4));`.
-  EXPECT_EQ(env_actor.GetKinematics().pose.position, Vector3(1, 3, 4));
-  EXPECT_EQ(env_actor.GetKinematics().twist.linear, Vector3(0, 0, 0));
+  // Assert: check result from
+  // `EXPECT_EQ(env_actor.GetKinematics().pose.position, Vector3(4, 3.5,
+  // -14.5));`.
+  EXPECT_EQ(env_actor.GetKinematics().pose.position, Vector3(4, 3.5, -14.5));
+  EXPECT_EQ(env_actor.GetKinematics().twist.linear, Vector3(1.5, 10.5, 4));
   curr_time = 16;
   env_actor.UpdateKinematics(curr_time);
   EXPECT_EQ(env_actor.GetKinematics().pose.position,
@@ -318,7 +321,6 @@ TEST(Trajectory, GetKinematicsAfterLastWayPointWithLoopAndOffset) {
   auto traj_ptr = projectairsim::Scene::GetTrajectoryPtr(env_actor);
   env_actor.SetTrajectory(traj_ptr, true, 1, 1, 1, 1);
   TimeSec curr_time = 16;
-  env_actor.UpdateKinematics(curr_time);  // advances num_loops by 1
   // Act: run `env_actor.UpdateKinematics(curr_time);`.
   env_actor.UpdateKinematics(curr_time);
   // Assert: check result from `EXPECT_EQ(env_actor.GetKinematics().pose.position,`.
@@ -326,6 +328,92 @@ TEST(Trajectory, GetKinematicsAfterLastWayPointWithLoopAndOffset) {
             projectairsim::Vector3(7, 9, -11.66666667));
   EXPECT_EQ(env_actor.GetKinematics().twist.linear,
             projectairsim::Vector3(2.3333333, 11.3333333, 5.3333333));
+}
+
+namespace {
+
+// Ten metres to the north and back again in four seconds
+json GetWayAndBack(bool is_closed) {
+  auto config = projectairsim::Scene::GetScript("true");
+  auto& path = config["script"]["trajectory"];
+  path["time_sec"] = {0, 2, 4};
+  path["pose_x"] = {0, 10, is_closed ? 0 : 20};
+  path["pose_y"] = {0, 0, 0};
+  path["pose_z"] = {-1, -1, -1};
+  for (const char* key :
+       {"pose_roll", "pose_pitch", "pose_yaw", "velocity_linear_x",
+        "velocity_linear_y", "velocity_linear_z"})
+    path[key] = {0, 0, 0};
+  return config;
+}
+
+}  // namespace
+
+TEST(EnvActor, NeverStandsStillInALoop) {
+  auto config = GetWayAndBack(true);
+  auto actor = projectairsim::Scene::MakeEnvActor("a");
+  projectairsim::Scene::LoadEnvActor(actor, config);
+  actor.UpdateKinematics(0.0);
+  for (int step = 1; step < 5000; ++step) {
+    const double time = 0.003 * step;
+    actor.UpdateKinematics(time);
+    const double way = 5.0 * std::fmod(time, 4.0);
+    ASSERT_NEAR(actor.GetKinematics().pose.position.x(),
+                way < 10.0 ? way : 20.0 - way, 1e-4)
+        << "at " << time << " s";
+  }
+}
+
+TEST(EnvActor, IsAtTheRightPlaceAlsoAfterDays) {
+  auto config = GetWayAndBack(true);
+  auto actor = projectairsim::Scene::MakeEnvActor("a");
+  projectairsim::Scene::LoadEnvActor(actor, config);
+  actor.UpdateKinematics(4.0 * 100000 + 1.2345);
+  EXPECT_NEAR(actor.GetKinematics().pose.position.x(), 6.1725, 1e-5);
+}
+
+TEST(EnvActor, TellsItsLastWay) {
+  auto config = GetWayAndBack(true);
+  auto actor = projectairsim::Scene::MakeEnvActor("a");
+  projectairsim::Scene::LoadEnvActor(actor, config);
+  const auto expect_way = [&](float start, float end) {
+    const auto way = actor.GetLastWay();
+    EXPECT_NEAR(way.start.position.x(), start, 1e-4);
+    EXPECT_NEAR(way.end.position.x(), end, 1e-4);
+  };
+  expect_way(1.0f, 1.0f);  // its origin
+  actor.UpdateKinematics(0.5);
+  expect_way(2.5f, 2.5f);  // it was put onto its path
+  actor.UpdateKinematics(0.6);
+  expect_way(2.5f, 3.0f);
+  actor.UpdateKinematics(3.9);
+  expect_way(3.0f, 0.5f);
+  actor.UpdateKinematics(4.1);
+  expect_way(0.5f, 0.5f);  // around the end of a path that is closed
+  actor.UpdateKinematics(4.2);
+  expect_way(0.5f, 1.0f);
+}
+
+TEST(EnvActor, HasNoWayWhereItJumps) {
+  auto config = GetWayAndBack(false);
+  auto actor = projectairsim::Scene::MakeEnvActor("a");
+  projectairsim::Scene::LoadEnvActor(actor, config);
+  actor.UpdateKinematics(3.99);
+  actor.UpdateKinematics(4.01);  // back at the start of the path
+  EXPECT_NEAR(actor.GetLastWay().start.position.x(), 0.05, 1e-4);
+  EXPECT_NEAR(actor.GetLastWay().end.position.x(), 0.05, 1e-4);
+
+  const auto path = projectairsim::Scene::GetTrajectoryPtr(actor);
+  actor.SetTrajectory(path, true, 0.0f, 0.1f);  // another path
+  actor.UpdateKinematics(4.02);
+  EXPECT_NEAR(actor.GetLastWay().start.position.x(), 0.2, 1e-4);
+  EXPECT_NEAR(actor.GetLastWay().end.position.x(), 0.2, 1e-4);
+
+  actor.SetTrajectory(path, true, 5.0f, 1.01f, 3.0f, 5.0f);  // it starts later
+  actor.UpdateKinematics(4.99);
+  EXPECT_EQ(actor.GetLastWay().end.position, Vector3(1, 3, 4));
+  actor.UpdateKinematics(5.0);
+  EXPECT_NEAR(actor.GetLastWay().start.position.x(), 1.01, 1e-4);
 }
 
 }  // namespace projectairsim

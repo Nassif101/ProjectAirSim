@@ -5,7 +5,9 @@
 
 #include "core_sim/actor/env_actor.hpp"
 
+#include <cmath>
 #include <memory>
+#include <mutex>
 
 #include "actor_impl.hpp"
 #include "constant.hpp"
@@ -86,6 +88,8 @@ class EnvActor::Impl : public ActorImpl {
 
   const Kinematics& GetKinematics() const;
 
+  Way GetLastWay() const;
+
   const std::unordered_map<std::string, AngleAxis>& GetLinkRotationAngles()
       const;
 
@@ -95,7 +99,7 @@ class EnvActor::Impl : public ActorImpl {
   const std::unordered_map<std::string, std::vector<std::string>>&
   GetLinkChildrenMap() const;
 
-  void UpdateKinematics(TimeSec curr_time);
+  void UpdateKinematics(double curr_time);
 
   void UpdateLinkRotationAngles();
 
@@ -122,6 +126,11 @@ class EnvActor::Impl : public ActorImpl {
   bool auto_start_enabled_;  // not used currently
 
   TrajectoryKinematics traj_kinematics_;
+  projectairsim::Pose last_pose_;  // before the last step
+  bool is_on_way_ = false;         // or else it waits for its trajectory
+
+  // A client may ask for another trajectory in the middle of a step
+  mutable std::mutex trajectory_lock_;
 
   std::unordered_map<std::string, AngleAxis> link_rotation_angles_;
   std::unordered_map<std::string, AngleAxis> link_rotation_rates_;
@@ -204,6 +213,10 @@ const Kinematics& EnvActor::GetKinematics() const {
   return static_cast<EnvActor::Impl*>(pimpl_.get())->GetKinematics();
 }
 
+EnvActor::Way EnvActor::GetLastWay() const {
+  return static_cast<EnvActor::Impl*>(pimpl_.get())->GetLastWay();
+}
+
 const std::unordered_map<std::string, AngleAxis>&
 EnvActor::GetLinkRotationAngles() const {
   return static_cast<EnvActor::Impl*>(pimpl_.get())->GetLinkRotationAngles();
@@ -227,7 +240,7 @@ void EnvActor::UpdateLinkRotationRates() {
   return static_cast<EnvActor::Impl*>(pimpl_.get())->UpdateLinkRotationRates();
 }
 
-void EnvActor::UpdateKinematics(TimeSec curr_time) {
+void EnvActor::UpdateKinematics(double curr_time) {
   return static_cast<EnvActor::Impl*>(pimpl_.get())
       ->UpdateKinematics(curr_time);
 }
@@ -294,6 +307,7 @@ const std::vector<Link>& EnvActor::Impl::GetLinks() { return links_; }
 const std::vector<Joint>& EnvActor::Impl::GetJoints() { return joints_; }
 
 std::shared_ptr<Trajectory> EnvActor::Impl::GetTrajectoryPtr() const {
+  std::lock_guard<std::mutex> lock(trajectory_lock_);
   return traj_ptr_;
 }
 
@@ -305,6 +319,7 @@ void EnvActor::Impl::SetTrajectory(const std::shared_ptr<Trajectory> traj_ptr,
                                    const float pitch_offset,
                                    const float yaw_offset) {
   if (traj_ptr) {
+    std::lock_guard<std::mutex> lock(trajectory_lock_);
     SetTrajectoryKinematics(to_loop, time_offset, x_offset, y_offset, z_offset,
                             roll_offset, pitch_offset, yaw_offset);
     traj_ptr_ = traj_ptr;
@@ -359,6 +374,8 @@ void EnvActor::Impl::SetTrajectoryKinematics(
 void EnvActor::Impl::LoadKinematics() {
   traj_kinematics_.kinematics.pose.position = origin_.translation_;
   traj_kinematics_.kinematics.pose.orientation = origin_.rotation_;
+  last_pose_ = traj_kinematics_.kinematics.pose;
+  is_on_way_ = false;
 }
 
 const Kinematics& EnvActor::Impl::GetKinematics() const {
@@ -398,14 +415,32 @@ void EnvActor::Impl::UpdateLinkRotationRates() {
   }
 }
 
-void EnvActor::Impl::UpdateKinematics(TimeSec curr_time) {
-  if (traj_ptr_) {
-    traj_ptr_->KinematicsUpdate(curr_time, traj_kinematics_);
+EnvActor::Way EnvActor::Impl::GetLastWay() const {
+  std::lock_guard<std::mutex> lock(trajectory_lock_);
+  return {last_pose_, traj_kinematics_.kinematics.pose};
+}
 
-    // // Publish kinematics as a topic
-    KinematicsMessage kine_msg(curr_time, GetKinematics());
-    topic_manager_.PublishTopic(env_actor_kinematic_topic, kine_msg);
+void EnvActor::Impl::UpdateKinematics(double curr_time) {
+  Kinematics kinematics;
+  {
+    std::lock_guard<std::mutex> lock(trajectory_lock_);
+    if (!traj_ptr_) return;
+
+    const auto& pose = traj_kinematics_.kinematics.pose;
+    const int& rounds = traj_kinematics_.traj_params.num_loops;
+    last_pose_ = pose;
+    const int last_rounds = rounds;
+    const bool was_on_way = is_on_way_;
+    is_on_way_ = traj_ptr_->KinematicsUpdate(curr_time, traj_kinematics_);
+    const bool starts_again = rounds != last_rounds && !traj_ptr_->IsClosed();
+    if (!was_on_way || starts_again) last_pose_ = pose;  // it was put there
+    kinematics = traj_kinematics_.kinematics;
   }
+
+  // Publish kinematics as a topic
+  const auto time_stamp = static_cast<TimeNano>(std::llround(curr_time * 1e9));
+  topic_manager_.PublishTopic(env_actor_kinematic_topic,
+                              KinematicsMessage(time_stamp, kinematics));
 }
 
 void EnvActor::Impl::OnBeginUpdate() {

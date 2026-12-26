@@ -6,6 +6,7 @@
 #include "core_sim/trajectory.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 #include "actor_impl.hpp"
@@ -55,8 +56,10 @@ class Trajectory::Impl : public Component {
             const std::vector<float>& vel_x, const std::vector<float>& vel_y,
             const std::vector<float>& vel_z);
 
-  void KinematicsUpdate(TimeSec curr_time,
+  bool KinematicsUpdate(double curr_time,
                         TrajectoryKinematics& traj_kinematics) const;
+
+  bool IsClosed() const;
 
   const std::string& GetName() const;
 
@@ -84,7 +87,7 @@ class Trajectory::Impl : public Component {
 
   float Interpolate(const std::vector<float>& time_array,
                     const std::vector<float>& param_array, int upper_index,
-                    int lower_index, float curr_time) const;
+                    int lower_index, double curr_time) const;
 };
 
 // class Trajectory
@@ -108,10 +111,14 @@ void Trajectory::Load(
       ->Load(traj_name, time, x, y, z, roll, pitch, yaw, vel_x, vel_y, vel_z);
 }
 
-void Trajectory::KinematicsUpdate(TimeSec curr_time,
+bool Trajectory::KinematicsUpdate(double curr_time,
                                   TrajectoryKinematics& traj_kinematics) const {
-  static_cast<Trajectory::Impl*>(pimpl_.get())
+  return static_cast<Trajectory::Impl*>(pimpl_.get())
       ->KinematicsUpdate(curr_time, traj_kinematics);
+}
+
+bool Trajectory::IsClosed() const {
+  return static_cast<Trajectory::Impl*>(pimpl_.get())->IsClosed();
 }
 
 // not currently called/used
@@ -146,9 +153,9 @@ void Trajectory::Impl::Load(
 
 const std::string& Trajectory::Impl::GetName() const { return traj_name_; }
 
-void Trajectory::Impl::KinematicsUpdate(TimeSec curr_time,
-                                        TrajectoryKinematics& traj_kinematics) const {
-  if (time_sec_.empty()) return;
+bool Trajectory::Impl::KinematicsUpdate(
+    double curr_time, TrajectoryKinematics& traj_kinematics) const {
+  if (time_sec_.empty()) return false;
 
   int lower;
   int upper;
@@ -156,14 +163,16 @@ void Trajectory::Impl::KinematicsUpdate(TimeSec curr_time,
   // incorporate time offset
   curr_time -= traj_kinematics.traj_params.time_offset;
 
-  // If looping is enabled, resets the curr_time to restart the motion
-  if (traj_kinematics.traj_params.to_loop) {
-    if (traj_kinematics.traj_params.num_loops == 0)
-      curr_time -= traj_kinematics.traj_params.num_loops * time_sec_.back();
-    else {
-      curr_time -= traj_kinematics.traj_params.num_loops *
-                   (time_sec_.back() - time_sec_.front());
-    }
+  // If looping is enabled, the motion starts again as soon as it has ended
+  const double end_time = time_sec_.back();
+  const double duration = end_time - time_sec_.front();
+  if (traj_kinematics.traj_params.to_loop && duration > 0.0) {
+    const double rounds =
+        std::ceil((curr_time - time_sec_.front()) / duration) - 1.0;
+    traj_kinematics.traj_params.num_loops =
+        static_cast<int>(std::max(rounds, 0.0));
+    if (rounds > 0.0)
+      curr_time = std::min(curr_time - rounds * duration, end_time);
   }
 
   // Env_actor will stay at origin until the first time entry.
@@ -202,18 +211,28 @@ void Trajectory::Impl::KinematicsUpdate(TimeSec curr_time,
     traj_kinematics.kinematics.pose.orientation =
         TransformUtils::ToQuaternion(roll, pitch, yaw);
     traj_kinematics.kinematics.twist.linear = Vector3(x_vel, y_vel, z_vel);
+    return true;
   }
+  return false;
+}
 
-  if (curr_time > time_sec_.back() && traj_kinematics.traj_params.to_loop) {
-    // Increment loop counter
-    traj_kinematics.traj_params.num_loops += 1;
-  }
+bool Trajectory::Impl::IsClosed() const {
+  if (time_sec_.empty()) return false;
+  constexpr float kSamePlace = 0.01f;  // m and rad
+  const Vector3 way(pose_x_.back() - pose_x_.front(),
+                    pose_y_.back() - pose_y_.front(),
+                    pose_z_.back() - pose_z_.front());
+  const Quaternion start = TransformUtils::ToQuaternion(
+      pose_roll_.front(), pose_pitch_.front(), pose_yaw_.front());
+  const Quaternion end = TransformUtils::ToQuaternion(
+      pose_roll_.back(), pose_pitch_.back(), pose_yaw_.back());
+  return way.norm() < kSamePlace && start.angularDistance(end) < kSamePlace;
 }
 
 float Trajectory::Impl::Interpolate(const std::vector<float>& time_array,
                                     const std::vector<float>& param_array,
                                     int upper_index, int lower_index,
-                                    float curr_time) const {
+                                    double curr_time) const {
   auto param_lower = param_array[lower_index];
   auto param_upper = param_array[upper_index];
   auto time_lower = time_array[lower_index];
@@ -225,11 +244,8 @@ float Trajectory::Impl::Interpolate(const std::vector<float>& time_array,
   }
 
   // Simple linear interpolation between the two given values
-  float param_val =
-      param_lower + (curr_time - time_lower) * ((param_upper - param_lower) /
-                                                (time_upper - time_lower));
-
-  return param_val;
+  const double share = (curr_time - time_lower) / (time_upper - time_lower);
+  return static_cast<float>(param_lower + share * (param_upper - param_lower));
 }
 
 // -----------------------------------------------------------------------------

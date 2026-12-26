@@ -67,6 +67,14 @@ class EnvActor : public Actor {
 
   const Kinematics& GetKinematics() const;
 
+  // Where it was before the last step and where it is now. Both are the same if
+  // it was put there, such as onto the start of its path.
+  struct Way {
+    projectairsim::Pose start;
+    projectairsim::Pose end;
+  };
+  Way GetLastWay() const;
+
   const std::unordered_map<std::string, AngleAxis>& GetLinkRotationAngles()
       const;
 
@@ -80,7 +88,8 @@ class EnvActor : public Actor {
 
   void UpdateLinkRotationRates();
 
-  void UpdateKinematics(TimeSec curr_time);
+  // Moves it to where it is at this time (seconds)
+  void UpdateKinematics(double curr_time);
 
   void BeginUpdate();
   void EndUpdate();

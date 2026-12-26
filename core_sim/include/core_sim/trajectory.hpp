@@ -28,7 +28,7 @@ struct TrajectoryParams {
   float yaw_offset = 0;
 
   bool to_loop = false;
-  int num_loops = 0;
+  int num_loops = 0;  // that are finished, KinematicsUpdate() counts them
 };
 
 struct TrajectoryKinematics {
@@ -59,8 +59,12 @@ class Trajectory {
             const std::vector<float>& vel_x, const std::vector<float>& vel_y,
             const std::vector<float>& vel_z);
 
-  void KinematicsUpdate(TimeSec curr_time,
+  // Returns false and changes nothing if nobody is on the way at this time
+  bool KinematicsUpdate(double curr_time,
                         TrajectoryKinematics& traj_kinematics) const;
+
+  // Does it end where it starts, so that nobody has to jump in a loop?
+  bool IsClosed() const;
 
   class Impl;
   class Loader;

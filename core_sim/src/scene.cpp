@@ -192,6 +192,23 @@ class Scene::Impl : public ComponentWithTopicsAndServiceMethods {
       const std::vector<float>& pose_pitch, const std::vector<float>& pose_yaw,
       const std::vector<float>& vel_x_lin, const std::vector<float>& vel_y_lin,
       const std::vector<float>& vel_z_lin);
+
+  // Returns nullptr and logs a warning if there is none with this name
+  EnvActor* FindEnvActor(const std::string& env_actor_name);
+
+  bool SetEnvActorTrajectory(const std::string& env_actor_name,
+                             const std::string& traj_name, float time_offset,
+                             float x_offset, float y_offset, float z_offset,
+                             float roll_offset, float pitch_offset,
+                             float yaw_offset, bool to_loop);
+
+  bool SetEnvActorLinkRotAngle(const std::string& env_actor_name,
+                               const std::string& link_name, float angle_deg);
+
+  bool SetEnvActorLinkRotRate(const std::string& env_actor_name,
+                              const std::string& link_name,
+                              float rotation_deg_per_sec);
+
   // Pull API: advance sim and return bundled state + events
   json Step(TimeNano dt_ns);
 
@@ -958,6 +975,52 @@ bool Scene::Impl::ImportNEDTrajectory(
   return false;
 }
 
+EnvActor* Scene::Impl::FindEnvActor(const std::string& env_actor_name) {
+  const int index = GetEnvActorIndex(env_actor_name);
+  if (index >= 0 && env_actors_[index]->GetType() == ActorType::kEnvActor)
+    return static_cast<EnvActor*>(env_actors_[index].get());
+  logger_.LogWarning(name_, "There is no environment actor '%s'.",
+                     env_actor_name.c_str());
+  return nullptr;
+}
+
+bool Scene::Impl::SetEnvActorTrajectory(const std::string& env_actor_name,
+                                        const std::string& traj_name,
+                                        float time_offset, float x_offset,
+                                        float y_offset, float z_offset,
+                                        float roll_offset, float pitch_offset,
+                                        float yaw_offset, bool to_loop) {
+  EnvActor* env_actor = FindEnvActor(env_actor_name);
+  if (env_actor == nullptr) return false;
+  const auto trajectory = GetTrajectoryPtrByName(traj_name);
+  if (trajectory == nullptr) {
+    logger_.LogWarning(name_,
+                       "'%s' keeps its trajectory, because there is none with "
+                       "the name '%s'.",
+                       env_actor_name.c_str(), traj_name.c_str());
+    return false;
+  }
+  env_actor->SetTrajectory(trajectory, to_loop, time_offset, x_offset, y_offset,
+                           z_offset, roll_offset, pitch_offset, yaw_offset);
+  return true;
+}
+
+bool Scene::Impl::SetEnvActorLinkRotAngle(const std::string& env_actor_name,
+                                          const std::string& link_name,
+                                          float angle_deg) {
+  EnvActor* env_actor = FindEnvActor(env_actor_name);
+  return env_actor != nullptr &&
+         env_actor->SetLinkRotationAngle(link_name, angle_deg);
+}
+
+bool Scene::Impl::SetEnvActorLinkRotRate(const std::string& env_actor_name,
+                                         const std::string& link_name,
+                                         float rotation_deg_per_sec) {
+  EnvActor* env_actor = FindEnvActor(env_actor_name);
+  return env_actor != nullptr &&
+         env_actor->SetLinkRotationRate(link_name, rotation_deg_per_sec);
+}
+
 bool Scene::Impl::SetWindVelocity(float v_x, float v_y, float v_z) {
   Environment::wind_velocity = Vector3(v_x, v_y, v_z);
   UpdateWindVelocity();
@@ -1051,6 +1114,27 @@ void Scene::Impl::RegisterServiceMethods() {
           &Scene::Impl::ImportNEDTrajectory, *this);
   RegisterServiceMethod(import_ned_trajectory, import_ned_trajectory_handler);
 
+  auto set_trajectory = ServiceMethod(
+      "SetEnvActorTrajectory",
+      {"env_actor_name", "traj_name", "time_offset", "x_offset", "y_offset",
+       "z_offset", "roll_offset", "pitch_offset", "yaw_offset", "to_loop"});
+  auto set_trajectory_handler = set_trajectory.CreateMethodHandler(
+      &Scene::Impl::SetEnvActorTrajectory, *this);
+  RegisterServiceMethod(set_trajectory, set_trajectory_handler);
+
+  auto set_link_angle = ServiceMethod(
+      "SetEnvActorLinkRotAngle", {"env_actor_name", "link_name", "angle_deg"});
+  auto set_link_angle_handler = set_link_angle.CreateMethodHandler(
+      &Scene::Impl::SetEnvActorLinkRotAngle, *this);
+  RegisterServiceMethod(set_link_angle, set_link_angle_handler);
+
+  auto set_link_rate =
+      ServiceMethod("SetEnvActorLinkRotRate",
+                    {"env_actor_name", "link_name", "rotation_deg_per_sec"});
+  auto set_link_rate_handler = set_link_rate.CreateMethodHandler(
+      &Scene::Impl::SetEnvActorLinkRotRate, *this);
+  RegisterServiceMethod(set_link_rate, set_link_rate_handler);
+
   auto set_wind_vel = ServiceMethod("SetWindVelocity", {"v_x", "v_y", "v_z"});
   auto set_wind_vel_handler =
       set_wind_vel.CreateMethodHandler(&Scene::Impl::SetWindVelocity, *this);
@@ -1133,8 +1217,7 @@ bool Scene::Impl::SceneTick() {
         if (env_actor->GetType() == ActorType::kEnvActor) {
           auto& env_actor_temp = static_cast<EnvActor&>(*env_actor);
 
-          TimeSec curr_time = SimClock::Get()->NanosToSec(sim_time_);
-          env_actor_temp.UpdateKinematics(curr_time);
+          env_actor_temp.UpdateKinematics(1e-9 * sim_time_);
         }
       }
     } catch (const Error& e) {
