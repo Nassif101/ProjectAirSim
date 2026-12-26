@@ -114,10 +114,11 @@ class AirSimSimpleFlightEstimator : public simple_flight::IStateEstimator {
     state.orientation = GetOrientation();
     state.linear_velocity = GetLinearVelocity();
     state.angular_velocity = GetAngularVelocity();
+    const auto accels = kinematics_->GetTotalAccels();
     state.linear_acceleration =
-        AirSimSimpleFlightCommon::ToAxis3r(kinematics_->accels.linear);
+        AirSimSimpleFlightCommon::ToAxis3r(accels.linear);
     state.angular_acceleration =
-        AirSimSimpleFlightCommon::ToAxis3r(kinematics_->accels.angular);
+        AirSimSimpleFlightCommon::ToAxis3r(accels.angular);
 
     return state;
   }

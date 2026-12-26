@@ -4,7 +4,12 @@
 // MIT License. All rights reserved.
 
 #include <algorithm>
+#include <cmath>
+#include <iterator>
 #include <memory>
+#include <new>
+#include <utility>
+#include <vector>
 
 #include "core_sim/actor.hpp"
 #include "core_sim/actor/robot.hpp"
@@ -104,6 +109,23 @@ TEST(FastPhysicsBody, BasePhysicsSetGetInertia) {
   EXPECT_EQ(body.GetInertia(), inertia);
   // Assert: check result from `EXPECT_EQ(body.GetInertiaInv(), inertia.inverse());`.
   EXPECT_EQ(body.GetInertiaInv(), inertia.inverse());
+}
+
+// Such as a single link with the inertia of a point mass, or two on one line
+TEST(FastPhysicsBody, DoesNotTurnAboutAxesWithoutInertia) {
+  using projectairsim::Vector3;
+  projectairsim::FastPhysicsBody body;
+  for (const Vector3& moments : {Vector3(0, 0, 0), Vector3(0, 2, 4)}) {
+    const projectairsim::Matrix3x3 inertia = moments.asDiagonal();
+    body.SetInertia(inertia);
+    EXPECT_EQ(body.GetInertia(), inertia);
+    const Vector3 expected(0, moments.y() > 0 ? 0.5f : 0.0f,
+                           moments.z() > 0 ? 0.25f : 0.0f);
+    const projectairsim::Matrix3x3 off =
+        body.GetInertiaInv() - projectairsim::Matrix3x3(expected.asDiagonal());
+    EXPECT_LT(off.norm(), 1e-6f) << body.GetInertiaInv();
+    EXPECT_GT(body.GetInertiaInv().determinant(), 0.0f);
+  }
 }
 
 TEST(FastPhysicsBody, GetPhysicsType) {
@@ -283,6 +305,19 @@ TEST(FastPhysicsBody, CalculateInertia) {
       EXPECT_FLOAT_EQ(inertia(2, 1), 0.0);
     }
   }
+}
+
+// Until it knows the environment, there is no gravity and no wind. Without
+// start values these would be whatever was in the memory before.
+TEST(FastPhysicsBody, BeginsWithoutAnEnvironment) {
+  using Body = projectairsim::TestFastPhysicsBody;
+  alignas(Body) unsigned char memory[sizeof(Body)];
+  std::fill(std::begin(memory), std::end(memory), 0x55);
+  auto body = new (memory) Body();
+  EXPECT_EQ(body->GetEnvGravity(), projectairsim::Vector3::Zero());
+  EXPECT_EQ(body->GetEnvAirDensity(), 0.0f);
+  EXPECT_EQ(body->GetEnvWindVelocity(), projectairsim::Vector3::Zero());
+  body->~Body();
 }
 
 TEST(FastPhysicsBody, MassIncludesAllLinks) {
@@ -476,6 +511,42 @@ TEST(FastPhysicsBody, ReadWriteRobotData) {
       EXPECT_EQ(kin_robot.pose.position, kin.pose.position);
     }
   }
+}
+
+// Without a better description, a vehicle is a box with propellers
+TEST(FastPhysicsBody, KnowsItsSize) {
+  projectairsim::Simulator simulator;
+  simulator.LoadSceneWithJSON(physics_test_config);
+  auto& robot = dynamic_cast<projectairsim::Robot&>(
+      simulator.GetScene().GetActors()[0].get());
+  Eigen::AlignedBox3d body, propellers;
+  for (const auto& corner : projectairsim::GetBodyCorners(robot))
+    body.extend(corner);
+  for (const auto& corner : projectairsim::GetPropellerCorners(robot))
+    propellers.extend(corner);
+  const Eigen::Vector3d half_box(0.09, 0.055, 0.02);
+  EXPECT_LT((body.max() - half_box).norm(), 1e-5);
+  EXPECT_LT((body.min() + half_box).norm(), 1e-5);
+
+  // Without a box for the drag, its inertia tells the size
+  auto config = nlohmann::json::parse(physics_test_config);
+  config["actors"][0]["robot-config"]["links"][0]["inertial"].erase(
+      "aerodynamics");
+  projectairsim::Simulator other_simulator;
+  other_simulator.LoadSceneWithJSON(config.dump());
+  Eigen::AlignedBox3d other_body;
+  for (const auto& corner :
+       projectairsim::GetBodyCorners(dynamic_cast<projectairsim::Robot&>(
+           other_simulator.GetScene().GetActors()[0].get())))
+    other_body.extend(corner);
+  EXPECT_LT((other_body.max() - half_box).norm(), 1e-5);
+  EXPECT_LT((other_body.min() + half_box).norm(), 1e-5);
+
+  const double reach = 0.253 + 0.5 * 0.2286;  // to the tip of a propeller
+  const Eigen::Vector3d farthest(reach, reach, -0.01);
+  EXPECT_LT((propellers.max() - farthest).norm(), 1e-5);
+  EXPECT_LT((propellers.min() - Eigen::Vector3d(-reach, -reach, -0.01)).norm(),
+            1e-5);
 }
 
 TEST(FastPhysicsBody, IsStillGrounded) {
@@ -1187,8 +1258,9 @@ class FeltAcceleration : public ::testing::Test {
     model_.StepPhysicsBody(kStep, body_);
 
     const auto& kinematics = robot_->GetKinematics();
-    felt_ += (kinematics.accels.linear + kinematics.contact_accel) * kStepSec;
-    hardest_ = std::max(hardest_, kinematics.contact_accel.norm());
+    felt_ += (kinematics.accels.linear + kinematics.contact_accels.linear) *
+             kStepSec;
+    hardest_ = std::max(hardest_, kinematics.contact_accels.linear.norm());
   }
 
   projectairsim::Vector3 Speed() const {
@@ -1244,6 +1316,218 @@ TEST_F(FeltAcceleration, AddsUpWhenHittingAWall) {
   EXPECT_GT(hardest_, 0.0f) << "Should reach the wall";
   EXPECT_LT(Speed().x(), 0.5f);
   EXPECT_NEAR(felt_.x(), Speed().x(), 0.02f);
+}
+
+// A vehicle runs into something flat that does not move
+class Obstacle : public ::testing::Test {
+ protected:
+  using Vector3 = projectairsim::Vector3;
+
+  void SetUp() override {
+    simulator_.LoadSceneWithJSON(physics_test_config);
+    robot_ = dynamic_cast<projectairsim::Robot*>(
+        &simulator_.GetScene().GetActors()[0].get());
+    MakeVehicle();
+  }
+
+  void MakeVehicle() {
+    body_ = std::make_shared<projectairsim::TestFastPhysicsBody>(*robot_);
+    SetSize({0.49f, 0.49f, 0.15f});
+  }
+
+  // Half of the length, width and height of the vehicle
+  void SetSize(const Vector3& half) {
+    corners_.clear();
+    std::vector<Eigen::Vector3d> points, obstacle;
+    const auto turn =
+        projectairsim::Quaternion::FromTwoVectors(Vector3::UnitZ(), normal_);
+    for (float x : {-1.0f, 1.0f}) {
+      for (float y : {-1.0f, 1.0f}) {
+        for (float z : {-1.0f, 1.0f}) {
+          corners_.push_back(half.cwiseProduct(Vector3(x, y, z)));
+          points.push_back(corners_.back().cast<double>());
+          const Vector3 place(100 * x, 100 * y, 5 * z - 5);
+          obstacle.push_back((surface_ + turn * place).cast<double>());
+        }
+      }
+    }
+    obstacles_.Clear();
+    obstacles_.Add("obstacle", obstacle, 0.0);
+    body_->SetObstacles(&obstacles_, points);
+  }
+
+  void Start(const Vector3& position, const Vector3& speed, float roll,
+             float pitch, float yaw) {
+    projectairsim::Kinematics kinematics;
+    kinematics.pose.position = position;
+    kinematics.pose.orientation =
+        projectairsim::TransformUtils::ToQuaternion(roll, pitch, yaw);
+    kinematics.twist.linear = speed;
+    kinematics.twist.angular = Vector3::Zero();
+    kinematics.accels.linear = Vector3::Zero();
+    kinematics.accels.angular = Vector3::Zero();
+    robot_->UpdateKinematics(kinematics);
+  }
+
+  // Flies with this push from the motors, in the directions of the world.
+  void Fly(float seconds, const Vector3& push) {
+    for (int i = 0; i < std::lround(seconds / kStepSec); ++i) {
+      body_->SetExternalWrench(projectairsim::Wrench(push, Vector3::Zero()));
+      model_.StepPhysicsBody(kStep, body_);
+      deepest_ = std::max(deepest_, -Nearest().first);
+      most_energy_ = std::max(most_energy_, Energy());
+    }
+  }
+
+  // The corner that is nearest to the obstacle or deepest inside of it
+  std::pair<float, Vector3> Nearest() const {
+    std::pair<float, Vector3> nearest(1e9f, Vector3::Zero());
+    const auto& pose = robot_->GetKinematics().pose;
+    for (const auto& corner : corners_) {
+      const Vector3 place = pose.position + pose.orientation * corner;
+      const float gap = normal_.dot(place - surface_);
+      if (gap < nearest.first) nearest = {gap, place};
+    }
+    return nearest;
+  }
+
+  // From moving, turning and height
+  double Energy() const {
+    const auto& twist = robot_->GetKinematics().twist;
+    return 0.5 * body_->GetMass() * twist.linear.squaredNorm() +
+           0.5 * twist.angular.dot(body_->GetInertia() * twist.angular) -
+           Weight() * Place().z();
+  }
+
+  // Comes to rest on one of its sides, not on a corner or an edge
+  void ExpectLying() const {
+    EXPECT_EQ(Speed(), 0.0f) << "Should come to rest";
+    EXPECT_EQ(Turning(), 0.0f) << "Should come to rest";
+    const auto& kinematics = robot_->GetKinematics();
+    EXPECT_EQ(kinematics.accels.linear, Vector3::Zero());
+    EXPECT_EQ(kinematics.accels.angular, Vector3::Zero());
+    EXPECT_EQ(kinematics.contact_accels.linear, Vector3::Zero());
+    EXPECT_NEAR(Nearest().first, 0.0f, 0.01f) << "Should lie on the ground";
+    const Vector3 down = robot_->GetKinematics().pose.orientation.conjugate() *
+                         Vector3(0, 0, 1);
+    EXPECT_GT(down.cwiseAbs().maxCoeff(), 0.9999f) << "Should lie on a side";
+  }
+
+  Vector3 Place() const { return robot_->GetKinematics().pose.position; }
+  float Speed() const { return robot_->GetKinematics().twist.linear.norm(); }
+  float Turning() const { return robot_->GetKinematics().twist.angular.norm(); }
+  float Weight() const {
+    return body_->GetMass() * projectairsim::EarthUtils::kGravity;
+  }
+
+  static constexpr TimeNano kStep = 3000000;
+  static constexpr float kStepSec = 0.003f;
+
+  projectairsim::Simulator simulator_;
+  projectairsim::Robot* robot_ = nullptr;
+  std::shared_ptr<projectairsim::TestFastPhysicsBody> body_;
+  projectairsim::FastPhysicsModel model_;
+  Vector3 normal_ = Vector3(0, 0, -1);  // the ground, at a height of 0
+  Vector3 surface_ = Vector3::Zero();
+  std::vector<Vector3> corners_;
+  projectairsim::Obstacles obstacles_;
+  float deepest_ = 0.0f;  // the deepest that a corner was in the obstacle
+  double most_energy_ = -1e9;
+};
+
+TEST_F(Obstacle, LetsGoOfTheVehicle) {
+  normal_ = Vector3(-1, 0, 0);
+  surface_ = Vector3(2, 0, 0);
+  for (float speed : {1.0f, 3.0f, 10.0f}) {
+    SCOPED_TRACE(speed);
+    MakeVehicle();
+    Start({0, 0, -4}, {speed, 0.2f * speed, 0}, 0.0f, -0.1f, -0.785f);
+    Fly(3.0f, {0, 0, -Weight()});
+    const Vector3 before = Place();
+    Fly(1.0f, {-0.5f * Weight(), 0, -Weight()});
+    EXPECT_LT(Place().x(), before.x() - 1.0f)
+        << "Should fly away when the motors push it away";
+  }
+}
+
+TEST_F(Obstacle, StopsATiltedFall) {
+  for (float roll : {0.0f, 0.1f, 0.5f, 1.2f, 3.1f}) {
+    SCOPED_TRACE(roll);
+    MakeVehicle();
+    Start({0, 0, -1}, {0.3f, 0, 1}, roll, 0.05f, 0.4f);
+    const double energy = Energy();
+    most_energy_ = energy;
+    Fly(5.0f, Vector3::Zero());
+    EXPECT_LE(most_energy_, energy * 1.01) << "Should not gain energy";
+    EXPECT_EQ(deepest_, 0.0f) << "Should stay out of the ground";
+    ExpectLying();
+  }
+}
+
+TEST_F(Obstacle, LetsAMovedVehicleFall) {
+  for (bool starts_landed : {false, true}) {
+    SCOPED_TRACE(starts_landed);
+    Start({0, 0, -1}, Vector3::Zero(), 0.0f, 0.0f, 0.0f);
+    MakeVehicle();
+    body_->SetIsGrounded(starts_landed);
+    Fly(5.0f, Vector3::Zero());
+    if (starts_landed) {
+      EXPECT_EQ(Place(), Vector3(0, 0, -1)) << "Should wait where it starts";
+    } else {
+      ExpectLying();
+    }
+
+    Start({0, 0, -9}, Vector3::Zero(), 0.0f, 0.0f, 0.0f);
+    Fly(0.5f, Vector3::Zero());
+    EXPECT_NEAR(Place().z(), -9.0f + 0.5f * 9.81f * 0.25f, 0.05f)
+        << "Should fall after somebody put it into the air";
+  }
+}
+
+TEST_F(Obstacle, GoesOnFromWhereAScriptPutsItDuringAStep) {
+  for (bool knows_obstacles : {true, false}) {
+    SCOPED_TRACE(knows_obstacles);
+    Start({0, 0, -5}, Vector3::Zero(), 0.0f, 0.0f, 0.0f);
+    if (knows_obstacles) MakeVehicle();
+    Fly(0.03f, Vector3::Zero());
+
+    body_->ReadRobotData();
+    const auto next_kinematics = robot_->GetKinematics();
+    Start({3, 0, -9}, {1, 0, 0}, 0.0f, 0.0f, 0.0f);
+    EXPECT_FALSE(body_->WriteRobotData(next_kinematics));
+    EXPECT_EQ(Place(), Vector3(3, 0, -9));
+    Fly(0.03f, Vector3::Zero());
+    EXPECT_LT((Place() - Vector3(3.03f, 0, -8.996f)).norm(), 0.002f);
+  }
+}
+
+// The motors can push it over the ground and lift it off
+TEST_F(Obstacle, StandsUntilTheMotorsMoveIt) {
+  body_->SetFriction(0.5f);
+  Start({0, 0, -0.2f}, Vector3::Zero(), 0.0f, 0.0f, 0.0f);
+  Fly(1.0f, Vector3::Zero());
+  ExpectLying();
+  const Vector3 start = Place();
+  Fly(1.0f, {0.4f * Weight(), 0, 0});
+  EXPECT_EQ(Place(), start) << "Friction should hold it";
+  Fly(1.0f, {0.6f * Weight(), 0, 0});
+  EXPECT_NEAR(Place().x(), 0.5f * 0.1f * 9.81f, 0.01f) << "Should slide";
+  EXPECT_NEAR(Nearest().first, 0.0f, 0.002f);
+  Fly(1.0f, {0, 0, -1.2f * Weight()});
+  EXPECT_NEAR(Place().z(), start.z() - 0.5f * 0.2f * 9.81f, 0.03f)
+      << "Should take off";
+}
+
+TEST_F(Obstacle, StopsABigVehicle) {
+  body_->SetMass(1200.0f);
+  body_->SetInertia(Vector3(9000, 5000, 13000).asDiagonal());
+  SetSize({3.0f, 5.0f, 0.8f});
+  Start({0, 0, -4}, {0, 0, 2}, 0.2f, 0.1f, 0.0f);
+  const double energy = Energy();
+  Fly(5.0f, Vector3::Zero());
+  EXPECT_LE(most_energy_, energy * 1.01) << "Should not gain energy";
+  EXPECT_EQ(deepest_, 0.0f) << "Should stay out of the ground";
+  ExpectLying();
 }
 
 // TODO TEST(FastPhysicsModel, SetWrenchesOnPhysicsBody) {}

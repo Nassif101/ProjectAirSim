@@ -26,6 +26,9 @@ class Collision {
 
   float GetFriction() const;
 
+  // Does the configuration tell how large it is? Otherwise it is 0.
+  bool HasFriction() const;
+
  private:
   friend class Link;
 

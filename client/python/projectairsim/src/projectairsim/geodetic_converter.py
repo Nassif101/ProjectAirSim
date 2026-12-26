@@ -11,6 +11,7 @@ class GeodeticConverter:
         assert abs(home_latitude) <= 90
         assert abs(home_longitude) <= 180
 
+        self._home_altitude = home_altitude
         self.home_ecef = self.geodetic_to_ecef(
             np.array([home_latitude, home_longitude, home_altitude])
         )
@@ -18,15 +19,10 @@ class GeodeticConverter:
         home_latitude_rad = math.radians(home_latitude)
         home_longitude_rad = math.radians(home_longitude)
 
-        phiP = math.atan2(
-            self.home_ecef[2],
-            math.sqrt(pow(self.home_ecef[0], 2) + pow(self.home_ecef[1], 2)),
-        )
-
-        self._ecef_to_ned_matrix = self._nRe(phiP, home_longitude_rad)
-        self._ned_to_ecef_matrix = self._nRe(
-            home_latitude_rad, home_longitude_rad
-        ).T
+        # Down is at a right angle to the ellipsoid, so this takes the geodetic
+        # latitude and not the angle at the centre of the earth
+        self._ecef_to_ned_matrix = self._nRe(home_latitude_rad, home_longitude_rad)
+        self._ned_to_ecef_matrix = self._ecef_to_ned_matrix.T
 
     def _nRe(self, lat_radians, lon_radians):
         sLat = math.sin(lat_radians)
@@ -78,4 +74,7 @@ class GeodeticConverter:
     def geodetic_to_ned(self, lat_long_alt):
         """Converts geodetic coordinates to North, East, Down."""
         ecef = self.geodetic_to_ecef(lat_long_alt)
-        return self.ecef_to_ned(ecef)
+        ned = self.ecef_to_ned(ecef)
+        # The world of the simulator is flat, so a height is the same everywhere
+        ned[2] = self._home_altitude - lat_long_alt[2]
+        return ned

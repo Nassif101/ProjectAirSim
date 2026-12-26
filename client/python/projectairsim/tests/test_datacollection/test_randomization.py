@@ -544,9 +544,9 @@ def test_entity_converts_coordinates_from_geo_to_ue(landingpad_with_translater):
     pose_generator.run([landingpad_with_translater])
     converter = GeodeticConverter(45, 61, 2)  # Arbitrary home lat/lon/altitude.
     actual_converted_poses = [
-        [-2402054, -5317833, 3792354, 0, 0, 0],
-        [-2402055, -5317835, 3792353, 0, 0, 0],
-        [-2402056, -5317838, 3792352, 0, 0, 0],
+        [-2389304, -5317833, 2, 0, 0, 0],
+        [-2389305, -5317835, 0, 0, 0, 0],
+        [-2389306, -5317838, -3, 0, 0, 0],
     ]
 
     # * Act

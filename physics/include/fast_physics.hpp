@@ -15,6 +15,8 @@
 #include "core_sim/math_utils.hpp"
 #include "core_sim/physics_common_types.hpp"
 #include "core_sim/transforms/transform_tree.hpp"
+#include "obstacles.hpp"
+#include "robot_contacts.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -41,12 +43,26 @@ class FastPhysicsBody : public BasePhysicsBody {
       const std::vector<Link>& links);
 
   void ReadRobotData();
-  void WriteRobotData(const Kinematics& kinematics,
+  // Returns false and changes nothing if somebody else has moved the robot
+  // since it was read
+  bool WriteRobotData(const Kinematics& kinematics,
                       TimeNano external_time_stamp = -1);
 
   bool IsStillGrounded();
   bool IsLandingCollision();
   bool NeedsCollisionResponse(const Kinematics& next_kin);
+
+  // Makes the body look itself for what is in its way. It gets the shape of the
+  // solid around these points and its propellers, or around the box of its
+  // configuration and its propellers if there are no points. Otherwise somebody
+  // else has to report its contacts. That is always so for robots with wheels:
+  // then this returns false.
+  bool SetObstacles(const Obstacles* obstacles,
+                    const std::vector<Eigen::Vector3d>& points);
+  bool FindsObstacles() const { return contacts_.KnowsObstacles(); }
+
+  // Changes a step of the body so that it stays out of all obstacles
+  void AvoidObstacles(TimeSec dt_sec, Kinematics* next_kin);
 
   // These conversion operators allow this object to be passed directly to
   // TransformTree methods
@@ -75,16 +91,19 @@ class FastPhysicsBody : public BasePhysicsBody {
 
   Robot sim_robot_;
 
-  bool is_grounded_;
-  Vector3 env_gravity_;
-  float env_air_density_;
-  Vector3 env_wind_velocity_;
+  bool is_grounded_ = false;
+  Vector3 env_gravity_ = Vector3::Zero();
+  float env_air_density_ = 0.0f;
+  Vector3 env_wind_velocity_ = Vector3::Zero();
   Vector3 ext_force_ = Vector3::Zero();
   std::vector<DragFace> drag_faces_;
   std::vector<std::reference_wrapper<const Link>> lift_drag_links_;
   std::unordered_map<std::string, const float*> lift_drag_control_angles_;
   std::vector<std::reference_wrapper<const Rotor>> airflow_rotors_;
   std::vector<ExternalWrenchEntry> external_wrench_entries_;
+
+  RobotContacts contacts_;  // if it finds obstacles itself
+  uint64_t kinematics_version_ = 0;  // of the robot's, after the last step
 
   CollisionInfo collision_info_;
 

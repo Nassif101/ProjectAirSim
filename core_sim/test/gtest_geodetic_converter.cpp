@@ -375,10 +375,10 @@ TEST(GeodeticConverter, geodetic2Ned) {
     double n, e, d;
     geoConverter.geodetic2Ned(lat, lon, alt, &n, &e, &d);
 
-    auto error = 5.0;
+    auto error = 0.1;
     ASSERT_NEAR(n, 1334.3, error);
     ASSERT_NEAR(e, -2543.6, error);
-    ASSERT_NEAR(d, 359.65, error);
+    ASSERT_NEAR(d, 359.0, error);
   }
 }
 
@@ -558,5 +558,49 @@ TEST(GeodeticConverter, enu2Geodetic) {
     ASSERT_NEAR(lat, 45.976, error);
     ASSERT_NEAR(lon, 7.658, error);
     ASSERT_NEAR(alt, 4531., error);
+  }
+}
+
+TEST(GeodeticConverter, IsRightFarFromHome) {
+  const projectairsim::GeodeticConverter converter(53.46, 9.97, 30.0f);
+
+  double north, east, down;
+  converter.geodetic2Ned(53.53, 10.05, 130.0f, &north, &east, &down);
+
+  // From another library, pymap3d
+  EXPECT_NEAR(north, 7793.822, 0.01);
+  EXPECT_NEAR(east, 5305.082, 0.01);
+  EXPECT_NEAR(down, -100.0, 0.001) << "The world should be flat";
+}
+
+TEST(GeodeticConverter, ComesBackToTheSamePlace) {
+  for (double home_latitude : {-80.0, -33.0, 0.0, 47.6, 80.0}) {
+    SCOPED_TRACE(home_latitude);
+    const projectairsim::GeodeticConverter converter(home_latitude, 9.97,
+                                                     30.0f);
+    double x, y, z;
+    converter.ned2Ecef(4000.0, -3000.0, -500.0f, &x, &y, &z);
+    double north, east, down;
+    converter.ecef2Ned(x, y, z, &north, &east, &down);
+    EXPECT_NEAR(north, 4000.0, 1e-6);
+    EXPECT_NEAR(east, -3000.0, 1e-6);
+    EXPECT_NEAR(down, -500.0, 1e-6);
+
+    double latitude, longitude;
+    float altitude;
+    converter.ned2Geodetic(4000.0, -3000.0, -500.0f, &latitude, &longitude,
+                           &altitude);
+    converter.geodetic2Ned(latitude, longitude, altitude, &north, &east, &down);
+    EXPECT_NEAR(north, 4000.0, 1e-4);
+    EXPECT_NEAR(east, -3000.0, 1e-4);
+    EXPECT_NEAR(down, -500.0, 0.001);
+
+    // The earth is 780 m below the flat world there
+    converter.ned2Geodetic(-60000.0, 80000.0, -500.0f, &latitude, &longitude,
+                           &altitude);
+    converter.geodetic2Ned(latitude, longitude, altitude, &north, &east, &down);
+    EXPECT_NEAR(north, -60000.0, 1e-3);
+    EXPECT_NEAR(east, 80000.0, 1e-3);
+    EXPECT_NEAR(down, -500.0, 0.001);
   }
 }

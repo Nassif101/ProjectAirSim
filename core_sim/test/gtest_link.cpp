@@ -108,3 +108,43 @@ TEST(Link, GetID) {
   // Assert: check result from `EXPECT_EQ(link.GetID(), "a");`.
   EXPECT_EQ(link.GetID(), "a");
 }
+
+// A restitution above 1 or a negative friction would add energy
+TEST(Link, LimitsRestitutionAndFriction) {
+  struct Case {
+    double restitution, friction;
+    float expected_restitution, expected_friction;
+  };
+  for (const Case& settings :
+       {Case{0.1, 0.5, 0.1f, 0.5f}, Case{1.0, 1.5, 1.0f, 1.5f},
+        Case{2.0, -0.5, 1.0f, 0.0f}, Case{-1.0, 0.0, 0.0f, 0.0f}}) {
+    SCOPED_TRACE(testing::Message()
+                 << settings.restitution << ", " << settings.friction);
+    const json config = {{"name", "a"},
+                         {"collision",
+                          {{"restitution", settings.restitution},
+                           {"friction", settings.friction}}}};
+    auto link = projectairsim::Robot::MakeLink();
+    projectairsim::Robot::LoadLink(link, config);
+    const auto& collision = link.GetCollision();
+    EXPECT_EQ(collision.GetRestitution(), settings.expected_restitution);
+    EXPECT_EQ(collision.GetFriction(), settings.expected_friction);
+  }
+}
+
+// A friction of 0 can mean that something glides as on ice, or that nobody has
+// thought of it
+TEST(Link, KnowsIfItsFrictionIsSet) {
+  const json with = {{"name", "a"}, {"collision", {{"friction", 0.0}}}};
+  const json without = {{"name", "a"}, {"collision", {{"restitution", 0.1}}}};
+  const json nothing = {{"name", "a"}};
+  for (const auto& [config, is_set] : std::vector<std::pair<json, bool>>{
+           {with, true}, {without, false}, {nothing, false}}) {
+    SCOPED_TRACE(config.dump());
+    auto link = projectairsim::Robot::MakeLink();
+    projectairsim::Robot::LoadLink(link, config);
+    EXPECT_EQ(link.GetCollision().HasFriction(), is_set);
+    EXPECT_EQ(link.GetCollision().GetFriction(), 0.0f);
+    EXPECT_TRUE(link.GetCollision().IsCollisionEnabled());
+  }
+}

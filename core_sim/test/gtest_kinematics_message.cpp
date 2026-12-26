@@ -104,3 +104,18 @@ TEST(KinematicsMessage, SerializationIsDeterministicAfterRoundTrip) {
   // Assert: check result from `EXPECT_EQ(unpacked.Serialize(), packed);`.
   EXPECT_EQ(unpacked.Serialize(), packed);
 }
+
+TEST(KinematicsMessage, TellsHowTheSpeedsReallyChange) {
+  using projectairsim::Vector3;
+  // It slides over a floor that carries it and does not let it turn over
+  projectairsim::Kinematics kinematics;
+  kinematics.accels = {Vector3(1.0f, 0.0f, 9.8f), Vector3(0.0f, -3.0f, 0.5f)};
+  kinematics.contact_accels = {Vector3(-5.0f, 0.0f, -9.8f),
+                               Vector3(0.0f, 3.0f, -0.2f)};
+
+  const auto told =
+      projectairsim::KinematicsMessage(1, kinematics).GetKinematics().accels;
+
+  ExpectVectorEq(told.linear, Vector3(-4.0f, 0.0f, 0.0f));
+  ExpectVectorEq(told.angular, Vector3(0.0f, 0.0f, 0.3f));
+}

@@ -119,10 +119,9 @@ class VehicleStateEstimator : public vehicle_apis::IStateEstimator {
     state.orientation = Utils::ToAxis4r(kinematics.pose.orientation);
     state.linear_velocity = Utils::ToAxis3r(kinematics.twist.linear);
     state.angular_velocity = Utils::ToAxis3r(kinematics.twist.angular);
-    state.linear_acceleration =
-        Utils::ToAxis3r(kinematics.accels.linear);
-    state.angular_acceleration =
-        Utils::ToAxis3r(kinematics.accels.angular);
+    const auto accels = kinematics.GetTotalAccels();
+    state.linear_acceleration = Utils::ToAxis3r(accels.linear);
+    state.angular_acceleration = Utils::ToAxis3r(accels.angular);
 
     return state;
   }

@@ -16,6 +16,7 @@
 #include "core_sim/sensors/camera.hpp"
 #include "core_sim/service_method.hpp"
 #include "nng/nng.h"
+#include "physics_world.hpp"
 #include "tile_manager.hpp"
 
 namespace projectairsim = microsoft::projectairsim;
@@ -239,6 +240,104 @@ void SetRobotHasCollided(int actor_index, bool has_collided) {
   } else {
     // TODO Log warning
   }
+}
+
+namespace {
+
+projectairsim::Obstacles* GetObstacles() {
+  return simserver ? &simserver->GetPhysicsWorld()->GetObstacles() : nullptr;
+}
+
+std::vector<Eigen::Vector3d> ToVectors(
+    const UnityInterop::InteropVector3* points, int count) {
+  std::vector<Eigen::Vector3d> vectors;
+  for (int i = 0; points != nullptr && i < count; ++i)
+    vectors.emplace_back(points[i].x, points[i].y, points[i].z);
+  return vectors;
+}
+
+// The columns are three axes and the origin
+Eigen::Affine3d ToPlace(const UnityInterop::InteropVector3* columns) {
+  const auto axes = ToVectors(columns, 4);
+  Eigen::Affine3d place;
+  place.linear() << axes[0], axes[1], axes[2];
+  place.translation() = axes[3];
+  return place;
+}
+
+}  // namespace
+
+void ClearObstacles() {
+  if (auto* obstacles = GetObstacles()) obstacles->Clear();
+}
+
+int AddObstacle(const char* name, const UnityInterop::InteropVector3* points,
+                int point_count, float radius,
+                const UnityInterop::InteropVector3* columns) {
+  auto* obstacles = GetObstacles();
+  if (obstacles == nullptr || name == nullptr || columns == nullptr) return -1;
+  return obstacles->Add(name, ToVectors(points, point_count), radius,
+                        ToPlace(columns));
+}
+
+int AddObstacleMesh(const UnityInterop::InteropVector3* points, int point_count,
+                    const int* triangles, int triangle_count) {
+  auto* obstacles = GetObstacles();
+  if (obstacles == nullptr || triangles == nullptr || triangle_count <= 0)
+    return -1;
+  const auto* end = triangles + 3 * static_cast<size_t>(triangle_count);
+  return obstacles->AddMesh(ToVectors(points, point_count),
+                            std::vector<int>(triangles, end));
+}
+
+int PlaceObstacleMesh(const char* name, int mesh,
+                      const UnityInterop::InteropVector3* columns) {
+  auto* obstacles = GetObstacles();
+  if (obstacles == nullptr || name == nullptr || columns == nullptr) return -1;
+  return obstacles->Place(name, mesh, ToPlace(columns));
+}
+
+bool MoveObstacle(int number, const UnityInterop::InteropVector3* columns) {
+  auto* obstacles = GetObstacles();
+  return obstacles != nullptr && columns != nullptr &&
+         obstacles->Move(number, ToPlace(columns));
+}
+
+int AddObstacleHeights(const char* name, UnityInterop::InteropVector3 origin,
+                       UnityInterop::InteropVector3 step, int count_x,
+                       int count_y, const float* heights,
+                       const unsigned char* is_solid) {
+  auto* obstacles = GetObstacles();
+  if (obstacles == nullptr || name == nullptr || heights == nullptr ||
+      is_solid == nullptr || count_x < 2 || count_y < 2) {
+    return -1;
+  }
+  projectairsim::HeightField field;
+  field.place = Eigen::Vector2d(origin.x, origin.y);
+  field.step = Eigen::Vector2d(step.x, step.y);
+  field.count_x = count_x;
+  field.count_y = count_y;
+  field.depths.assign(heights,
+                      heights + static_cast<size_t>(count_x) * count_y);
+  for (float& depth : field.depths) depth = origin.z + step.z * depth;
+  const auto* end = is_solid + static_cast<size_t>(count_x - 1) * (count_y - 1);
+  if (std::find(is_solid, end, 0) != end) {
+    field.holes.assign(is_solid, end);
+    field.holes.flip();
+  }
+  return obstacles->AddHeightField(name, std::move(field));
+}
+
+void RemoveObstacle(int number) {
+  if (auto* obstacles = GetObstacles()) obstacles->Remove(number);
+}
+
+bool SetRobotBody(int actor_index, const UnityInterop::InteropVector3* points,
+                  int point_count) {
+  projectairsim::Robot robot;
+  return GetRobotByActorIndex(actor_index, robot) &&
+         simserver->GetPhysicsWorld()->SetRobotBody(
+             robot.GetID(), ToVectors(points, point_count));
 }
 
 bool GetCameraByIndex(int actor_index, int sensor_index,

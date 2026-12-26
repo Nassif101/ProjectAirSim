@@ -311,9 +311,10 @@ TEST(ImuErrors, FeelsWhenTheRobotHitsSomething) {
     ImuFlight flight(Exact({{"update-frequency", frequency}}), "IMU1",
                      "/Drone1", step);
     flight.Read(20);
-    flight.kinematics.contact_accel = Vector3(0.0f, 0.0f, -0.7e9f / step);
+    flight.kinematics.contact_accels.linear =
+        Vector3(0.0f, 0.0f, -0.7e9f / step);
     auto readings = flight.Read(1);
-    flight.kinematics.contact_accel = Vector3::Zero();
+    flight.kinematics.contact_accels.linear = Vector3::Zero();
     for (const auto& reading : flight.Read(100)) readings.push_back(reading);
 
     const auto felt = Accelerations(readings);
@@ -327,6 +328,52 @@ TEST(ImuErrors, FeelsWhenTheRobotHitsSomething) {
     EXPECT_LT(hardest, 8 * 9.81f);
     EXPECT_NEAR(felt.back().norm(), 0.0f, 0.01f) << "Should be over";
   }
+}
+
+TEST(ImuErrors, FeelsItsWeightWhenItGlidesToAStop) {
+  // General description:
+  // Verifies that whatever carries the robot does it at once, only the changes
+  // of its speed take some milliseconds. It falls, glides over the ground and
+  // stops, which are three ways of the physics to tell how it moves.
+  const TimeNano step = 3 * kMillisecond;
+  const float dt = step * 1e-9f, gravity = 9.80665f, friction = 5.0f;
+  ImuFlight flight(Exact({{"update-frequency", 0.0}}), "IMU1", "/Drone1", step);
+  Vector3& accel = flight.kinematics.accels.linear;
+  Vector3& contact = flight.kinematics.contact_accels.linear;
+  accel = Vector3(0, 0, gravity);
+  EXPECT_NEAR(flight.Read(20).back().GetLinearAcceleration().norm(), 0, 1e-3f);
+
+  contact = Vector3(-friction, 0, -gravity);
+  const auto gliding = Accelerations(flight.Read(100));
+  for (const auto& felt : gliding) EXPECT_NEAR(felt.z(), 0, 0.02f * gravity);
+  EXPECT_NEAR(gliding.back().x(), -friction, 0.01f);
+
+  accel = Vector3::Zero();  // the ground holds it from now on
+  contact = Vector3(-0.3f * friction, 0, 0);
+  auto stopping = Accelerations(flight.Read(1));
+  contact = Vector3::Zero();
+  for (const auto& felt : Accelerations(flight.Read(50)))
+    stopping.push_back(felt);
+  for (const auto& felt : stopping) EXPECT_NEAR(felt.z(), 0, 0.02f * gravity);
+
+  float speed = 0.0f;
+  for (const auto& felt : gliding) speed -= felt.x() * dt;
+  for (const auto& felt : stopping) speed -= felt.x() * dt;
+  EXPECT_NEAR(speed, 100.3f * friction * dt, 1e-3f);
+}
+
+TEST(ImuErrors, FeelsHowAHitTurnsTheRobot) {
+  // General description:
+  // Verifies the gyroscope feels the whole turn of a step. After a hit the
+  // robot has turned in another way than it does at the end of the step.
+  ImuFlight flight(Exact({{"update-frequency", 0.0}}));
+  flight.kinematics.twist.angular = Vector3(1, 2, 3);
+  flight.kinematics.contact_spin = Vector3(-4, 0, 5);
+  const auto hit = flight.Read();
+  flight.kinematics.contact_spin = Vector3::Zero();
+  const auto after = flight.Read();
+  EXPECT_LT((hit.GetAngularVelocity() - Vector3(-3, 2, 8)).norm(), 1e-5f);
+  EXPECT_LT((after.GetAngularVelocity() - Vector3(1, 2, 3)).norm(), 1e-5f);
 }
 
 TEST(ImuErrors, NoiseGetsSmallerWithLongerReadings) {

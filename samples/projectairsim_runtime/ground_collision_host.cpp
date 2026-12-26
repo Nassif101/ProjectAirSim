@@ -12,17 +12,32 @@
 #include <utility>
 
 #include "core_sim/actuators/wheel.hpp"
+#include "robot_contacts.hpp"
 
 namespace microsoft {
 namespace projectairsim {
+
+namespace {
+constexpr char kGroundName[] = "IAMAI_Ground";
+}  // namespace
 
 GroundCollisionHost::GroundCollisionHost(const Settings& settings)
     : settings_(settings) {}
 
 GroundCollisionHost::~GroundCollisionHost() { UnloadScene(); }
 
-void GroundCollisionHost::LoadScene(Scene& scene) {
+void GroundCollisionHost::LoadScene(Scene& scene, PhysicsWorld* physics_world) {
+  constexpr double kFar = 1e6;  // m, how far the ground goes
   UnloadScene();
+
+  if (physics_world != nullptr) {
+    std::vector<Eigen::Vector3d> corners;
+    for (double x : {-kFar, kFar})
+      for (double y : {-kFar, kFar})
+        for (double depth : {0.0, 1000.0})
+          corners.emplace_back(x, y, settings_.ground_height_m + depth);
+    physics_world->GetObstacles().Add(kGroundName, corners);
+  }
 
   auto actors = scene.GetActors();
   robot_models_.reserve(actors.size());
@@ -33,6 +48,7 @@ void GroundCollisionHost::LoadScene(Scene& scene) {
 
     auto& robot = static_cast<Robot&>(actor);
     if (robot.GetPhysicsType() != PhysicsType::kFastPhysics &&
+        robot.GetPhysicsType() != PhysicsType::kJSBSimPhysics &&
         robot.GetPhysicsType() != PhysicsType::kMatlabPhysics) {
       if (robot.GetPhysicsType() == PhysicsType::kUnrealPhysics) {
         std::cout << "[Project AirSim Runtime] Robot '" << robot.GetID()
@@ -42,6 +58,16 @@ void GroundCollisionHost::LoadScene(Scene& scene) {
       }
       continue;
     }
+
+    if (physics_world != nullptr && !robot.GetLinks().empty() &&
+        robot.GetLinks().front().GetCollision().IsCollisionEnabled() &&
+        physics_world->SetRobotBody(robot.GetID(), BuildRobotBody(robot))) {
+      std::cout << "[Project AirSim Runtime] Robot '" << robot.GetID()
+                << "' looks for the ground itself." << std::endl;
+      continue;
+    }
+    // JSBSim takes care of the wheels
+    if (robot.GetPhysicsType() == PhysicsType::kJSBSimPhysics) continue;
 
     robot_models_.push_back(BuildRobotModel(robot, *scene.GetTransformTree()));
   }
@@ -69,6 +95,24 @@ void GroundCollisionHost::UnloadScene() {
   }
   pending_updates_.clear();
   robot_models_.clear();
+}
+
+// Its body with landing gear, if somebody has told how far that reaches down.
+// Nothing stands for the size of the body in its configuration.
+std::vector<Eigen::Vector3d> GroundCollisionHost::BuildRobotBody(
+    const Robot& robot) const {
+  if (settings_.ground_clearance_m <= 0.0f) return {};
+
+  auto points = GetBodyCorners(robot);
+  Eigen::AlignedBox3d outline;
+  for (const auto& corner : points) outline.extend(corner);
+  for (const auto& corner : GetPropellerCorners(robot)) outline.extend(corner);
+  // Nobody has told where its feet are. They are as far apart as they can be,
+  // so that it does not fall over when it lands.
+  for (double x : {outline.min().x(), outline.max().x()})
+    for (double y : {outline.min().y(), outline.max().y()})
+      points.emplace_back(x, y, settings_.ground_clearance_m);
+  return points;
 }
 
 std::unique_ptr<GroundCollisionHost::RobotCollisionModel>
@@ -192,7 +236,7 @@ void GroundCollisionHost::UpdateCollision(RobotCollisionModel& model,
   collision.position = kinematics.pose.position;
   collision.penetration_depth = deepest_contact_z - settings_.ground_height_m;
   collision.time_stamp = time_stamp;
-  collision.object_name = "IAMAI_Ground";
+  collision.object_name = kGroundName;
   collision.segmentation_id = -1;
   robot.UpdateCollisionInfo(collision);
 }

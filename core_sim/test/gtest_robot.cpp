@@ -20,6 +20,8 @@
 #include "core_sim/logger.hpp"
 #include "core_sim/message/kinematics_message.hpp"
 #include "core_sim/message/pose_stamped_message.hpp"
+#include "core_sim/message/request_message.hpp"
+#include "core_sim/message/response_success_message.hpp"
 #include "core_sim/sensors/distance_sensor.hpp"
 #include "core_sim/sensors/imu.hpp"
 #include "core_sim/service_manager.hpp"
@@ -29,6 +31,7 @@
 #include "msgpack.hpp"
 #include "nng/nng.h"
 #include "nng/protocol/pair0/pair.h"
+#include "nng/protocol/reqrep0/req.h"
 #include "state_manager.hpp"
 #include "topic_manager.hpp"
 
@@ -53,9 +56,15 @@ class Scene {
 
   static Robot MakeRobot(const std::string& id, const Logger& logger,
                          const TopicManager& topic_manager) {
+    return MakeRobot(id, logger, topic_manager, ServiceManager(logger));
+  }
+
+  static Robot MakeRobot(const std::string& id, const Logger& logger,
+                         const TopicManager& topic_manager,
+                         const ServiceManager& service_manager) {
     Transform origin = {{0, 0, 0}, {1, 0, 0, 0}};
-    return Robot(id, origin, logger, topic_manager, "",
-                 ServiceManager(logger), StateManager(logger), "");
+    return Robot(id, origin, logger, topic_manager, "", service_manager,
+                 StateManager(logger), "");
   }
 
   static Robot MakeRobot(const std::string& id) {
@@ -560,6 +569,105 @@ TEST(Robot, SpinningMotorsShakeItsImu) {
   EXPECT_EQ(most(0.0f), 0.0f);
 }
 
+// Scripts read how a robot moves, change something and send it back. A hit that
+// the robot has just taken must not happen once more then.
+TEST(Robot, TakesNoHitTwiceWhenAClientSendsItsStateBack) {
+  // Arrange: a robot that something stops in this step
+  using projectairsim::Vector3;
+  projectairsim::Logger logger(
+      [](const std::string&, projectairsim::LogLevel, const std::string&) {});
+  projectairsim::ServiceManager service_manager(logger);
+  service_manager.Load(json{{"ip", "127.0.0.1"}, {"port", 19021}});
+  auto robot = projectairsim::Scene::MakeRobot(
+      "Hit", logger, projectairsim::TopicManager(logger), service_manager);
+  json config = {{"physics-type", "non-physics"},
+                 {"links", {{{"name", "Frame"}}}}};
+  projectairsim::Scene::LoadRobot(robot, config);
+  projectairsim::Kinematics truth;
+  truth.accels = {Vector3(0.5f, 0, 9.5f), Vector3(0, 0.25f, 0)};
+  truth.contact_accels = {Vector3(-40.5f, 0, -1009.5f), Vector3(0, -7.25f, 0)};
+  robot.UpdateKinematics(truth, 3'000'000);
+
+  service_manager.Start();
+  nng_socket client = NNG_SOCKET_INITIALIZER;
+  ASSERT_EQ(nng_req0_open(&client), 0);
+  ASSERT_EQ(nng_socket_set_ms(client, NNG_OPT_RECVTIMEO, 5000), 0);
+  ASSERT_EQ(nng_dial(client, "tcp://127.0.0.1:19021", nullptr, 0), 0);
+  auto ask = [&](const std::string& method, const json& params) {
+    const auto request =
+        projectairsim::RequestMessage(1, "/Hit/" + method, params, 1.0f)
+            .Serialize();
+    EXPECT_EQ(
+        nng_send(client, const_cast<char*>(request.data()), request.size(), 0),
+        0);
+    char* data = nullptr;
+    size_t size = 0;
+    if (nng_recv(client, &data, &size, NNG_FLAG_ALLOC) != 0) {
+      ADD_FAILURE() << "No answer to " << method;
+      return json();
+    }
+    projectairsim::ResponseSuccessMessage response;
+    response.Deserialize(std::string(data, size));
+    nng_free(data, size);
+    return response.GetResult();
+  };
+
+  // Act: a client puts it somewhere else
+  auto told = ask("GetGroundTruthKinematics", json::object());
+  EXPECT_EQ(told["accels"]["linear"]["x"], -40.0f);
+  EXPECT_EQ(told["accels"]["linear"]["z"], -1000.0f);
+  EXPECT_EQ(told["accels"]["angular"]["y"], -7.0f);
+  told["pose"]["position"]["z"] = -10.0f;
+  ask("SetGroundTruthKinematics", {{"kinematics", told}});
+
+  // Assert: the physics goes on without the hit, but it isn't forgotten
+  EXPECT_EQ(robot.GetKinematics().pose.position, Vector3(0, 0, -10));
+  EXPECT_EQ(robot.GetKinematics().accels.linear, truth.accels.linear);
+  EXPECT_EQ(robot.GetKinematics().accels.angular, truth.accels.angular);
+  EXPECT_EQ(ask("GetGroundTruthKinematics", json::object())["accels"],
+            told["accels"]);
+
+  // Accelerations that the client has chosen itself are taken as they are
+  told["accels"]["linear"]["z"] = 3.0f;
+  ask("SetGroundTruthKinematics", {{"kinematics", told}});
+  EXPECT_EQ(robot.GetKinematics().accels.linear, Vector3(-40, 0, 3));
+  EXPECT_EQ(ask("GetGroundTruthKinematics", json::object())["accels"],
+            told["accels"]);
+
+  // But they are no reason for a robot with physics to be hit again. This state
+  // can be an old one, or one from a topic.
+  robot.SetPhysicsType(projectairsim::PhysicsType::kFastPhysics);
+  robot.UpdateKinematics(truth, 6'000'000);
+  ask("GetGroundTruthKinematics", json::object());
+  ask("SetGroundTruthKinematics", {{"kinematics", told}});
+  EXPECT_EQ(robot.GetKinematics().accels.linear, truth.accels.linear);
+  EXPECT_EQ(robot.GetKinematics().accels.angular, truth.accels.angular);
+  EXPECT_EQ(ask("GetGroundTruthKinematics", json::object())["accels"],
+            told["accels"]);
+
+  nng_close(client);
+  service_manager.Stop();
+}
+
+// Many scripts send zeros if they do not care. It could never turn again.
+TEST(Robot, StandsUprightAfterARotationOfZeros) {
+  using projectairsim::Quaternion;
+  projectairsim::Logger logger(
+      [](const std::string&, projectairsim::LogLevel, const std::string&) {});
+  auto robot = projectairsim::Scene::MakeRobot(
+      "Drone", logger, projectairsim::TopicManager(logger));
+  const auto turn = [&](const Quaternion& orientation) {
+    projectairsim::Kinematics kinematics = robot.GetKinematics();
+    kinematics.pose.orientation = orientation;
+    robot.UpdateKinematics(kinematics, 3'000'000);
+    return robot.GetKinematics().pose.orientation;
+  };
+  EXPECT_EQ(turn({0, 0, 0, 0}).coeffs(), Quaternion::Identity().coeffs());
+  EXPECT_TRUE(turn({3, 0, 4, 0}).isApprox(Quaternion(0.6f, 0, 0.8f, 0)));
+  const Quaternion rounded(0.6f, 0, 0.80001f, 0);
+  EXPECT_EQ(turn(rounded).coeffs(), rounded.coeffs()) << "Should stay as it is";
+}
+
 TEST(Robot, TellsSubscribersHowItMovesAndWhatItsControllerThinks) {
   // Arrange: a robot that moves, and a client that wants to know how
   projectairsim::Logger logger([](const std::string&, projectairsim::LogLevel,
@@ -799,6 +907,38 @@ TEST(Robot, JSBSimDtRejectsInvalidValues) {
     EXPECT_THROW(projectairsim::Scene::LoadRobot(robot, json),
                  projectairsim::Error);
   }
+}
+
+// The physics works on the next step all the time, also when a script comes
+TEST(Robot, StaysWhereAScriptPutsItDuringAStep) {
+  auto robot = projectairsim::Scene::MakeRobot("moved_robot");
+  json config{{"physics-type", "non-physics"},
+              {"links", {{{"name", "Frame"}}}}};
+  projectairsim::Scene::LoadRobot(robot, config);
+  const auto at = [](float x) {
+    projectairsim::Kinematics kinematics;
+    kinematics.pose.position = projectairsim::Vector3(x, 0, 0);
+    return kinematics;
+  };
+  uint64_t version = 0;
+  const auto get_x = [&] {
+    return robot.GetKinematicsForStep(&version).pose.position.x();
+  };
+
+  robot.UpdateKinematics(at(1));
+  EXPECT_EQ(get_x(), 1);
+  EXPECT_TRUE(robot.UpdateKinematicsAfterStep(at(2), 100, &version));
+  EXPECT_TRUE(robot.UpdateKinematicsAfterStep(at(3), 200, &version));
+  const uint64_t version_after_step = version;
+  EXPECT_EQ(get_x(), 3);
+  EXPECT_EQ(version, version_after_step) << "Nobody else has moved it";
+
+  robot.UpdateKinematics(at(100));
+  EXPECT_FALSE(robot.UpdateKinematicsAfterStep(at(4), 300, &version));
+  EXPECT_EQ(get_x(), 100);
+  EXPECT_NE(version, version_after_step);
+  EXPECT_TRUE(robot.UpdateKinematicsAfterStep(at(101), 400, &version));
+  EXPECT_EQ(get_x(), 101);
 }
 
 TEST(Robot, LateTickAndHostCallbacksDoNotPublishAfterEndUpdate) {

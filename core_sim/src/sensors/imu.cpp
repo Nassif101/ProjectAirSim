@@ -307,22 +307,26 @@ void Imu::Impl::SetMotorSpeeds(const std::vector<float>& motor_speeds) {
 
 void Imu::Impl::AddMotion(TimeSec dt) {
   const auto& kinematics = *ground_truth_.kinematics;
-  Vector3 acceleration =
-      kinematics.accels.linear - ground_truth_.environment->env_info.gravity;
+  const Vector3& gravity = ground_truth_.environment->env_info.gravity;
+  Vector3 acceleration = kinematics.accels.linear;
 
   // The physics stops the robot within one step when it hits something. The
   // accelerometer feels that for longer, because nothing is perfectly stiff.
+  // But it always feels its weight at once, whatever carries the robot.
   if (dt > 0) {
     const float step = static_cast<float>(dt);
-    unfelt_speed_ += step * kinematics.contact_accel;
+    if (!kinematics.contact_accels.linear.isZero(0.0f)) {
+      unfelt_speed_ += step * (acceleration + kinematics.contact_accels.linear);
+      acceleration.setZero();
+    }
     const Vector3 felt = (1 - std::exp(-step / kHitTime)) * unfelt_speed_;
     unfelt_speed_ -= felt;
     acceleration += felt / step;
   }
 
-  sum_.angular_velocity += kinematics.twist.angular;
+  sum_.angular_velocity += kinematics.twist.angular + kinematics.contact_spin;
   sum_.linear_acceleration += PhysicsUtils::TransformVectorToBodyFrame(
-      acceleration, kinematics.pose.orientation);
+      acceleration - gravity, kinematics.pose.orientation);
 }
 
 // Each motor pushes once per turn sideways, because its propeller is never

@@ -44,21 +44,13 @@ void GeodeticConverter::setHome(double home_latitude, double home_longitude,
   geodetic2Ecef(home_latitude_, home_longitude_, home_altitude_, &home_ecef_x_,
                 &home_ecef_y_, &home_ecef_z_);
 
-  // Compute ECEF to NED and NED to ECEF matrices
-  // TODO: phiP seems to be the geocentric latitude,
-  //  for a more accurate solution, we should be using geodetic latitude
-  //  ref:
-  //  https://en.wikipedia.org/wiki/Geographic_coordinate_conversion#From_ECEF_to_ENU
-  double phiP =
-      atan2(home_ecef_z_, sqrt(pow(home_ecef_x_, 2) + pow(home_ecef_y_, 2)));
-
-  ecef_to_ned_matrix_ = nRe(phiP, home_longitude_rad_);
-  ned_to_ecef_matrix_ = nRe(home_latitude_rad_, home_longitude_rad_).transpose();
-
-  // TODO: investigate if the below produces less errors as suggested by threads
-  // in https://bizair.visualstudio.com/Project%20AirSim/_workitems/edit/21689/
-  // ecef_to_ned_matrix_ =  nRe(home_latitude_rad_, home_longitude_rad_);
-  // ned_to_ecef_matrix_ = ecef_to_ned_matrix_.inverse();
+  // Compute ECEF to NED and NED to ECEF matrices. Down is at a right angle to
+  // the ellipsoid, so it takes the geodetic latitude, see
+  // https://en.wikipedia.org/wiki/Geographic_coordinate_conversion#From_ECEF_to_ENU
+  // With the angle at the centre of the earth, places would be up to 3.4 m too
+  // high or too low per kilometre to the north.
+  ecef_to_ned_matrix_ = nRe(home_latitude_rad_, home_longitude_rad_);
+  ned_to_ecef_matrix_ = ecef_to_ned_matrix_.transpose();
 }
 
 void GeodeticConverter::getHome(double* latitude, double* longitude,
@@ -161,6 +153,7 @@ void GeodeticConverter::geodetic2Ned(const double latitude,
   double x, y, z;
   geodetic2Ecef(latitude, longitude, altitude, &x, &y, &z);
   ecef2Ned(x, y, z, north, east, down);
+  *down = home_altitude_ - altitude;  // Like in ned2Geodetic()
 }
 
 void GeodeticConverter::ned2Geodetic(const double north, const double east,
@@ -168,13 +161,19 @@ void GeodeticConverter::ned2Geodetic(const double north, const double east,
                                      double* longitude, float* altitude) const {
   // Local NED position to geodetic coordinates
   double x, y, z;
-  ned2Ecef(north, east, down, &x, &y, &z);
-  ecef2Geodetic(x, y, z, latitude, longitude, altitude);
 
-  // TODO: above returns wrong altitude if down was positive. This is because
-  // sqrt return value would be -ve but normal sqrt only return +ve. For now
-  // we just override it.
-  *altitude = home_altitude_ - down;
+  // The earth curves away below the position, but the world of the simulator is
+  // flat. So a height is the same everywhere. This looks for the place in that
+  // height that geodetic2Ned() puts there. 100 km away from home every round
+  // gets about 8000 times closer.
+  const float height = home_altitude_ - down;
+  double tangent_down = down;
+  for (int i = 0; i < 3; ++i) {
+    ned2Ecef(north, east, static_cast<float>(tangent_down), &x, &y, &z);
+    ecef2Geodetic(x, y, z, latitude, longitude, altitude);
+    tangent_down += *altitude - height;
+  }
+  *altitude = height;
 }
 
 void GeodeticConverter::geodetic2Enu(const double latitude,

@@ -125,7 +125,7 @@ struct KinematicsMsgpack {
   explicit KinematicsMsgpack(const Kinematics& kin) {
     pose = PoseMsgpack(kin.pose);
     twist = TwistMsgpack(kin.twist);
-    accels = AccelerationsMsgpack(kin.accels);
+    accels = AccelerationsMsgpack(kin.GetTotalAccels());
   }
 
   Kinematics ToKinematics() const {

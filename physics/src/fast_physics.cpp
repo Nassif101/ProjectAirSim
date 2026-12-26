@@ -5,6 +5,7 @@
 
 #include "fast_physics.hpp"
 
+#include <cmath>
 #include <iostream>
 #include <memory>
 #include <vector>
@@ -263,7 +264,8 @@ FastPhysicsBody::InitializeLiftDragLinks(const std::vector<Link>& links) {
 }
 
 void FastPhysicsBody::ReadRobotData() {
-  kinematics_ = sim_robot_.GetKinematics();
+  const uint64_t last_version = kinematics_version_;
+  kinematics_ = sim_robot_.GetKinematicsForStep(&kinematics_version_);
   collision_info_ = sim_robot_.GetCollisionInfoSnapshot();
   ext_force_ = sim_robot_.GetExternalForce();
   const auto& cur_env = sim_robot_.GetEnvironment();
@@ -271,11 +273,18 @@ void FastPhysicsBody::ReadRobotData() {
   env_gravity_ = cur_env_info.gravity;
   env_air_density_ = cur_env_info.air_density;
   env_wind_velocity_ = cur_env.GetWindVelocity();
+
+  // Nothing holds a vehicle that somebody else has moved
+  if (FindsObstacles() && kinematics_version_ != last_version) {
+    contacts_.Forget();
+    is_grounded_ = false;
+  }
 }
 
-void FastPhysicsBody::WriteRobotData(const Kinematics& kinematics,
+bool FastPhysicsBody::WriteRobotData(const Kinematics& kinematics,
                                      TimeNano external_time_stamp) {
-  sim_robot_.UpdateKinematics(kinematics, external_time_stamp);
+  return sim_robot_.UpdateKinematicsAfterStep(kinematics, external_time_stamp,
+                                              &kinematics_version_);
 }
 
 bool FastPhysicsBody::IsStillGrounded() {
@@ -331,6 +340,25 @@ bool FastPhysicsBody::NeedsCollisionResponse(const Kinematics& next_kin) {
   }
 }
 
+bool FastPhysicsBody::SetObstacles(const Obstacles* obstacles,
+                                   const std::vector<Eigen::Vector3d>& points) {
+  if (sim_robot_.HasWheels()) return false;
+  auto corners = points.empty() ? GetBodyCorners(sim_robot_) : points;
+  const auto propellers = GetPropellerCorners(sim_robot_);
+  corners.insert(corners.end(), propellers.begin(), propellers.end());
+  if (!contacts_.SetObstacles(obstacles, corners)) return false;
+  sim_robot_.GetKinematicsForStep(&kinematics_version_);
+  friction_ = GetContactFriction(sim_robot_);
+  return true;
+}
+
+void FastPhysicsBody::AvoidObstacles(TimeSec dt_sec, Kinematics* next_kin) {
+  // Nothing moves it while it is held where it stands, but it tells the touches
+  Kinematics held_kin = *next_kin;
+  contacts_.Step(*this, kinematics_, dt_sec,
+                 is_grounded_ ? &held_kin : next_kin);
+}
+
 FastPhysicsBody::operator TransformTree::RefFrame&(void) {
   return (const_cast<TransformTree::RefFrame&>(
       operator const TransformTree::RefFrame&()));
@@ -381,10 +409,13 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
     } else {
       next_kin = CalcNextKinematicsNoCollision(dt_sec, fp_body);
     }
-    next_kin.contact_accel = Vector3::Zero();
+    next_kin.contact_accels = Accelerations::Zero();
+    next_kin.contact_spin = Vector3::Zero();
 
     // Step 3 - Calculate kinematics with collision response if needed
-    if (fp_body->NeedsCollisionResponse(next_kin)) {
+    if (fp_body->FindsObstacles()) {
+      fp_body->AvoidObstacles(dt_sec, &next_kin);
+    } else if (fp_body->NeedsCollisionResponse(next_kin)) {
       if (fp_body->IsLandingCollision()) {
         // Calculate the landed position to stick at by offsetting back
         // along the collision normal with an additional kCollisionOffset margin
@@ -404,15 +435,18 @@ void FastPhysicsModel::StepPhysicsBody(TimeNano dt_nanos,
       } else {
         next_kin = CalcNextKinematicsWithCollision(dt_sec, fp_body);
       }
-      // The change of speed that the accelerations do not explain
+      // The change of speed that the accelerations do not explain. A free step
+      // takes the mean of both accelerations, and there is none after a hit. So
+      // the next step only gets half of what its own one tells.
       const auto& cur_kin = fp_body->kinematics_;
-      next_kin.contact_accel =
+      next_kin.contact_accels.linear =
           (next_kin.twist.linear - cur_kin.twist.linear) / dt_sec -
           (next_kin.accels.linear + cur_kin.accels.linear) * 0.5f;
     }
 
     // Step 4 - Save new kinematics to body's referenced sim robot
-    fp_body->WriteRobotData(next_kin);
+    if (fp_body->WriteRobotData(next_kin) && fp_body->FindsObstacles())
+      fp_body->contacts_.Report(next_kin.pose.position, &fp_body->sim_robot_);
   }
 }
 

@@ -158,12 +158,19 @@ TEST_F(MatlabController, PendingReplyStopsWithoutChangingOutputs) {
 }
 
 TEST_F(MatlabController, ExchangesKinematicsAndPreservesUnspecifiedOutputs) {
+  // It also hears what an obstacle does to the speeds
+  kinematics_.accels = {{1.0f, 0.0f, 9.5f}, {0.0f, -3.0f, 0.5f}};
+  kinematics_.contact_accels = {{-5.0f, 0.0f, -9.5f}, {0.0f, 3.0f, -0.25f}};
   StartUpdate();
   projectairsim::ControlModelInputMessage request;
   ASSERT_NO_THROW(request = Receive());
   EXPECT_FLOAT_EQ(request.kinematics.pose_position_x, 42.0f);
   EXPECT_FLOAT_EQ(request.kinematics.pose_position_y, 2.0f);
   EXPECT_FLOAT_EQ(request.kinematics.pose_position_z, -3.0f);
+  EXPECT_FLOAT_EQ(request.kinematics.accels_linear_x, -4.0f);
+  EXPECT_FLOAT_EQ(request.kinematics.accels_linear_z, 0.0f);
+  EXPECT_FLOAT_EQ(request.kinematics.accels_angular_y, 0.0f);
+  EXPECT_FLOAT_EQ(request.kinematics.accels_angular_z, 0.25f);
   EXPECT_FLOAT_EQ(request.airspeed, 0.0f);
   EXPECT_FLOAT_EQ(request.distance, 0.0f);
   projectairsim::ControlModelOutputMessage response(request.time_stamp, {0.6f});

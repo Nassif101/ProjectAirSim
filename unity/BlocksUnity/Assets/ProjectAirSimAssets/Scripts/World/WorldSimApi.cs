@@ -92,22 +92,40 @@ namespace UnityProjectAirSim.World
             InteropPose pose, InteropVector3 scale)
         {
             GameThreadDispatcher.RunCommandOnGameThread(
-                () => SpawnObject(name, assetPath, pose, scale),
+                () =>
+                {
+                    var wanted = name;
+                    for (int i = 1; _instance._spawnedObjects.ContainsKey(name); ++i)
+                    {
+                        name = $"{wanted}_{i}";
+                    }
+                    SpawnObject(name, assetPath, pose, scale);
+                },
                 waitForCompletion: true);
-            return name; // TODO: check for name collisions + generate unique name(?)
+            return name;
         }
 
         public static bool DestroyObject(string name)
         {
-            if (!_instance._spawnedObjects.ContainsKey(name))
+            bool found = false;
+            GameThreadDispatcher.RunCommandOnGameThread(
+                () =>
+                {
+                    found = _instance._spawnedObjects.Remove(name, out var obj);
+                    // A script of the world may have destroyed it already
+                    if (obj != null)
+                    {
+                        Obstacles.Remove(obj);
+                        Destroy(obj);
+                    }
+                },
+                waitForCompletion: true);
+
+            if (!found)
             {
                 Debug.LogWarning($"Can't destroy [{name}]. It either doesn't exist or it wasn't spawned by client.");
-                return false;
             }
-
-            GameThreadDispatcher.RunCommandOnGameThread(
-                () => Destroy(_instance._spawnedObjects[name]), waitForCompletion: true);
-            return true;
+            return found;
         }
 
         private static void SpawnObject(string name, string assetPath,
@@ -140,16 +158,14 @@ namespace UnityProjectAirSim.World
             // Add mesh collider
             // (Note: The asset also needs to be saved with "Read/Write Enabled"
             // set for collisions to work in stand-alone game binaries.)
-            var collider = newObj.AddComponent<MeshCollider>();
-            // Mesh collider must be set as convex = true to work with RigidBody that
-            // has isKinematic = false
-            collider.convex = true;
-            collider.sharedMesh =  meshFilter.mesh;
-            collider.enabled = true;
+            // It is not convex, so that robots can fly through a gate. It would have to
+            // be if Unity should move it.
+            newObj.AddComponent<MeshCollider>().sharedMesh = loadedMesh;
 
             newObj.transform.position = UnityTransform.NEDToUnityEUN(pose.position);
             newObj.transform.rotation = UnityTransform.NEDToUnityEUN(pose.orientation);
             newObj.transform.localScale = new Vector3(scale.y, scale.z, scale.x);
+            Obstacles.Add(newObj);
         }
 
 
@@ -160,6 +176,7 @@ namespace UnityProjectAirSim.World
             {
                 foreach (var weatherFX in _instance._weatherFXInstances)
                 {
+                    if (weatherFX == null) continue;  // its robot was destroyed
                     weatherFX.IsEnabled = status;
                     weatherFX.gameObject.SetActive(status);
                 }
@@ -191,6 +208,7 @@ namespace UnityProjectAirSim.World
             {
                 foreach (var weatherFX in _instance._weatherFXInstances)
                 {
+                    if (weatherFX == null) continue;  // its robot was destroyed
                     weatherFX.Reset();
                 }
             }, waitForCompletion: true);
@@ -243,9 +261,15 @@ namespace UnityProjectAirSim.World
         {
             if (_instance != null)
             {
-                foreach (var spawnedObj in _instance._spawnedObjects)
+                foreach (var spawnedObj in _instance._spawnedObjects.Values)
                 {
-                    Destroy(spawnedObj.Value);
+                    // A script of the world may have destroyed it already
+                    if (spawnedObj == null) continue;
+
+                    // It still exists until the end of the frame, so make sure
+                    // that it is no obstacle in the next scene
+                    spawnedObj.SetActive(false);
+                    Destroy(spawnedObj);
                 }
                 _instance._spawnedObjects.Clear();
 

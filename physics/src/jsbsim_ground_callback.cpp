@@ -4,7 +4,9 @@
 
 #include "jsbsim_ground_callback.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "core_sim/math_utils.hpp"
 #include "math/FGLocation.h"
@@ -84,6 +86,95 @@ double JSBSimTerrainGroundCallback::GetAGLevel(
 
   return JSBSim::FGDefaultGroundCallback::GetAGLevel(t, location, contact,
                                                      normal, v, w);
+}
+
+JSBSimObstacleGroundCallback::JSBSimObstacleGroundCallback(
+    const Obstacles* obstacles, const GeoPoint& home, double deepest_wheel)
+    : JSBSim::FGDefaultGroundCallback(kWgs84SemiMajorFt, kWgs84SemiMinorFt),
+      obstacles_(obstacles),
+      geodetic_converter_(std::make_unique<GeodeticConverter>(
+          home.latitude, home.longitude, home.altitude)),
+      deepest_wheel_(deepest_wheel) {}
+
+double JSBSimObstacleGroundCallback::GetAGLevel(
+    double t, const JSBSim::FGLocation& location, JSBSim::FGLocation& contact,
+    JSBSim::FGColumnVector3& normal, JSBSim::FGColumnVector3& v,
+    JSBSim::FGColumnVector3& w) const {
+  JSBSim::FGLocation place(location);
+  place.SetEllipse(kWgs84SemiMajorFt, kWgs84SemiMinorFt);
+  const auto altitude =
+      static_cast<float>(place.GetGeodAltitude() * MathUtils::feets_to_meters);
+  Eigen::Vector3d ned;
+  geodetic_converter_->geodetic2Ned(place.GetGeodLatitudeDeg(),
+                                    place.GetLongitudeDeg(), altitude, &ned.x(),
+                                    &ned.y(), &ned.z());
+
+  Ground ground;
+  const bool has_ground = obstacles_->FindGround(
+      ned - Eigen::Vector3d(0.0, 0.0, deepest_wheel_), &ground);
+  // Where nothing is below, the ground is far away. The height of home would
+  // throw an airplane into the air that is lower than that, for example in the
+  // gap between two parts of a floor.
+  constexpr double kFarBelow = 1000.0;  // m
+  const double height = has_ground ? ground.depth - deepest_wheel_ : kFarBelow;
+
+  auto* mutable_this = const_cast<JSBSimObstacleGroundCallback*>(this);
+  mutable_this->SetTerrainElevation((altitude - height) *
+                                    MathUtils::meters_to_feets);
+  const double level = JSBSim::FGDefaultGroundCallback::GetAGLevel(
+      t, location, contact, normal, v, w);
+  if (has_ground) {
+    normal = place.GetTl2ec() * JSBSim::FGColumnVector3(ground.normal.x(),
+                                                        ground.normal.y(),
+                                                        ground.normal.z());
+  }
+  return level;
+}
+
+JSBSimUprightGroundCallback::JSBSimUprightGroundCallback(
+    std::unique_ptr<JSBSim::FGGroundCallback> ground,
+    const JSBSim::FGPropagate* airplane)
+    : ground_(std::move(ground)), airplane_(airplane) {}
+
+double JSBSimUprightGroundCallback::GetAGLevel(
+    double t, const JSBSim::FGLocation& location, JSBSim::FGLocation& contact,
+    JSBSim::FGColumnVector3& normal, JSBSim::FGColumnVector3& v,
+    JSBSim::FGColumnVector3& w) const {
+  const double height = ground_->GetAGLevel(t, location, contact, normal, v, w);
+  return carries_ && IsUprightOn(normal) ? height : std::max(height, 0.0);
+}
+
+bool JSBSimUprightGroundCallback::UpdateWheels(
+    const JSBSim::FGGroundReactions& wheels) {
+  constexpr double kDeepest = -0.05 * MathUtils::meters_to_feets;
+  const bool carried = carries_;
+  carries_ = IsUpright();
+  for (int i = 0; carries_ && !carried && i < wheels.GetNumGearUnits(); ++i) {
+    JSBSim::FGLocation contact;
+    JSBSim::FGColumnVector3 normal, v, w;
+    const auto wheel = airplane_->GetLocation().LocalToLocation(
+        airplane_->GetTb2l() * wheels.GetGearUnit(i)->GetBodyLocation());
+    carries_ =
+        ground_->GetAGLevel(0.0, wheel, contact, normal, v, w) > kDeepest;
+  }
+  return carries_;
+}
+
+void JSBSimUprightGroundCallback::SetTerrainElevation(double elevation) {
+  ground_->SetTerrainElevation(elevation);
+}
+
+bool JSBSimUprightGroundCallback::IsUpright() const {
+  JSBSim::FGLocation contact;
+  JSBSim::FGColumnVector3 normal, v, w;
+  ground_->GetAGLevel(0.0, airplane_->GetLocation(), contact, normal, v, w);
+  return IsUprightOn(normal);
+}
+
+bool JSBSimUprightGroundCallback::IsUprightOn(
+    const JSBSim::FGColumnVector3& normal) const {
+  constexpr double kSteepest = 0.5;  // cosine of 60 degrees
+  return -(airplane_->GetTec2b() * normal)(JSBSim::FGJSBBase::eZ) >= kSteepest;
 }
 
 }  // namespace projectairsim

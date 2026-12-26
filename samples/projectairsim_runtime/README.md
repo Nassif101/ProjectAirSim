@@ -21,9 +21,8 @@ Project AirSim Runtime supports:
   airspeed.
 
 Runtime does not provide cameras, LiDAR, radar, Unreal world meshes, or general
-mesh and robot-to-robot collisions. Its host-side collision support is limited
-to the flat ground plane described below and applies to Fast Physics and
-Simulink physics vehicles.
+mesh and robot-to-robot collisions. Vehicles only touch the flat ground plane
+described below. It is there for Fast Physics, JSBSim and Simulink physics.
 
 On Windows, Runtime raises the system timer resolution to 1 ms while it runs
 (`timeBeginPeriod`). Without it, Windows rounds each short sleep up to its
@@ -113,10 +112,21 @@ Debug build on Linux with PX4 v1.12.3 flew takeoff, climb, and landing at about
 
 ## Ground Collision
 
-The collision lifecycle mirrors the Unreal plugin:
+Runtime has a flat ground and nothing else that a robot can hit.
+
+Robots with Fast Physics or JSBSim look for it themselves in every simulated
+step, [as in Unity](../../docs/physics/fast-physics.md#collisions). So the result
+does not depend on how fast the simulation runs. The body of a robot is the box
+under `aerodynamics` of its root link or, if there is none, a box with the same
+`inertia`. The discs of its propellers count too. The wheels of an airplane
+belong to its JSBSim model.
+
+Robots with wheel actuators and robots whose physics is a Simulink model still
+use the collision lifecycle of the Unreal plugin:
 
 1. Project AirSim physics calculates the next robot kinematics.
-2. Project AirSim Runtime evaluates the new pose against the ground plane.
+2. Project AirSim Runtime evaluates the new pose against the ground plane. The
+   root link's body box and the configured wheel links are the contact geometry.
 3. It writes `CollisionInfo` back to the robot.
 4. Fast Physics or the external Simulink plant applies its collision response.
 
@@ -124,10 +134,10 @@ For Simulink physics, the MATLAB physics bridge includes host contact data in
 the physics-model input. The Simulink plant remains responsible for ground
 contact forces and motion; Runtime supplies contact detection.
 
-Project AirSim Runtime uses the root link's inertial body box and configured
-wheel links as contact geometry. For fixed landing gear that is not represented
-by wheel actuators, pass the distance from the robot origin to the gear contact
-point:
+For fixed landing gear that is not represented by wheel actuators, pass the
+distance from the robot origin to the gear contact point. Robots that look for
+the ground themselves then stand on four feet, as far apart as their body and
+their propellers reach:
 
 ```powershell
 projectairsim-runtime.exe --ground-clearance 1.25

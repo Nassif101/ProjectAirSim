@@ -4,6 +4,7 @@
 // MIT License. All rights reserved.
 
 using Newtonsoft.Json;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -30,7 +31,7 @@ namespace UnityProjectAirSim
         void Start() { }
 
         // Update is called once per frame
-        void Update() { }
+        void Update() { Obstacles.Update(); }
 
         // LateUpdate is called once per frame after everything else has moved
         void LateUpdate() { CaptureSchedule.CaptureDue(); }
@@ -53,13 +54,21 @@ namespace UnityProjectAirSim
 
                     var robotObject = new GameObject(actorConfig.Name, typeof(UnityRobot));
                     var robotComponent = robotObject.GetComponent<UnityRobot>();
-                    robotComponent.Initialize(actorConfig.RobotConfig, actorConfig.Name,
-                                              actorConfig.Origin);
-
                     Robots.Add(robotObject);
-                    WorldSimApi.AttachWeatherFXToRobot(robotObject);
+                    try
+                    {
+                        robotComponent.Initialize(actorConfig.RobotConfig, actorConfig.Name,
+                                                  actorConfig.Origin);
+                        WorldSimApi.AttachWeatherFXToRobot(robotObject);
+                    }
+                    catch (Exception e)  // the world and the other robots still count
+                    {
+                        Debug.LogException(e);
+                    }
                 }
             }
+
+            Obstacles.SendAll();
 
             CaptureSchedule.Start();
 
@@ -76,6 +85,7 @@ namespace UnityProjectAirSim
         public void UnloadUnityScene()
         {
             CaptureSchedule.Stop();
+            Obstacles.Stop();
 
             foreach (var robot in Robots)
             {

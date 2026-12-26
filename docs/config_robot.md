@@ -175,7 +175,7 @@ If specified as a `geometry` type (only `box` is currently supported), set the `
 }
 ```
 
-If specified as a `point-mass` type, no details are needed because the inertia matrix for this link will be all zero, and the mass will only affect the inertia of other connected links by the Parallel Axis Theorem.
+If specified as a `point-mass` type, no details are needed because the inertia matrix for this link will be all zero, and the mass will only affect the inertia of other connected links by the Parallel Axis Theorem. A robot that has no inertia at all about an axis, such as one with a single link of this type, does not turn about it.
 
 ``` json
 "inertia": {
@@ -240,15 +240,15 @@ The link's collision settings consist of an enabled flag and parameters for rest
 
 | Parameter | Value | Description |
 | --------- | ----- | ----------- |
-| `enabled` | bool | Flag to enable/disable collision detection for this link's **[visual mesh](#visual-settings)**. Disabling collision may be useful for non-physics "computer vision" mode while still being able to see the robot's mesh visually. This defaults to `true` if omitted, but if the link does not specify a visual mesh, collisions cannot be detected so this setting would not be used. |
-| `restitution` | float | Restitution coefficient for how the link's velocity will react normal to the collision (0.0 = no bounce, 1.0 = bounce off with equal velocity as impact). |
-| `friction` | float | Friction coefficient for how the link's velocity will react tangential to the collision (0.0 = no tangential velocity reduction, 1.0 = full tangential velocity reduction). |
+| `enabled` | bool | Flag to enable/disable collisions of this link. Disabling collision may be useful for non-physics "computer vision" mode while still being able to see the robot's mesh visually. This defaults to `true` if omitted. In Unreal, a link without a **[visual mesh](#visual-settings)** cannot collide, so there this setting would not be used. |
+| `restitution` | float | How fast the vehicle comes back after a hit, as a part of the speed that it hit with: from 0.0 (does not bounce) to 1.0 (comes back as fast as it hit). In Unity and in the Project AirSim Runtime, hits below 0.3 m/s never bounce. |
+| `friction` | float | The usual friction coefficient, 0.0 or more: the most that the vehicle rubs along what it touches, as a part of the pressure. It slides down a slope whose tangent is larger than that, so 0.5 holds it up to 27 degrees and 1.0 up to 45 degrees. Without this setting it is 0.5. **In Unreal and for robots with wheels** it means something else: how much of its sliding speed the vehicle loses in every step with a contact, times its mass in kg. There it must be at most 1 divided by the mass, or the vehicle jumps away faster and faster. Without this setting it is 0. |
 
 ### Visual settings
 
 The link's visual settings consist of what visual element will be rendered for the link. Currently, only `unreal_mesh` geometry types are supported.
 
-The `visual` element can be omitted if no visual mesh is desired, such as for non-physics "computer vision" mode, and this will also effectively disable collision detection since there is no mesh to collide with.
+The `visual` element can be omitted if no visual mesh is desired, such as for non-physics "computer vision" mode. In Unreal, this will also effectively disable collision detection since there is no mesh to collide with. In Unity and in the Project AirSim Runtime, the body box and the propellers of the robot still collide, but a robot with wheels falls through everything in Unity.
 
 ``` json
 "visual": {

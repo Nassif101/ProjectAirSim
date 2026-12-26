@@ -27,8 +27,9 @@ def check_imu(imu_msg):
     assert -20.0 <= lin_accel["y"] <= 20.0
     # The touchdown at 2 m/s is a short push of almost 20 g
     assert -250.0 <= lin_accel["z"] <= 20.0
-    assert -5.0 <= ang_vel["x"] <= 5.0
-    assert -5.0 <= ang_vel["y"] <= 5.0
+    # One side may touch the ground before the other, which turns it for a moment
+    assert -15.0 <= ang_vel["x"] <= 15.0
+    assert -15.0 <= ang_vel["y"] <= 15.0
     assert -5.0 <= ang_vel["z"] <= 5.0
 
 
