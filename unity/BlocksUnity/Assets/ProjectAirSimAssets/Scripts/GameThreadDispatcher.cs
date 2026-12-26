@@ -21,7 +21,19 @@ namespace UnityProjectAirSim
             }
             else
             {
-                var task = new Task(action); // TODO: or StartCoroutine(action)?
+                // An exception must not reach the simulator, which would then
+                // never answer its client and load no other scene
+                var task = new Task(() => // TODO: or StartCoroutine(action)?
+                {
+                    try
+                    {
+                        action();
+                    }
+                    catch (Exception e)
+                    {
+                        Debug.LogException(e);
+                    }
+                });
                 lock (_taskQueue)
                 {
                     _taskQueue.Enqueue(task);

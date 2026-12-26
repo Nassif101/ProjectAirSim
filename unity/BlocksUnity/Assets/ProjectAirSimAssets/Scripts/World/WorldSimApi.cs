@@ -176,6 +176,7 @@ namespace UnityProjectAirSim.World
             {
                 foreach (var weatherFX in _instance._weatherFXInstances)
                 {
+                    if (weatherFX == null) continue;  // its robot was destroyed
                     weatherFX.IsEnabled = status;
                     weatherFX.gameObject.SetActive(status);
                 }
@@ -207,6 +208,7 @@ namespace UnityProjectAirSim.World
             {
                 foreach (var weatherFX in _instance._weatherFXInstances)
                 {
+                    if (weatherFX == null) continue;  // its robot was destroyed
                     weatherFX.Reset();
                 }
             }, waitForCompletion: true);
