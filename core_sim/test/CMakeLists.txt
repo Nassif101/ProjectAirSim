@@ -31,6 +31,7 @@ add_executable(
     gtest_robot.cpp
     gtest_control_mapper.cpp
     gtest_env_actor.cpp
+    gtest_countryside_world.cpp
     gtest_field_world.cpp
     gtest_trajectory.cpp
     gtest_link.cpp

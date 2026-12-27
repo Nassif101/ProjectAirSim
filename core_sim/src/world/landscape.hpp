@@ -24,8 +24,10 @@ class RingRoad {
   static constexpr double kWidth = 5.5;  // m
   static constexpr double kFar = 30.0;   // m
 
+  // It is a round one without waves, and with 1 it can be a fifth nearer to the
+  // middle or farther away
   RingRoad(const Eigen::Vector2d& middle, const Eigen::Vector2d& radii,
-           WorldRandom* random);
+           double waves, WorldRandom* random);
 
   // In its middle, clockwise and about 2 m apart
   const std::vector<Eigen::Vector2d>& GetPlaces() const { return places_; }
@@ -52,28 +54,28 @@ class RingRoad {
 // Fields that are next to each other in rows
 class Parcels {
  public:
-  enum Kind { kMeadow = 0, kPlowed = 1, kCrop = 2 };
+  enum Kind { kMeadow = 0, kPlowed = 1, kCrop = 2, kWood = 3 };
   struct Border {
     Eigen::Vector2d from, to;
   };
 
-  // They cover everything that is not farther away than that from the middle
-  Parcels(const Eigen::Vector2d& middle, double reach, WorldRandom* random);
+  // They cover everything that is not farther away than `reach` from the
+  // middle. The rows are `width` m wide, and `woods` is the share of woods.
+  Parcels(const Eigen::Vector2d& middle, double reach, double width,
+          double woods, WorldRandom* random);
 
   Kind GetKind(const Eigen::Vector2d& place, double* to_border) const;
   std::vector<Border> GetBorders() const;
   double GetHeading() const { return heading_; }
 
  private:
-  static constexpr double kRow = 50.0;  // m, wide
-
   struct Row {
     std::vector<double> borders;
     std::vector<Kind> kinds;  // from each border to the next one
   };
 
   Eigen::Vector2d middle_;
-  double heading_, start_;
+  double width_, heading_, start_;
   std::vector<Row> rows_;
 };
 
@@ -82,14 +84,23 @@ struct LandscapeSettings {
   double margin = 60.0;                          // m, around it
   int ground_count = 513;                        // heights in each direction
   double hill_height = 5.0, hill_length = 65.0;  // m
-  double flat_start = 4.0;                       // m around the start
+  // It is flat in this box, at first only at the start, and so many m around it
+  Eigen::AlignedBox2d flat{Eigen::Vector2d::Zero(), Eigen::Vector2d::Zero()};
+  double flat_edge = 4.0;
   Eigen::Vector2d goal;
   Eigen::Vector2d road_middle, road_radii;
+  double road_waves = 1.0;
   // A power line goes through this place to both sides
   Eigen::Vector2d line_place;
   double line_heading = 0.0;
   int buildings = 5;
-  double trees = 15.0;  // per hectare
+  int farms = 0;              // the buildings are in so many groups, if any
+  double trees = 15.0;        // per hectare
+  double field_width = 50.0;  // m
+  double woods = 0.0;         // the share of the fields that are one
+  double edge_trees = 5.2;    // m, between those that are around everything
+  // Fences, bushes and straw are only here
+  Eigen::AlignedBox2d details;
 };
 
 // Hills with fields, farms along a road, a power line, trees and hedges
@@ -120,6 +131,9 @@ class Landscape {
 
     // How far something is away from the level ground
     double GetDistance(const Eigen::Vector2d& other) const;
+
+    // Is it surely farther away than this? Much faster than the one above.
+    bool IsBeyond(double distance, const Eigen::Vector2d& other) const;
   };
 
   double GetHill(const Eigen::Vector2d& place) const;
@@ -146,6 +160,7 @@ class Landscape {
   uint64_t seed_;
   Eigen::AlignedBox2d land_;  // all of the ground
   WorldNoise hills_, patches_;
+  double hill_at_start_;
   RingRoad road_;
   std::vector<double> road_heights_;  // m, at each of its places
   Parcels parcels_;

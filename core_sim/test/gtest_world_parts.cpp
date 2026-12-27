@@ -4,6 +4,7 @@
 // Tests of the parts from which the simulator makes worlds
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <map>
 #include <set>
@@ -11,7 +12,9 @@
 #include <vector>
 
 #include "../src/world/floor_plan.hpp"
+#include "../src/world/for_all.hpp"
 #include "../src/world/model_builder.hpp"
+#include "../src/world/world_filler.hpp"
 #include "../src/world/world_ground.hpp"
 #include "../src/world/world_map.hpp"
 #include "../src/world/world_random.hpp"
@@ -25,6 +28,7 @@ using Eigen::Vector3d;
 using projectairsim::FloorPlan;
 using projectairsim::GeneratedWorld;
 using projectairsim::ModelBuilder;
+using projectairsim::WorldFiller;
 using projectairsim::WorldMap;
 using projectairsim::WorldMesh;
 using projectairsim::WorldModel;
@@ -239,21 +243,27 @@ TEST(WorldMap, MeasuresGapsAndFindsWaysThroughThem) {
   // A wall from west to east with a gap of 1.3 m that is not on the grid
   const Eigen::AlignedBox2d left(Vector2d(0.0, -10.0), Vector2d(0.3, 2.17));
   const Eigen::AlignedBox2d right(Vector2d(0.0, 3.47), Vector2d(0.3, 10.0));
-  const WorldMap map(MakeWorldWithBoxes({left, right}), 1.0, 1.5, 0.1, 3.0);
-  EXPECT_NEAR(map.GetRoom({0.15, 2.8}), 0.65, 0.06);
-  EXPECT_NEAR(map.GetRoom({-1.5, 0.0}), 1.5, 0.06);
-  EXPECT_EQ(map.GetRoom({0.15, 0.0}), 0.0);
-  double narrowest = 0.0;
-  const auto way = map.FindWay({-5.0, -5.0}, {5.0, -5.0}, &narrowest);
-  EXPECT_NEAR(narrowest, 1.3, 1e-6);
-  ASSERT_GE(way.size(), 3u);
-  EXPECT_EQ(way.front(), Vector2d(-5.0, -5.0));
-  EXPECT_EQ(way.back(), Vector2d(5.0, -5.0));
-  for (size_t i = 1; i < way.size(); ++i) {
-    for (double part = 0.0; part <= 1.0; part += 0.02) {
-      const Vector2d place = way[i - 1] + part * (way[i] - way[i - 1]);
-      EXPECT_GT(left.exteriorDistance(place), 0.4);
-      EXPECT_GT(right.exteriorDistance(place), 0.4);
+  const GeneratedWorld world = MakeWorldWithBoxes({left, right});
+  for (double step : {0.1, 0.36}) {
+    SCOPED_TRACE(step);
+    const WorldMap map(world, 1.0, 1.5, step, 3.0);
+    EXPECT_NEAR(map.GetRoom({0.15, 2.8}), 0.65, 0.6 * step);
+    EXPECT_NEAR(map.GetRoom({-1.5, 0.0}), 1.5, 0.6 * step);
+    EXPECT_EQ(map.GetRoom({0.15, 0.0}), 0.0);
+    double narrowest = 0.0;
+    const auto way = map.FindWay({-5.0, -5.0}, {5.0, -5.0}, &narrowest);
+    EXPECT_NEAR(narrowest, 1.3, 1e-6);
+    ASSERT_GE(way.size(), 3u);
+    EXPECT_LE(way.size(), 4u) << "No corner more than it needs";
+    EXPECT_EQ(way.front(), Vector2d(-5.0, -5.0));
+    EXPECT_EQ(way.back(), Vector2d(5.0, -5.0));
+    // Nearly through the middle, also between the places of the map
+    for (size_t i = 1; i < way.size(); ++i) {
+      for (double part = 0.0; part <= 1.0; part += 0.02) {
+        const Vector2d place = way[i - 1] + part * (way[i] - way[i - 1]);
+        EXPECT_GT(left.exteriorDistance(place), 0.6);
+        EXPECT_GT(right.exteriorDistance(place), 0.6);
+      }
     }
   }
 }
@@ -270,6 +280,132 @@ TEST(WorldMap, SeesOnlyWhatIsAtThisHeight) {
                 .size(),
             2u);
   EXPECT_NEAR(narrowest, 6.0, 1e-6);  // as far as it measures
+}
+
+TEST(WorldMap, CanShowAPart) {
+  WorldRandom random(1, "test");
+  std::vector<Eigen::AlignedBox2d> boxes;
+  for (int i = 0; i < 25; ++i) {
+    const double north = random.Get(-9.0, 9.0);
+    const double east = random.Get(-9.0, 9.0);
+    const Vector2d half(0.2, random.Get(0.1, 1.0));
+    boxes.emplace_back(Vector2d(north, east) - half,
+                       Vector2d(north, east) + half);
+  }
+  const GeneratedWorld world = MakeWorldWithBoxes(boxes);
+  const Eigen::AlignedBox2d area(Vector2d(-4.0, -3.0), Vector2d(5.0, 6.0));
+  const WorldMap whole(world, 1.0, 1.5, 0.1, 3.0);
+  const WorldMap part(world, 1.0, 1.5, 0.1, 3.0, area);
+  EXPECT_TRUE(part.GetArea().isApprox(area));
+  double most = 0.0;
+  for (double north = -3.95; north < 5.0; north += 0.1) {
+    for (double east = -2.95; east < 6.0; east += 0.1) {
+      EXPECT_NEAR(part.GetRoom({north, east}), whole.GetRoom({north, east}),
+                  0.15);
+      most = std::max(most, part.GetRoom({north, east}));
+    }
+  }
+  EXPECT_GT(most, 1.0);
+
+  // A wall that somebody only gets around outside of the part
+  const GeneratedWorld wall = MakeWorldWithBoxes(
+      {Eigen::AlignedBox2d(Vector2d(0.0, -10.0), Vector2d(0.3, 7.0))});
+  double narrowest = 0.0;
+  const Vector2d from(-3.0, 0.0), to(3.0, 0.0);
+  EXPECT_FALSE(
+      WorldMap(wall, 1.0, 1.5, 0.1, 3.0).FindWay(from, to, &narrowest).empty());
+  EXPECT_TRUE(WorldMap(wall, 1.0, 1.5, 0.1, 3.0, area)
+                  .FindWay(from, to, &narrowest)
+                  .empty());
+}
+
+TEST(WorldMap, KeepsAsMuchRoomAsSomebodyWants) {
+  const Eigen::AlignedBox2d post(Vector2d(-0.1, -0.1), Vector2d(0.1, 0.1));
+  const WorldMap map(MakeWorldWithBoxes({post}), 1.0, 1.5, 0.1, 6.0);
+  for (double room : {1.0, 2.0, 4.0}) {
+    double narrowest = 0.0;
+    const auto way = map.FindWay({-8.0, 0.0}, {8.0, 0.0}, &narrowest, room);
+    ASSERT_GE(way.size(), 3u);
+    double nearest = 1e9;
+    for (size_t i = 1; i < way.size(); ++i)
+      for (double part = 0.0; part <= 1.0; part += 0.02)
+        nearest = std::min(
+            nearest, post.exteriorDistance(
+                         Vector2d(way[i - 1] + part * (way[i] - way[i - 1]))));
+    EXPECT_NEAR(nearest, room, 0.35) << "no more than that, as it is a detour";
+  }
+}
+
+TEST(WorldMap, KeepsItsDistanceBehindANarrowGap) {
+  // A gap of 3 m, and later a post
+  const Eigen::AlignedBox2d left(Vector2d(-4.0, -10.0), Vector2d(-3.8, -1.5));
+  const Eigen::AlignedBox2d right(Vector2d(-4.0, 1.5), Vector2d(-3.8, 10.0));
+  const Eigen::AlignedBox2d post(Vector2d(3.9, -0.1), Vector2d(4.1, 0.1));
+  const WorldMap map(MakeWorldWithBoxes({left, right, post}), 1.0, 1.5, 0.1,
+                     6.0);
+  double narrowest = 0.0;
+  const auto way = map.FindWay({-9.0, 0.0}, {9.0, 0.0}, &narrowest, 4.0);
+  EXPECT_NEAR(narrowest, 3.0, 1e-6);
+  double nearest = 1e9;
+  for (size_t i = 1; i < way.size(); ++i)
+    for (double part = 0.0; part <= 1.0; part += 0.01)
+      nearest = std::min(
+          nearest, post.exteriorDistance(
+                       Vector2d(way[i - 1] + part * (way[i] - way[i - 1]))));
+  EXPECT_GT(nearest, 2.0);
+}
+
+TEST(WorldMap, TakesADetourForMoreRoom) {
+  // The gap straight ahead is 3 m wide, and beside the right wall is more room
+  const Eigen::AlignedBox2d left(Vector2d(-0.1, -10.0), Vector2d(0.1, -1.5));
+  const Eigen::AlignedBox2d right(Vector2d(-0.1, 1.5), Vector2d(0.1, 3.0));
+  const WorldMap map(MakeWorldWithBoxes({left, right}), 1.0, 1.5, 0.1, 6.0);
+  for (double room : {1.0, 4.0}) {
+    const auto way = map.FindShortWay({-8.0, 0.0}, {8.0, 0.0}, 1.0, room);
+    ASSERT_GE(way.size(), 2u);
+    for (size_t i = 1; i < way.size(); ++i) {
+      if (way[i - 1].x() >= 0.0 || way[i].x() < 0.0) continue;
+      const double part = way[i - 1].x() / (way[i - 1].x() - way[i].x());
+      const double east = (way[i - 1] + part * (way[i] - way[i - 1])).y();
+      EXPECT_EQ(east > 3.0, room > 3.0) << east;
+    }
+  }
+}
+
+TEST(WorldFiller, KnowsWhatIsTaken) {
+  GeneratedWorld world;
+  WorldFiller filler(&world);
+  WorldRandom random(2, "test");
+  std::vector<std::pair<Vector2d, double>> taken;
+  int free_ones = 0;
+  constexpr int kPlaces = 3000;
+  for (int i = 0; i < kPlaces; ++i) {
+    Vector2d place;
+    place.x() = random.Get(-70.0, 70.0);
+    place.y() = random.Get(-70.0, 70.0);
+    const double radius =
+        random.IsTrue(0.01) ? random.Get(8.0, 25.0) : random.Get(0.1, 2.0);
+    const bool is_free =
+        std::all_of(taken.begin(), taken.end(), [&](const auto& other) {
+          return (other.first - place).norm() >= other.second + radius;
+        });
+    ASSERT_EQ(filler.IsFree(place, radius), is_free) << i;
+    free_ones += is_free;
+    if (i % 3 > 0) continue;
+    filler.KeepFree(place, radius);
+    taken.emplace_back(place, radius);
+  }
+  EXPECT_GT(free_ones, kPlaces / 5);
+  EXPECT_LT(free_ones, kPlaces * 4 / 5);
+}
+
+TEST(ForAll, DoesEverythingOnce) {
+  for (int count : {0, 1, 7, 1000}) {
+    std::vector<std::atomic<int>> times(count + 1);
+    projectairsim::ForAll(count, [&](int i) { ++times[i]; });
+    for (int i = 0; i < count; ++i) EXPECT_EQ(times[i], 1) << i;
+    EXPECT_EQ(times[count], 0);
+  }
 }
 
 TEST(WorldMap, KnowsHowFarSomethingGetsStraightOn) {

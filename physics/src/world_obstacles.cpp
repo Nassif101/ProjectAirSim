@@ -4,6 +4,7 @@
 #include "world_obstacles.hpp"
 
 #include <algorithm>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -47,14 +48,20 @@ std::vector<ConvexShape> MakeShapes(const WorldModel& model) {
 
 void AddWorld(const GeneratedWorld& world, Obstacles* obstacles) {
   AddGround(world.ground, obstacles);
+  // Large worlds have ten thousand things, but only a few models
+  std::vector<std::vector<std::shared_ptr<const ConvexShape>>> shapes;
+  for (const WorldModel& model : world.models) {
+    shapes.emplace_back();
+    for (ConvexShape& shape : MakeShapes(model)) {
+      shapes.back().push_back(
+          std::make_shared<const ConvexShape>(std::move(shape)));
+    }
+  }
   for (const WorldThing& thing : world.things) {
     const Eigen::Affine3d place =
         Eigen::Translation3d(thing.place) * thing.turn.normalized();
-    for (const WorldSolid& solid : world.models[thing.model].solids) {
-      std::vector<Eigen::Vector3d> points = solid.points;
-      for (Eigen::Vector3d& point : points) point *= thing.size;
-      obstacles->Add(thing.name, points, thing.size * solid.radius, place);
-    }
+    for (const auto& shape : shapes[thing.model])
+      obstacles->Add(thing.name, shape, thing.size, place);
   }
 }
 

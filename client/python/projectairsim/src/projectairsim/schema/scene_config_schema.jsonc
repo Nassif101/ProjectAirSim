@@ -463,7 +463,8 @@
                         "gap",
                         "rooms",
                         "warehouse",
-                        "field"
+                        "field",
+                        "countryside"
                     ]
                 },
                 "seed": {

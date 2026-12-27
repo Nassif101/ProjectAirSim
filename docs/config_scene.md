@@ -23,6 +23,8 @@ The scene is loaded from the JSONC file that is specified when the `World` objec
 | --------- | ----- | ----------- |
 | `id` | string | Name identifier for the scene (simulation world). |
 | `actors` | array of **[Actor settings](#actor-settings)** | Actor settings for each actor to spawn in the scene. |
+| `world` | object | (Optional) Lets the simulator make the world to fly in from a type, a seed and a difficulty, for example `{"type": "forest", "seed": 1, "difficulty": 0.5}`. See **[Generated Worlds](generated_worlds.md)**. |
+| `environment-actors` | array of **[Environment actor settings](#environment-actor-settings)** | (Optional) Things that move on paths of their own and that vehicles can hit. |
 | `clock` | **[Clock settings](#clock-settings)** | Simulation clock settings. |
 | `home-geo-point` | **[Home GeoPoint settings](#home-geopoint-settings)** | GeoPoint coordinates (latitude, longitude, altitude) corresponding to the scene origin. |
 | `wind` | **[Wind settings](#wind-settings)** | (Optional) Wind, how it changes with height, and turbulence. Defaults to calm air. |
@@ -62,6 +64,32 @@ The scene is loaded from the JSONC file that is specified when the `World` objec
 | `robot-config` | string or array of strings | **Filename or array of filenames** for JSONC config file(s) for this actor's **[Robot Configuration Settings](config_robot.md)**. When multiple files are provided as an array, they are loaded in order and merged together, enabling modular configuration composition. Example: `["robot_base.jsonc", "sensors_package.jsonc"]` |
 | `start-landed` | bool | (Optional) Start standing at the spawned origin, without needing to drop onto a mesh with collision. Only for Fast Physics. The robot is held at this place until its rotors or an external force pull with more than its weight, in whatever direction, or it already moves up. The wind does not move it before that. In Unity and in the Project AirSim Runtime it is also let go when a script puts it somewhere else. Defaults to false if omitted. |
 
+
+## Environment actor settings
+
+``` json
+"environment-actors": [
+  {
+    "type": "env_actor",
+    "name": "OtherDrone",
+    "origin": {
+      "xyz": "3.0 0.0 -5.0",
+      "rpy-deg": "0 0 0"
+    },
+    "env-actor-config": "env_actor_quadrotor.jsonc"
+  },
+  ...
+]
+```
+
+| Parameter | Value | Description |
+| --------- | ----- | ----------- |
+| `type` | `env_actor`, `env_car`, `env_human` | Type of actor. The Unity app shows only those of the type `env_actor`. |
+| `name` | string | Name identifier for the actor. |
+| `origin` | object | Where the actor starts, like the `origin` of a robot. |
+| `env-actor-config` | string | **Filename** of the JSONC config file with its links, their looks and collision shapes, and optionally the path that it follows (`script`). |
+
+A client can give an actor another path or place with the methods of `EnvActor`, see `env_actors_ned.py` in the example scripts. Actors do not feel anything: robots that are in their way get pushed.
 
 ## Clock settings
 

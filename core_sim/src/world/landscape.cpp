@@ -27,6 +27,7 @@ constexpr double kHalfRoad = 0.5 * RingRoad::kWidth;
 constexpr double kRoadside = 0.8;  // m next to the road that are level too
 constexpr double kSteepest = 0.4;  // between level places
 constexpr double kDeepest = 3.0;   // m, how far level ground goes into a hill
+constexpr int kHillLayers = 4;
 
 // How far a place is outside of a rectangle, which is turned to this heading
 double GetDistanceToBox(const Vector2d& place, const Vector2d& middle,
@@ -51,18 +52,18 @@ double GetSag(const Vector2d& from, const Vector2d& to) {
 
 }  // namespace
 
-RingRoad::RingRoad(const Vector2d& middle, const Vector2d& radii,
+RingRoad::RingRoad(const Vector2d& middle, const Vector2d& radii, double waves,
                    WorldRandom* random) {
   constexpr double kMost[] = {0.10, 0.07, 0.04};
-  double waves[3], starts[3];
+  double heights[3], starts[3];
   for (int i = 0; i < 3; ++i) {
-    waves[i] = random->Get(-kMost[i], kMost[i]);
+    heights[i] = waves * random->Get(-kMost[i], kMost[i]);
     starts[i] = random->Get(0.0, 2.0 * M_PI);
   }
   const auto get_place = [&](double angle) {
     double size = 1.0;
     for (int i = 0; i < 3; ++i)
-      size += waves[i] * std::cos((i + 2) * angle + starts[i]);
+      size += heights[i] * std::cos((i + 2) * angle + starts[i]);
     const Vector2d way(std::cos(angle), std::sin(angle));
     return Vector2d(middle + size * radii.cwiseProduct(way));
   };
@@ -129,21 +130,24 @@ double RingRoad::GetDistance(const Vector2d& place, double* along) const {
   return nearest;
 }
 
-Parcels::Parcels(const Vector2d& middle, double reach, WorldRandom* random)
-    : middle_(middle), heading_(random->Get(-M_PI, M_PI)) {
-  const int half = static_cast<int>(reach / kRow) + 2;
-  start_ = -kRow * (half - random->Get(0.0, 1.0));
+Parcels::Parcels(const Vector2d& middle, double reach, double width,
+                 double woods, WorldRandom* random)
+    : middle_(middle), width_(width), heading_(random->Get(-M_PI, M_PI)) {
+  const int half = static_cast<int>(reach / width) + 2;
+  start_ = -width * (half - random->Get(0.0, 1.0));
   for (int i = 0; i < 2 * half; ++i) {
     Row row;
-    double border = -reach - random->Get(20.0, 80.0);
+    double border = -reach - width * random->Get(0.4, 1.6);
     while (true) {
       row.borders.push_back(border);
-      if (border > reach + 20.0) break;
-      const double kind = random->Get(0.0, 1.0);
-      row.kinds.push_back(kind < 0.42   ? kMeadow
+      if (border > reach + 0.4 * width) break;
+      const double pick = random->Get(0.0, 1.0);
+      const double kind = (pick - woods) / (1.0 - woods);
+      row.kinds.push_back(kind < 0.0    ? kWood
+                          : kind < 0.42 ? kMeadow
                           : kind < 0.76 ? kCrop
                                         : kPlowed);
-      border += random->Get(40.0, 80.0);
+      border += width * random->Get(0.8, 1.6);
     }
     rows_.push_back(std::move(row));
   }
@@ -151,14 +155,15 @@ Parcels::Parcels(const Vector2d& middle, double reach, WorldRandom* random)
 
 Parcels::Kind Parcels::GetKind(const Vector2d& place, double* to_border) const {
   const Vector2d way = Eigen::Rotation2Dd(-heading_) * (place - middle_);
-  const double across = (way.x() - start_) / kRow;
+  const double across = (way.x() - start_) / width_;
   const int number = std::clamp(static_cast<int>(std::floor(across)), 0,
                                 static_cast<int>(rows_.size()) - 1);
   const Row& row = rows_[number];
   const auto next =
       std::upper_bound(row.borders.begin() + 1, row.borders.end() - 1, way.y());
-  *to_border = std::min({kRow * (across - number), kRow * (number + 1 - across),
-                         *next - way.y(), way.y() - *(next - 1)});
+  *to_border =
+      std::min({width_ * (across - number), width_ * (number + 1 - across),
+                *next - way.y(), way.y() - *(next - 1)});
   return row.kinds[next - row.borders.begin() - 1];
 }
 
@@ -169,13 +174,13 @@ std::vector<Parcels::Border> Parcels::GetBorders() const {
   };
   std::vector<Border> borders;
   for (size_t i = 0; i < rows_.size(); ++i) {
-    const double low = start_ + kRow * i;
+    const double low = start_ + width_ * i;
     const std::vector<double>& sides = rows_[i].borders;
     for (size_t k = 0; k + 1 < sides.size(); ++k) {
       borders.push_back(
           {get_place(low, sides[k]), get_place(low, sides[k + 1])});
       borders.push_back(
-          {get_place(low, sides[k]), get_place(low + kRow, sides[k])});
+          {get_place(low, sides[k]), get_place(low + width_, sides[k])});
     }
   }
   return borders;
@@ -183,6 +188,10 @@ std::vector<Parcels::Border> Parcels::GetBorders() const {
 
 double Landscape::Site::GetDistance(const Vector2d& other) const {
   return GetDistanceToBox(other, place, heading, half);
+}
+
+bool Landscape::Site::IsBeyond(double distance, const Vector2d& other) const {
+  return (other - place).norm() > half.norm() + distance;
 }
 
 Landscape::Landscape(const LandscapeSettings& settings, uint64_t seed,
@@ -193,13 +202,16 @@ Landscape::Landscape(const LandscapeSettings& settings, uint64_t seed,
           GetGroundBox(settings.area, settings.margin, settings.ground_count)),
       hills_(seed, "hills"),
       patches_(seed, "patches"),
+      hill_at_start_(hills_.GetRough(0.0, 0.0, kHillLayers)),
       road_([&] {
         WorldRandom random(seed, "road");
-        return RingRoad(settings.road_middle, settings.road_radii, &random);
+        return RingRoad(settings.road_middle, settings.road_radii,
+                        settings.road_waves, &random);
       }()),
       parcels_([&] {
         WorldRandom random(seed, "parcels");
-        return Parcels(land_.center(), 0.5 * land_.sizes().norm(), &random);
+        return Parcels(land_.center(), 0.5 * land_.sizes().norm(),
+                       settings.field_width, settings.woods, &random);
       }()) {
   // A road is not as rough and not as steep as the hills around it
   constexpr double kSteepestRoad = 0.12;
@@ -230,16 +242,18 @@ Landscape::Landscape(const LandscapeSettings& settings, uint64_t seed,
 }
 
 double Landscape::GetHill(const Vector2d& place) const {
-  // Level at the start, and as high as there where the ground ends
+  // As high at the start as where the ground ends
   constexpr double kFlatEdge = 40.0;  // m
   const double to_edge = std::min((place - land_.min()).minCoeff(),
                                   (land_.max() - place).minCoeff());
-  const double part = RiseBetween(settings_.flat_start,
-                                  4.0 * settings_.flat_start, place.norm()) *
-                      RiseBetween(0.0, kFlatEdge, to_edge);
+  const double part =
+      RiseBetween(settings_.flat_edge, 4.0 * settings_.flat_edge,
+                  settings_.flat.exteriorDistance(place)) *
+      RiseBetween(0.0, kFlatEdge, to_edge);
+  if (part <= 0.0) return 0.0;
   const Vector2d at = place / settings_.hill_length;
   return 0.65 * settings_.hill_height * part *
-         (hills_.GetRough(at.x(), at.y(), 4) - hills_.GetRough(0.0, 0.0, 4));
+         (hills_.GetRough(at.x(), at.y(), kHillLayers) - hill_at_start_);
 }
 
 double Landscape::GetRoadHeight(double along) const {
@@ -264,8 +278,10 @@ double Landscape::GetHeight(const Vector2d& place) const {
   if (to_road < RingRoad::kFar) {
     add_level(GetRoadHeight(along), to_road - kHalfRoad - kRoadside);
   }
-  for (const Site& site : sites_)
-    add_level(site.height, site.GetDistance(place));
+  for (const Site& site : sites_) {
+    if (!site.IsBeyond(kSlope, place))
+      add_level(site.height, site.GetDistance(place));
+  }
   return sum / weight;
 }
 
@@ -275,6 +291,7 @@ std::vector<double> Landscape::GetShares(const Vector2d& place) const {
   const double to_road = road_.GetDistance(place) - kHalfRoad;
   double soil = 0.0, to_building = RingRoad::kFar;
   for (const Site& site : sites_) {
+    if (site.IsBeyond(std::max(4.0, site.to_road + 3.0), place)) continue;
     // Houses have a garden and a way to the road, the others have a yard
     const double outside = site.GetDistance(place);
     const Vector2d ahead = GetHeading(site.heading).head<2>();
@@ -291,22 +308,30 @@ std::vector<double> Landscape::GetShares(const Vector2d& place) const {
   // and at the start
   const double field =
       RiseBetween(0.6, 1.4, to_border) * RiseBetween(1.5, 2.3, to_road) *
-      RiseBetween(3.0, 3.8, to_building) * RiseBetween(6.0, 7.0, place.norm());
+      RiseBetween(3.0, 3.8, to_building) *
+      RiseBetween(6.0, 7.0, settings_.flat.exteriorDistance(place));
   // In some places something else grows or comes through
-  const double most = kind == Parcels::kPlowed ? 0.2 : 0.4;
-  const double patch =
-      most *
-      RiseBetween(0.0, 0.7,
-                  patches_.GetRough(place.x() / 12.0, place.y() / 12.0, 3));
-  const double rest = (1.0 - asphalt) * (1.0 - soil);
+  constexpr int kGrass = 0, kSoil = 1, kCrops = 2, kAsphalt = 3;
+  struct Mixture {
+    int most, other;
+    double share;  // of the other one, at most
+  };
+  constexpr Mixture kMixtures[] = {{kGrass, kCrops, 0.3},
+                                   {kSoil, kCrops, 0.1},
+                                   {kCrops, kSoil, 0.2},
+                                   {kSoil, kGrass, 0.7}};  // below trees
+  const double patch = RiseBetween(
+      0.0, 0.7, patches_.GetRough(place.x() / 12.0, place.y() / 12.0, 3));
   std::vector<double> shares(4, 0.0);
-  shares[kind] += rest * field * (1.0 - patch);
-  shares[kind == Parcels::kCrop ? Parcels::kPlowed : Parcels::kCrop] +=
-      rest * field * patch;
-  shares[Parcels::kMeadow] += rest * (1.0 - field) * (1.0 - patch);
-  shares[Parcels::kCrop] += rest * (1.0 - field) * patch;
-  shares[Parcels::kPlowed] += (1.0 - asphalt) * soil;
-  shares[3] = asphalt;
+  const auto add = [&](const Mixture& mixture, double share) {
+    shares[mixture.most] += share * (1.0 - mixture.share * patch);
+    shares[mixture.other] += share * (mixture.share * patch);
+  };
+  const double rest = (1.0 - asphalt) * (1.0 - soil);
+  add(kMixtures[kind], rest * field);
+  add(kMixtures[Parcels::kMeadow], rest * (1.0 - field));
+  shares[kSoil] += (1.0 - asphalt) * soil;
+  shares[kAsphalt] = asphalt;
   return shares;
 }
 
@@ -342,9 +367,9 @@ void Landscape::PlanLine(const RobotPlaces& robots) {
         const Vector2d mast =
             settings_.line_place + (start + k * distance) * ahead;
         if (!land.contains(mast)) continue;
-        room =
-            std::min({room, road_.GetDistance(mast) - kHalfRoad,
-                      mast.norm() - 3.0, (mast - settings_.goal).norm() - 3.0});
+        room = std::min({room, road_.GetDistance(mast) - kHalfRoad,
+                         settings_.flat.exteriorDistance(mast) - 3.0,
+                         (mast - settings_.goal).norm() - 3.0});
         for (const Vector3d& robot : robots)
           room = std::min(room, (mast - robot.head<2>()).norm() - 3.0);
         if (!masts.empty())
@@ -399,7 +424,8 @@ bool Landscape::HasRoom(const Site& site, const RobotPlaces& robots) const {
   }
   for (const Vector3d& robot : robots)
     if ((robot.head<2>() - site.place).norm() < radius + 6.0) return false;
-  return site.place.norm() > radius + 12.0 &&
+  return settings_.flat.exteriorDistance(site.place) >
+             radius + 3.0 * settings_.flat_edge &&
          (site.place - settings_.goal).norm() > radius + 8.0 &&
          GetDistanceToLine(site.place) > radius + 3.0 &&
          Grow(settings_.area, settings_.margin - 12.0).contains(site.place);
@@ -420,7 +446,8 @@ void Landscape::PlanSites(const RobotPlaces& robots) {
   std::map<std::string, int> numbers;
   WorldRandom random(seed_, "farms");
   const int places = static_cast<int>(road_.GetPlaces().size());
-  for (int i = 0; i < settings_.buildings; ++i) {
+  const int buildings = settings_.buildings;
+  for (int i = 0; i < buildings; ++i) {
     int k = 0;
     for (double pick = random.Get(0.0, 1.0); k < 3; ++k) {
       pick -= kinds[k].share;
@@ -442,11 +469,15 @@ void Landscape::PlanSites(const RobotPlaces& robots) {
       site.vehicle = 2 * random.GetInt(0, 1) - 1;
 
     // All around at first, then anywhere
+    const int groups = settings_.farms > 0 ? settings_.farms : buildings;
     for (int attempt = 0; attempt < kMostTries; ++attempt) {
-      const double part = attempt == 0 ? i + random.Get(0.2, 0.8)
-                                       : random.Get(0.0, settings_.buildings);
-      const int at =
-          static_cast<int>(part / settings_.buildings * places) % places;
+      double part = attempt == 0 ? i % groups + random.Get(0.2, 0.8)
+                                 : random.Get(0.0, groups);
+      if (settings_.farms > 0) {  // up to 60 m from the middle of a farm
+        part =
+            std::floor(part) + 0.5 + random.Get(-30.0, 30.0) * groups / places;
+      }
+      const int at = static_cast<int>(part / groups * places) % places;
       const double side = random.IsTrue(0.5) ? 1.0 : -1.0;
       const Vector2d out = side * road_.GetRight(at);
       const double front = kHalfRoad + random.Get(4.0, 9.0);
@@ -466,7 +497,9 @@ void Landscape::PlanSites(const RobotPlaces& robots) {
 
 bool Landscape::IsFree(const Vector2d& place, double radius,
                        const WorldFiller& filler) const {
-  return road_.GetDistance(place) > kHalfRoad + radius + 0.6 &&
+  return settings_.flat.exteriorDistance(place) >
+             radius + settings_.flat_edge &&
+         road_.GetDistance(place) > kHalfRoad + radius + 0.6 &&
          GetDistanceToLine(place) > radius + 1.5 &&
          filler.IsFree(place, radius);
 }
@@ -525,7 +558,7 @@ void Landscape::AddPowerLine(WorldFiller* filler) const {
 void Landscape::AddBorders(const std::string& again,
                            WorldFiller* filler) const {
   WorldRandom random(seed_, "borders" + again);
-  const AlignedBox2d region = Grow(settings_.area, 20.0);
+  const AlignedBox2d region = Grow(settings_.details, 20.0);
   const int fences[] = {filler->AddModel(MakeFence(false)),
                         filler->AddModel(MakeFence(true))};
   const auto bushes = filler->AddModels(4, "Bush", seed_, MakeBush, "bush");
@@ -561,7 +594,7 @@ void Landscape::AddBorders(const std::string& again,
 void Landscape::AddStraw(const std::string& again, WorldFiller* filler) const {
   WorldRandom random(seed_, "straw" + again);
   const int model = filler->AddModel(MakeStrawbale());
-  const AlignedBox2d region = Grow(settings_.area, 10.0);
+  const AlignedBox2d region = Grow(settings_.details, 10.0);
   for (int i = static_cast<int>(region.sizes().prod() / 6000.0); i > 0; --i) {
     Vector2d middle;
     middle.x() = random.Get(region.min().x(), region.max().x());
@@ -583,7 +616,7 @@ void Landscape::AddStraw(const std::string& again, WorldFiller* filler) const {
 }
 
 void Landscape::AddTrees(const std::string& again, WorldFiller* filler) const {
-  if (settings_.trees <= 0.0) return;
+  if (settings_.trees <= 0.0 && settings_.woods <= 0.0) return;
   constexpr int kMostTries = 40;
   const auto conifers =
       filler->AddModels(3, "Tree", seed_, MakeConifer, "conifer");
@@ -600,6 +633,12 @@ void Landscape::AddTrees(const std::string& again, WorldFiller* filler) const {
     const double heading = random.Get(0.0, 2.0 * M_PI);
     filler->KeepFree(place, 1.8);
     filler->Add(model, filler->GetGround(place), heading, random.Get(0.8, 1.2));
+  };
+
+  // Crowns do not hang over the road
+  const auto is_free = [&](const Vector2d& place, double radius) {
+    return road_.GetDistance(place) > kHalfRoad + 4.0 &&
+           IsFree(place, radius, *filler);
   };
 
   // On meadows and between the fields, many of them in groups
@@ -620,27 +659,35 @@ void Landscape::AddTrees(const std::string& again, WorldFiller* filler) const {
       if (parcels_.GetKind(place, &to_border) != Parcels::kMeadow &&
           to_border > 1.0)
         continue;
-      if (GetDistanceToLine(place) < 5.0 || !IsFree(place, 1.8, *filler))
-        continue;
+      if (GetDistanceToLine(place) < 5.0 || !is_free(place, 1.8)) continue;
       add(place);
       break;
     }
   }
 
-  // Around everything there is a forest, so that nobody sees the end
-  constexpr double kDeep = 13.0, kStep = 5.2;  // m
-  const AlignedBox2d open = Grow(land, -kDeep);
-  for (double north = land.min().x(); north < land.max().x(); north += kStep) {
-    for (double east = land.min().y(); east < land.max().y(); east += kStep) {
-      Vector2d place(north, east);
-      place.x() += random.Get(0.0, 2.5);
-      place.y() += random.Get(0.0, 2.5);
-      if (open.contains(place) || !land.contains(place)) continue;
-      if (GetDistanceToLine(place) < 4.0 || !IsFree(place, 1.2, *filler))
-        continue;
-      add(place);
+  const auto fill = [&](double step, const auto& is_wood) {
+    for (double north = land.min().x(); north < land.max().x(); north += step) {
+      for (double east = land.min().y(); east < land.max().y(); east += step) {
+        Vector2d place(north, east);
+        place.x() += random.Get(0.0, 0.5 * step);
+        place.y() += random.Get(0.0, 0.5 * step);
+        if (is_wood(place) && land.contains(place) &&
+            GetDistanceToLine(place) > 4.0 && is_free(place, 1.2))
+          add(place);
+      }
     }
+  };
+  if (settings_.woods > 0.0) {
+    fill(8.0, [&](const Vector2d& place) {
+      double to_border = 0.0;
+      return parcels_.GetKind(place, &to_border) == Parcels::kWood &&
+             to_border > 3.0;
+    });
   }
+  // Around everything there is a forest, so that nobody sees the end
+  const double step = settings_.edge_trees;
+  const AlignedBox2d open = Grow(land, -2.5 * step);
+  fill(step, [&](const Vector2d& place) { return !open.contains(place); });
 }
 
 void Landscape::AddThings(int attempt, WorldFiller* filler) const {

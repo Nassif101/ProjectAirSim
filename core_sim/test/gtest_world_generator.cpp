@@ -11,6 +11,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "core_sim/error.hpp"
@@ -278,8 +279,9 @@ bool IsInside(const Vector3d& place, const std::vector<Triangle>& triangles) {
 // tell which one is in front, so that it shows a mix of both.
 std::map<std::string, double> GetSharedAreas(
     const std::vector<Triangle>& triangles) {
-  constexpr double kStep = 0.01;  // m
-  std::map<std::pair<int, long>, std::vector<int>> planes;
+  constexpr double kStep = 0.01, kCell = 10.0;  // m
+  // Sorted by where their plane is and by the cells to the north
+  std::map<std::tuple<int, long, int>, std::vector<int>> planes;
   std::map<std::string, double> areas;
   for (size_t i = 0; i < triangles.size(); ++i) {
     const Triangle& triangle = triangles[i];
@@ -288,26 +290,33 @@ std::map<std::string, double> GetSharedAreas(
     if (triangle.normal[side] < 0.0) side += 3;
     const long at =
         std::lround(triangle.normal.dot(triangle.corners[0]) / kStep);
+    const int first = std::floor(triangle.box.min().x() / kCell);
+    const int last = std::floor(triangle.box.max().x() / kCell);
+    std::set<int> others;
     for (long k = at - 1; k <= at + 1; ++k) {
-      const auto found = planes.find({side, k});
-      if (found == planes.end()) continue;
-      for (int number : found->second) {
-        const Triangle& other = triangles[number];
-        const std::vector<Vector3d> shared = GetShared(other, triangle);
-        Vector3d across = Vector3d::Zero(), middle = Vector3d::Zero();
-        for (size_t j = 0; j < shared.size(); ++j) {
-          across += 0.5 * shared[j].cross(shared[(j + 1) % shared.size()]);
-          middle += shared[j] / shared.size();
-        }
-        const double area = std::abs(across.dot(triangle.normal));
-        // Nobody sees it if something else is right in front
-        if (area < 1e-4 || IsInside(middle + 1e-3 * triangle.normal, triangles))
-          continue;
-        areas[std::min(other.name, triangle.name) + " and " +
-              std::max(other.name, triangle.name)] += area;
+      for (int cell = first; cell <= last; ++cell) {
+        const auto found = planes.find({side, k, cell});
+        if (found != planes.end())
+          others.insert(found->second.begin(), found->second.end());
       }
     }
-    planes[{side, at}].push_back(static_cast<int>(i));
+    for (int number : others) {
+      const Triangle& other = triangles[number];
+      const std::vector<Vector3d> shared = GetShared(other, triangle);
+      Vector3d across = Vector3d::Zero(), middle = Vector3d::Zero();
+      for (size_t j = 0; j < shared.size(); ++j) {
+        across += 0.5 * shared[j].cross(shared[(j + 1) % shared.size()]);
+        middle += shared[j] / shared.size();
+      }
+      const double area = std::abs(across.dot(triangle.normal));
+      // Nobody sees it if something else is right in front
+      if (area < 1e-4 || IsInside(middle + 1e-3 * triangle.normal, triangles))
+        continue;
+      areas[std::min(other.name, triangle.name) + " and " +
+            std::max(other.name, triangle.name)] += area;
+    }
+    for (int cell = first; cell <= last; ++cell)
+      planes[{side, at, cell}].push_back(static_cast<int>(i));
   }
   return areas;
 }
@@ -400,7 +409,8 @@ TEST_P(EveryWorld, IsAnotherOneForAnotherSeed) {
 }
 
 TEST_P(EveryWorld, HasAWayFromTheStartToTheGoal) {
-  for (int seed = 0; seed < 12; ++seed) {
+  const int seeds = GetParam() == "countryside" ? 4 : 12;  // it is large
+  for (int seed = 0; seed < seeds; ++seed) {
     for (double difficulty : {0.0, 0.5, 1.0}) {
       const GeneratedWorld world = Make(
           {{"type", GetParam()}, {"seed", seed}, {"difficulty", difficulty}});
@@ -445,12 +455,14 @@ TEST_P(EveryWorld, TellsWhereEverythingIs) {
   const GeneratedWorld world = Make({{"type", GetParam()}, {"seed", 4}});
   const json description = world.Describe();
   ASSERT_EQ(description["things"].size(), world.things.size());
+  const double around = world.ground.place.cwiseAbs().maxCoeff() +
+                        world.ground.count * world.ground.step;
   for (const json& thing : description["things"]) {
     for (int axis = 0; axis < 3; ++axis) {
       const double least = thing["min"][axis], most = thing["max"][axis];
       EXPECT_LT(least, most) << thing["name"];
-      EXPECT_GT(least, -1000.0) << thing["name"];
-      EXPECT_LT(most, 1000.0) << thing["name"];
+      EXPECT_GT(least, -around) << thing["name"];
+      EXPECT_LT(most, around) << thing["name"];
     }
   }
 }
@@ -522,13 +534,20 @@ TEST_P(EveryWorld, HasNoTwoSurfacesInOnePlace) {
       for (const auto& [names, area] : GetSharedAreas(triangles))
         areas[names] = std::max(areas[names], area);
     }
-    // The large surfaces of all things together
+    // The large surfaces of all things together. Leaves look the same
+    // everywhere, and there are millions of them.
+    std::vector<std::vector<WorldMesh>> looks;
+    for (const auto& model : world.models) {
+      looks.emplace_back();
+      for (const WorldMesh& mesh : model.looks[0])
+        if (mesh.material != "leaves" && mesh.material != "needles")
+          looks.back().push_back(mesh);
+    }
     std::vector<Triangle> triangles;
     for (const auto& thing : world.things) {
       Eigen::Affine3d place = Eigen::Affine3d::Identity();
       place.translate(thing.place).rotate(thing.turn).scale(thing.size);
-      AddTriangles(thing.name, world.models[thing.model].looks[0], place, 0.01,
-                   &triangles);
+      AddTriangles(thing.name, looks[thing.model], place, 0.01, &triangles);
     }
     for (const auto& [names, area] : GetSharedAreas(triangles))
       areas[names] = std::max(areas[names], area);
@@ -792,7 +811,7 @@ TEST(GapWorld, HasGapsAsLargeAsItSays) {
         }
       }
       for (double area : open)
-        EXPECT_NEAR(area, 1.1 * 1.1, 0.02) << thing.name << ", seed " << seed;
+        EXPECT_NEAR(area, 1.2 * 1.2, 0.02) << thing.name << ", seed " << seed;
     }
     EXPECT_EQ(walls, 3);
   }
@@ -955,7 +974,7 @@ TEST(RoomsWorld, IsNarrowerAndLongerIfItIsHarder) {
     for (int hard = 0; hard < 2; ++hard) {
       const GeneratedWorld world =
           Make({{"type", "rooms"}, {"seed", seed}, {"difficulty", 1.0 * hard}});
-      EXPECT_NEAR(world.measures.narrowest_gap, hard ? 1.05 : 1.4, 0.08);
+      EXPECT_NEAR(world.measures.narrowest_gap, hard ? 1.2 : 1.4, 0.08);
       free_distance[hard] += world.measures.free_distance;
       length[hard] += world.measures.route_length;
     }

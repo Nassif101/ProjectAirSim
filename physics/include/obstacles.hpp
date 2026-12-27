@@ -92,6 +92,11 @@ class Obstacles {
           double radius = 0.0,
           const Eigen::Affine3d& place = Eigen::Affine3d::Identity());
 
+  // Adds a solid that is `size` times as large as a shape. Any number of
+  // obstacles can share the shape. That is much faster than the way above.
+  int Add(const std::string& name, std::shared_ptr<const ConvexShape> shape,
+          double size, const Eigen::Affine3d& place);
+
   // Adds triangles that `Place` can put into the world several times. They have
   // three numbers of points each. Returns the number of the mesh or -1.
   int AddMesh(const std::vector<Eigen::Vector3d>& points,
@@ -154,7 +159,8 @@ class Obstacles {
   struct Obstacle {
     std::string name;
     Eigen::AlignedBox3d box;  // around it
-    ConvexShape shape;        // if it has no mesh, seen from its place
+    std::shared_ptr<const ConvexShape> shape;  // seen from its place
+    double size = 1.0;  // it is that many times as large as its shape
     int mesh = -1;
     std::shared_ptr<const HeightField> field;  // if it has heights
     Eigen::Affine3d place = Eigen::Affine3d::Identity();

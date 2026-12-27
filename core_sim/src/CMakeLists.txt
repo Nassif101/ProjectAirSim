@@ -27,7 +27,9 @@ add_library(
     time_of_day.cpp
     wind.cpp
     world/building_models.cpp
+    world/countryside_world.cpp
     world/field_world.cpp
+    world/for_all.cpp
     world/floor_plan.cpp
     world/forest_world.cpp
     world/furniture_models.cpp

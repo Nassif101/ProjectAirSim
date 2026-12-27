@@ -55,8 +55,10 @@ double GetDistance(const Vector3d& place, const WorldModel& model,
   return std::max(0.0, distance);
 }
 
+// To the closest solid or to the ground
 double GetDistance(const Vector3d& place, const GeneratedWorld& world) {
-  double distance = 1e9;
+  double distance =
+      std::abs(world.ground.GetDepth(place.x(), place.y()) - place.z());
   for (const WorldThing& thing : world.things) {
     const Vector3d there =
         thing.turn.conjugate() * (place - thing.place) / thing.size;

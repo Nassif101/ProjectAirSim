@@ -16,7 +16,7 @@ from projectairsim import Drone, EnvActor, ProjectAirSimClient, World
 from projectairsim.utils import load_scene_config_as_dict
 
 SCENES = str(Path(__file__).parents[2] / "example_user_scripts" / "sim_config")
-TYPES = ["forest", "gap", "rooms", "warehouse", "field"]
+TYPES = ["forest", "gap", "rooms", "warehouse", "field", "countryside"]
 
 
 def get_sent_world(scene, **kwargs):
@@ -114,7 +114,13 @@ def test_the_error_tells_which_settings_there_are(client):
         load(client, "gap", **{"gap-widht": 2.0})
 
 
-def fly(client, world, places, speed):
+def nobody(kind):
+    """The settings for a world in which nothing moves"""
+    others = {"warehouse": ["forklifts"], "field": ["vehicles"], "countryside": ["vehicles"]}
+    return {name: 0 for name in ["people", "other-drones", *others.get(kind, [])]}
+
+
+def fly(client, world, places, speed, timeout_sec=600):
     """Returns the names of all that the drone hits on its way, and where it ends"""
     drone = Drone(client, world, "Drone1")
     hits = set()
@@ -129,8 +135,7 @@ def fly(client, world, places, speed):
     drone.arm()
 
     async def move():
-        for place in places:
-            await (await drone.move_to_position_async(*place, speed, timeout_sec=60))
+        await (await drone.move_on_path_async(places, speed, timeout_sec))
 
     asyncio.run(move())
     end = drone.get_ground_truth_kinematics()["pose"]["position"]
@@ -140,12 +145,13 @@ def fly(client, world, places, speed):
 @pytest.mark.runtime
 @pytest.mark.parametrize("kind", TYPES)
 def test_a_drone_gets_to_the_goal_along_the_route(client, kind):
-    world = load(client, kind, speed_up=8, seed=2, difficulty=0.0)
+    world = load(client, kind, speed_up=8, seed=2, difficulty=1.0, **nobody(kind))
     info = world.get_world_info()
 
-    hits, end = fly(client, world, info["route"], 1.5)
+    speed = 10.0 if info["measures"]["route-length"] > 1000 else 1.5
+    hits, end = fly(client, world, info["route"], speed)
 
-    assert math.dist(end, info["goal"]) < 1.0
+    assert math.dist(end, info["goal"]) < 0.2
     assert not hits
 
 
@@ -156,7 +162,8 @@ def test_a_wall_stops_a_drone(client):
     (wall,) = [thing for thing in info["things"] if thing["name"] == "Brickwall_1"]
     beside_the_gap = [wall["max"][0] + 5.0, wall["min"][1] + 2.0, -1.5]
 
-    hits, end = fly(client, world, [[0.0, beside_the_gap[1], -1.5], beside_the_gap], 3.0)
+    places = [[0.0, beside_the_gap[1], -1.5], beside_the_gap]
+    hits, end = fly(client, world, places, 3.0, timeout_sec=15)
 
     assert "Brickwall_1" in hits
     assert end[0] < wall["min"][0]

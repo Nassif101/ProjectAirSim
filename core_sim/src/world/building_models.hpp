@@ -23,6 +23,7 @@ Building MakeHouse(WorldRandom* random);
 Building MakeBarn(WorldRandom* random);
 Building MakeGarage(WorldRandom* random);
 Building MakeSilo(WorldRandom* random);
+Building MakeHangar();
 
 // 3 m of a wooden fence to the north. Every second piece has to be the other
 // one.
@@ -39,6 +40,10 @@ WorldModel MakeCables(const Eigen::Vector3d& to_next, double sag);
 
 // A round bale of straw that lies on the ground
 WorldModel MakeStrawbale();
+
+// The asphalt and the lines of an airstrip that goes from the origin to the
+// north. It lies flat on the ground, and wheels roll on the ground below it.
+WorldModel MakeRunway(double length, double width);
 
 }  // namespace projectairsim
 }  // namespace microsoft

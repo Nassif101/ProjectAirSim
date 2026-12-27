@@ -156,9 +156,20 @@ const ConvexShape& ObstaclePiece::GetShape() const {
 int Obstacles::Add(const std::string& name, const std::vector<Vector3d>& points,
                    double radius, const Eigen::Affine3d& place) {
   if (points.empty() || !AreFinite(points) || !(radius >= 0.0)) return -1;
+  return Add(
+      name,
+      std::make_shared<const ConvexShape>(MakeConvexShape(points, radius)), 1.0,
+      place);
+}
+
+int Obstacles::Add(const std::string& name,
+                   std::shared_ptr<const ConvexShape> shape, double size,
+                   const Eigen::Affine3d& place) {
+  if (!(size > 0.0)) return -1;
   Obstacle obstacle;
   obstacle.name = name;
-  obstacle.shape = MakeConvexShape(points, radius);
+  obstacle.shape = std::move(shape);
+  obstacle.size = size;
   std::lock_guard<std::mutex> lock(mutex_);
   return SetPlace(place, &obstacle) ? Insert(obstacle) : -1;
 }
@@ -215,10 +226,13 @@ bool Obstacles::SetPlace(const Eigen::Affine3d& place,
   if (mesh != meshes_.end()) {
     box = MoveBox(mesh->second.box, place);
   } else {
-    if (obstacle->shape.points.empty() || !IsRotation(place.linear()))
+    if (obstacle->shape == nullptr || obstacle->shape->points.empty() ||
+        !IsRotation(place.linear())) {
       return false;
+    }
     ConvexShape moved;
-    MoveShape(obstacle->shape, place.linear(), place.translation(), &moved);
+    MoveShape(*obstacle->shape, place.linear(), place.translation(), &moved,
+              obstacle->size);
     box = moved.GetBox();
     is_ground =
         box.sizes().head<2>().minCoeff() > kHuge && FindWidth(moved) > kHuge;
@@ -420,8 +434,8 @@ std::vector<ObstaclePiece> Obstacles::FindPieces(const AlignedBox3d& region,
       FindTrianglesOfField(number, obstacle, region, huge, &found);
     } else {
       ConvexShape shape;
-      MoveShape(obstacle.shape, obstacle.place.linear(),
-                obstacle.place.translation(), &shape);
+      MoveShape(*obstacle.shape, obstacle.place.linear(),
+                obstacle.place.translation(), &shape, obstacle.size);
       shape = TakePartNearby(shape, region, huge);
       if (!shape.points.empty())
         found.emplace_back(number, obstacle.is_ground, std::move(shape));

@@ -12,6 +12,7 @@
 
 #include "core_sim/transforms/transform_utils.hpp"
 #include "core_sim/world/world_generator.hpp"
+#include "farm_land_test.hpp"
 #include "gtest/gtest.h"
 #include "world/building_models.hpp"
 #include "world/landscape.hpp"
@@ -22,6 +23,12 @@ namespace projectairsim = microsoft::projectairsim;
 using Eigen::AlignedBox3d;
 using Eigen::Vector2d;
 using Eigen::Vector3d;
+using farm_land_test::GetDistanceToSegment;
+using farm_land_test::GetHeightOver;
+using farm_land_test::GetKind;
+using farm_land_test::GetPoints;
+using farm_land_test::GetShare;
+using farm_land_test::IsBuilding;
 using nlohmann::json;
 using projectairsim::GeneratedWorld;
 using projectairsim::Landscape;
@@ -33,60 +40,29 @@ using projectairsim::WorldThing;
 
 namespace {
 
-GeneratedWorld MakeField(int seed, double difficulty,
-                         const std::vector<Vector3d>& robots = {}) {
+GeneratedWorld MakeField(int seed, double difficulty) {
   return projectairsim::MakeWorld(
-      {{"type", "field"}, {"seed", seed}, {"difficulty", difficulty}}, robots,
-      0.9);
-}
-
-double GetDistanceToSegment(const Vector2d& place, const Vector2d& from,
-                            const Vector2d& to) {
-  const Vector2d way = to - from;
-  const double part =
-      std::clamp((place - from).dot(way) / way.squaredNorm(), 0.0, 1.0);
-  return (from + part * way - place).norm();
-}
-
-std::string GetKind(const std::string& name) {
-  return name.substr(0, name.find('_'));
-}
-
-bool IsBuilding(const std::string& name) {
-  static const std::set<std::string> kKinds = {"House", "Barn", "Garage",
-                                               "Silo"};
-  return kKinds.count(GetKind(name)) > 0;
-}
-
-// How much of the ground is made of this at the nearest place, up to 1
-double GetShare(const GeneratedWorld& world, const std::string& material,
-                double north, double east) {
-  const auto& ground = world.ground;
-  const auto& names = ground.materials;
-  const size_t number =
-      std::find(names.begin(), names.end(), material) - names.begin();
-  const long row = std::lround((north - ground.place.x()) / ground.step);
-  const long column = std::lround((east - ground.place.y()) / ground.step);
-  return ground.shares.at((row * ground.count + column) * names.size() +
-                          number) /
-         255.0;
-}
-
-// All corners of what stops a vehicle
-std::vector<Vector3d> GetPoints(const GeneratedWorld& world,
-                                const WorldThing& thing) {
-  std::vector<Vector3d> points;
-  for (const auto& solid : world.models[thing.model].solids)
-    for (const Vector3d& point : solid.points)
-      points.push_back(thing.place + thing.turn * (thing.size * point));
-  return points;
-}
-
-double GetHeightOver(const GeneratedWorld& world, const Vector3d& point) {
-  return world.ground.GetDepth(point.x(), point.y()) - point.z();
+      {{"type", "field"}, {"seed", seed}, {"difficulty", difficulty}}, {}, 0.9);
 }
 
 }  // namespace
+
+// All worlds with farms, and as difficult as they get
+class FarmLand : public testing::TestWithParam<std::string> {
+ protected:
+  static GeneratedWorld Make(int seed,
+                             const std::vector<Vector3d>& robots = {}) {
+    return projectairsim::MakeWorld(
+        {{"type", GetParam()}, {"seed", seed}, {"difficulty", 1.0}}, robots,
+        0.9);
+  }
+  static bool IsLarge() { return GetParam() == "countryside"; }
+  static int GetSeeds() { return IsLarge() ? 2 : 4; }
+};
+
+INSTANTIATE_TEST_SUITE_P(Types, FarmLand,
+                         testing::Values("field", "countryside"),
+                         [](const auto& type) { return type.param; });
 
 TEST(RingRoad, TellsHowFarAPlaceIsAway) {
   int near_ones = 0;
@@ -94,7 +70,7 @@ TEST(RingRoad, TellsHowFarAPlaceIsAway) {
     WorldRandom random(seed, "test");
     const Vector2d middle(100.0, -20.0);
     const Vector2d radii(66.0, seed % 2 == 0 ? 60.0 : 20.0);
-    const RingRoad road(middle, radii, &random);
+    const RingRoad road(middle, radii, 1.0, &random);
     const std::vector<Vector2d>& places = road.GetPlaces();
     const size_t count = places.size();
     for (size_t i = 0; i < count; ++i) {
@@ -130,7 +106,7 @@ TEST(RingRoad, TellsHowFarAPlaceIsAway) {
 TEST(Parcels, KnowTheirBorders) {
   WorldRandom random(3, "test");
   const Vector2d middle(50.0, 10.0);
-  const Parcels parcels(middle, 200.0, &random);
+  const Parcels parcels(middle, 200.0, 50.0, 0.0, &random);
   const auto borders = parcels.GetBorders();
   std::map<int, int> kinds;
   for (int i = 0; i < 4000; ++i) {
@@ -207,6 +183,22 @@ TEST(Buildings, HaveNoWindowWhereTheDoorIs) {
   EXPECT_GT(windows, 100);
 }
 
+TEST(Buildings, HaveAWideGateInAHangar) {
+  const auto hangar = projectairsim::MakeHangar();
+  AlignedBox3d gate, all;
+  for (const auto& mesh : hangar.model.looks[0]) {
+    for (const auto& point : mesh.points) {
+      all.extend(point.cast<double>());
+      if (mesh.material == "sheet_green") gate.extend(point.cast<double>());
+    }
+  }
+  EXPECT_GT(gate.sizes().y(), 10.0);
+  EXPECT_GT(gate.sizes().z(), 3.5);
+  EXPECT_LT(gate.sizes().x(), 0.2);
+  EXPECT_GT(gate.min().x(), all.max().x() - 0.6) << "It is in front";
+  EXPECT_NEAR(gate.max().z(), 0.0, 0.1) << "It reaches the ground";
+}
+
 TEST(FieldWorld, HasNoCliffs) {
   for (double hill_height : {12.0, 40.0}) {
     for (int seed = 1; seed <= 6; ++seed) {
@@ -241,10 +233,10 @@ TEST(FieldWorld, HasNoCliffs) {
   }
 }
 
-TEST(FieldWorld, KeepsTheRoadFree) {
+TEST_P(FarmLand, KeepsTheRoadFree) {
   std::set<std::string> kinds;
-  for (int seed = 1; seed <= 4; ++seed) {
-    const GeneratedWorld world = MakeField(seed, 1.0);
+  for (int seed = 1; seed <= GetSeeds(); ++seed) {
+    const GeneratedWorld world = Make(seed);
     for (const WorldThing& thing : world.things) {
       kinds.insert(GetKind(thing.name));
       for (const Vector3d& point : GetPoints(world, thing)) {
@@ -252,6 +244,13 @@ TEST(FieldWorld, KeepsTheRoadFree) {
         if (GetHeightOver(world, point) > 3.0) continue;
         ASSERT_LT(GetShare(world, "asphalt", point.x(), point.y()), 0.3)
             << thing.name << " in " << seed;
+      }
+      if (GetKind(thing.name) != "Tree") continue;
+      for (double angle = 0.0; angle < 6.0; angle += 0.25 * M_PI) {
+        const Vector2d next = thing.place.head<2>() +
+                              3.0 * Vector2d(std::cos(angle), std::sin(angle));
+        ASSERT_LT(GetShare(world, "asphalt", next.x(), next.y()), 0.3)
+            << thing.name << " hangs over the road in " << seed;
       }
     }
   }
@@ -261,10 +260,36 @@ TEST(FieldWorld, KeepsTheRoadFree) {
     EXPECT_EQ(kinds.count(kind), 1u) << kind;
 }
 
-TEST(FieldWorld, HasBuildingsOnLevelGroundNextToTheRoad) {
+TEST_P(FarmLand, HasAForestAroundEverything) {
+  const GeneratedWorld world = Make(1);
+  std::vector<Vector2d> trees;
+  for (const WorldThing& thing : world.things)
+    if (GetKind(thing.name) == "Tree") trees.push_back(thing.place.head<2>());
+  // Along all four sides of what there is to fly in
+  for (int axis : {0, 1}) {
+    const int along = 1 - axis;
+    for (const double out : {-1.0, 1.0}) {
+      const double border =
+          out > 0.0 ? world.area.max()[axis] : -world.area.min()[axis];
+      for (double from = world.area.min()[along];
+           from + 40.0 < world.area.max()[along]; from += 40.0) {
+        EXPECT_GE(std::count_if(trees.begin(), trees.end(),
+                                [&](const Vector2d& tree) {
+                                  return out * tree[axis] > border &&
+                                         tree[along] > from &&
+                                         tree[along] < from + 40.0;
+                                }),
+                  4)
+            << axis << " " << out << " " << from;
+      }
+    }
+  }
+}
+
+TEST_P(FarmLand, HasBuildingsOnLevelGroundNextToTheRoad) {
   int count = 0;
-  for (int seed = 1; seed <= 4; ++seed) {
-    const GeneratedWorld world = MakeField(seed, 1.0);
+  for (int seed = 1; seed <= GetSeeds(); ++seed) {
+    const GeneratedWorld world = Make(seed);
     for (const WorldThing& thing : world.things) {
       if (!IsBuilding(thing.name)) continue;
       ++count;
@@ -286,19 +311,22 @@ TEST(FieldWorld, HasBuildingsOnLevelGroundNextToTheRoad) {
       while (to_road < 30.0) {
         const Vector3d ahead =
             thing.place + thing.turn * (to_road * Vector3d::UnitX());
-        if (GetShare(world, "asphalt", ahead.x(), ahead.y()) > 0.5) break;
+        const double asphalt = GetShare(world, "asphalt", ahead.x(), ahead.y());
+        if (asphalt > 0.5) break;
+        EXPECT_GT(asphalt + GetShare(world, "soil", ahead.x(), ahead.y()), 0.6)
+            << "No grass on the way to it";
         to_road += 0.25;
       }
       EXPECT_GT(to_road - half.x(), 3.0);
       EXPECT_LT(to_road - half.x(), 11.0);
     }
   }
-  EXPECT_GT(count, 45) << "There is room for almost all of them";
+  EXPECT_GT(count, IsLarge() ? 32 : 45) << "There is room for most of them";
 }
 
-TEST(FieldWorld, HasNothingInsideOfABuilding) {
-  for (int seed = 1; seed <= 4; ++seed) {
-    const GeneratedWorld world = MakeField(seed, 1.0);
+TEST_P(FarmLand, HasNothingInsideOfABuilding) {
+  for (int seed = 1; seed <= GetSeeds(); ++seed) {
+    const GeneratedWorld world = Make(seed);
     for (const WorldThing& building : world.things) {
       if (!IsBuilding(building.name)) continue;
       AlignedBox3d box;
@@ -319,9 +347,9 @@ TEST(FieldWorld, HasNothingInsideOfABuilding) {
   }
 }
 
-TEST(FieldWorld, HasCablesFromMastToMast) {
-  for (int seed = 1; seed <= 4; ++seed) {
-    const GeneratedWorld world = MakeField(seed, 1.0);
+TEST_P(FarmLand, HasCablesFromMastToMast) {
+  for (int seed = 1; seed <= GetSeeds(); ++seed) {
+    const GeneratedWorld world = Make(seed);
     std::vector<Vector3d> hooks;  // the middle of the upper end of each one
     int cables = 0, masts = 0;
     for (const WorldThing& thing : world.things) {
@@ -384,11 +412,11 @@ TEST(FieldWorld, HasMoreMastsOnSteepHills) {
   EXPECT_GT(masts, 12 * 8.5);
 }
 
-TEST(FieldWorld, HasVehiclesThatStayOnTheirSideOfTheRoad) {
+TEST_P(FarmLand, HasVehiclesThatStayOnTheirSideOfTheRoad) {
   int count = 0;
   double over_ground = 0.0;  // m, the farthest wheel
-  for (int seed = 1; seed <= 4; ++seed) {
-    const GeneratedWorld world = MakeField(seed, 1.0);
+  for (int seed = 1; seed <= GetSeeds(); ++seed) {
+    const GeneratedWorld world = Make(seed);
     for (const auto& mover : world.movers) {
       if (mover.name[0] != 'C' && mover.name[0] != 'V') continue;
       ++count;
@@ -425,7 +453,7 @@ TEST(FieldWorld, HasVehiclesThatStayOnTheirSideOfTheRoad) {
       EXPECT_NEAR(fastest, 12.0, 0.5);
     }
   }
-  EXPECT_EQ(count, 12);
+  EXPECT_EQ(count, 3 * GetSeeds());
   EXPECT_LT(over_ground, 0.005);
 }
 
@@ -485,10 +513,10 @@ TEST(FieldWorld, IsHillierAndFullerIfItIsHarder) {
   EXPECT_GT(hills[1], 3.0 * hills[0]);
 }
 
-TEST(FieldWorld, KeepsAwayFromRobots) {
-  for (int seed = 1; seed <= 6; ++seed) {
+TEST_P(FarmLand, KeepsAwayFromRobots) {
+  for (int seed = 1; seed <= GetSeeds(); ++seed) {
     // They start where there is something as long as they are not there
-    const GeneratedWorld before = MakeField(seed, 1.0);
+    const GeneratedWorld before = Make(seed);
     std::vector<Vector3d> robots = {Vector3d::Zero(),
                                     before.movers[0].places[0]};
     std::set<std::string> kinds;
@@ -498,7 +526,7 @@ TEST(FieldWorld, KeepsAwayFromRobots) {
         robots.push_back(thing.place);
     EXPECT_GE(kinds.size(), 9u);
 
-    const GeneratedWorld world = MakeField(seed, 1.0, robots);
+    const GeneratedWorld world = Make(seed, robots);
     for (const Vector3d& robot : robots) {
       for (const WorldThing& thing : world.things) {
         for (const Vector3d& point : GetPoints(world, thing)) {

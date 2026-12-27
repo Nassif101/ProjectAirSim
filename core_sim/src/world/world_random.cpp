@@ -3,6 +3,7 @@
 
 #include "world_random.hpp"
 
+#include <array>
 #include <cmath>
 
 #include "core_sim/math_utils.hpp"
@@ -64,8 +65,20 @@ double WorldNoise::GetSlope(int64_t x, int64_t y, double from_x,
   const uint64_t corner =
       Mix(seed_ ^ Mix(static_cast<uint64_t>(x) * kStep +
                       Mix(static_cast<uint64_t>(y) + kStep)));
-  const double angle = static_cast<double>(corner >> 11) * 0x1.0p-53 * 2 * M_PI;
-  return std::cos(angle) * from_x + std::sin(angle) * from_y;
+  // Places next to each other ask for the same corners again and again, and the
+  // cosine takes longer than everything else here
+  struct Direction {
+    uint64_t corner = 0;
+    double x = 1.0, y = 0.0;
+  };
+  thread_local std::array<Direction, 1024> known;
+  Direction& direction = known[corner % known.size()];
+  if (direction.corner != corner) {
+    const double angle =
+        static_cast<double>(corner >> 11) * 0x1.0p-53 * 2 * M_PI;
+    direction = {corner, std::cos(angle), std::sin(angle)};
+  }
+  return direction.x * from_x + direction.y * from_y;
 }
 
 double WorldNoise::Get(double x, double y) const {

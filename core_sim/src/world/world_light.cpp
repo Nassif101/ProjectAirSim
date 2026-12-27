@@ -7,12 +7,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <functional>
 #include <limits>
 #include <map>
 #include <string>
-#include <thread>
 #include <utility>
+
+#include "for_all.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -286,19 +286,6 @@ class TriangleTree {
   std::vector<Triangle> triangles_;
   std::vector<Node> nodes_;
 };
-
-// Does something for all numbers below `count`, on all cores
-void ForAll(int count, const std::function<void(int)>& action) {
-  const int parts =
-      std::min<int>(std::max(1u, std::thread::hardware_concurrency()), 16);
-  std::vector<std::thread> threads;
-  for (int part = 0; part < parts; ++part) {
-    threads.emplace_back([=, &action]() {
-      for (int i = part; i < count; i += parts) action(i);
-    });
-  }
-  for (auto& thread : threads) thread.join();
-}
 
 // Numbers from 0 to 1 that are spread evenly
 float GetSpread(uint32_t i) {

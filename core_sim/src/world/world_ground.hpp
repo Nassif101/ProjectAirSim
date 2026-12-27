@@ -21,7 +21,8 @@ Eigen::AlignedBox2d GetGroundBox(const Eigen::AlignedBox2d& area, double margin,
 // Makes the ground below this area and at least `margin` m around it.
 // `get_height` tells how high it is at a place to the north and east, and
 // `get_shares` how much there is of each material, all in the same order. What
-// they add up to does not matter. The count has to be 1 more than a power of 2.
+// they add up to does not matter. Both are called on all cores at the same
+// time. The count has to be 1 more than a power of 2.
 WorldGround MakeGround(
     const Eigen::AlignedBox2d& area, double margin, int count,
     const std::function<double(double north, double east)>& get_height,

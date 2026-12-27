@@ -427,7 +427,7 @@ void MakeRooms(const RobotPlaces& robots, WorldSettings* settings,
                GeneratedWorld* world) {
   const uint64_t seed = settings->GetSeed();
   const double corridor = settings->Get("corridor-width", 2.4, 1.5, 0.8, 5.0);
-  const double door = settings->Get("door-width", 1.4, 1.05, 0.6, 3.0);
+  const double door = settings->Get("door-width", 1.4, 1.2, 0.6, 3.0);
   const int turns = settings->GetCount("turns", 1.0, 6.0, 12);
   const double clutter = settings->Get("clutter", 0.4, 1.0, 0.0, 1.0);
   const double dark = settings->Get("dark-rooms", 0.0, 0.4, 0.0, 1.0);

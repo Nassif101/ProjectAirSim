@@ -37,6 +37,10 @@ void MakeWarehouse(const RobotPlaces& robots, WorldSettings* settings,
 void MakeField(const RobotPlaces& robots, WorldSettings* settings,
                GeneratedWorld* world);
 
+// Hilly land with an airstrip, for airplanes
+void MakeCountryside(const RobotPlaces& robots, WorldSettings* settings,
+                     GeneratedWorld* world);
+
 }  // namespace projectairsim
 }  // namespace microsoft
 

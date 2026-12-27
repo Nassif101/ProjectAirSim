@@ -47,10 +47,11 @@ ConvexShape MakeConvexShape(const std::vector<Eigen::Vector3d>& points,
 ConvexShape MakeTriangle(const Eigen::Vector3d& a, const Eigen::Vector3d& b,
                          const Eigen::Vector3d& c);
 
-// Turns a solid and moves it from the origin to a place. `moved` keeps its
-// memory, so this is fast when it is used again.
+// Turns a solid, makes it `size` times as large and moves it from the origin to
+// a place. `moved` keeps its memory, so this is fast when it is used again.
 void MoveShape(const ConvexShape& shape, const Eigen::Matrix3d& rotation,
-               const Eigen::Vector3d& place, ConvexShape* moved);
+               const Eigen::Vector3d& place, ConvexShape* moved,
+               double size = 1.0);
 
 // The part of a solid that lies in a box. Has no points if nothing does. Balls
 // and capsules stay whole.

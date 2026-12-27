@@ -6,6 +6,7 @@
 
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core_sim/world/generated_world.hpp"
@@ -52,8 +53,9 @@ class WorldFiller {
                               double length) const;
 
   // Finds the way from the start to the goal at this height over the ground and
-  // measures how hard it is. Returns false if there is none.
-  bool FindRoute(const WorldMap& map, double height);
+  // measures how hard it is. It stays `room` m away from everything where it
+  // can. Returns false if there is none.
+  bool FindRoute(const WorldMap& map, double height, double room = 1.0);
 
  private:
   struct Circle {
@@ -62,7 +64,9 @@ class WorldFiller {
   };
 
   GeneratedWorld* world_;
-  std::vector<Circle> taken_;
+  // What is taken, sorted by the cell of a grid in which its middle is
+  std::map<std::pair<int, int>, std::vector<Circle>> taken_;
+  double largest_ = 0.0;  // radius
   std::map<std::string, int> counts_;
 };
 

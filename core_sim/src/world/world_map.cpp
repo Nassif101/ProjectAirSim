@@ -50,27 +50,36 @@ std::vector<Vector2d> FindHull(std::vector<Vector2d> points) {
   return hull;
 }
 
+// The place on the straight line from a to b that is closest to another one
+Vector2d GetClosestOnLine(const Vector2d& a, const Vector2d& b,
+                          const Vector2d& place) {
+  const Vector2d line = b - a;
+  const double length = line.squaredNorm();
+  if (length == 0.0) return a;
+  return a + std::min(1.0, std::max(0.0, line.dot(place - a) / length)) * line;
+}
+
 }  // namespace
 
 double GetDistanceToLine(const Vector2d& a, const Vector2d& b,
                          const Vector2d& place) {
-  const Vector2d line = b - a;
-  const double length = line.squaredNorm();
-  const double part =
-      length > 0.0 ? std::min(1.0, std::max(0.0, line.dot(place - a) / length))
-                   : 0.0;
-  return (a + part * line - place).norm();
+  return (GetClosestOnLine(a, b, place) - place).norm();
 }
 
 WorldMap::WorldMap(const GeneratedWorld& world, double lowest, double highest,
-                   double step, double farthest)
-    : area_(world.area.min().head<2>(), world.area.max().head<2>()),
+                   double step, double farthest, const AlignedBox2d& area)
+    : area_(!area.isEmpty() ? area
+                            : AlignedBox2d(world.area.min().head<2>(),
+                                           world.area.max().head<2>())),
       step_(step),
       farthest_(farthest),
       rows_(1 + static_cast<int>(std::floor(area_.sizes().x() / step))),
       columns_(1 + static_cast<int>(std::floor(area_.sizes().y() / step))),
       rooms_(static_cast<size_t>(rows_) * columns_,
-             static_cast<float>(farthest)) {
+             static_cast<float>(farthest)),
+      cell_size_(std::max(1.0, 0.25 * farthest)),
+      cell_counts_(1 + (area_.sizes().array() / cell_size_).cast<int>()),
+      cells_(cell_counts_.prod()) {
   for (const WorldThing& thing : world.things) {
     for (const WorldSolid& solid : world.models[thing.model].solids) {
       const double radius = solid.radius * thing.size;
@@ -127,7 +136,38 @@ void WorldMap::AddOutline(Outline outline) {
       if (distance < rooms_[node]) rooms_[node] = static_cast<float>(distance);
     }
   }
+  const Eigen::AlignedBox2i cells = GetCells(box);
+  for (int row = cells.min().x(); row <= cells.max().x(); ++row)
+    for (int column = cells.min().y(); column <= cells.max().y(); ++column)
+      cells_[row * cell_counts_.y() + column].push_back(
+          static_cast<int>(outlines_.size()));
   outlines_.push_back(std::move(outline));
+}
+
+Eigen::AlignedBox2i WorldMap::GetCells(const AlignedBox2d& region) const {
+  // What is outside of the area belongs to the cells at its edge
+  const auto get_cell = [this](const Vector2d& place) {
+    const Eigen::Array2d cell = (place - area_.min()).array() / cell_size_;
+    return Eigen::Vector2i(
+        cell.max(0.0).min((cell_counts_ - 1).cast<double>()).cast<int>());
+  };
+  return {get_cell(region.min()), get_cell(region.max())};
+}
+
+template <typename Visit>
+void WorldMap::ForOutlines(const AlignedBox2d& region, double distance,
+                           Visit&& visit) const {
+  const Vector2d around = Vector2d::Constant(distance);
+  const Eigen::AlignedBox2i cells =
+      GetCells({region.min() - around, region.max() + around});
+  for (int row = cells.min().x(); row <= cells.max().x(); ++row) {
+    for (int column = cells.min().y(); column <= cells.max().y(); ++column) {
+      for (int number : cells_[row * cell_counts_.y() + column]) {
+        const Outline& outline = outlines_[number];
+        if (outline.box.exteriorDistance(region) < distance) visit(outline);
+      }
+    }
+  }
 }
 
 double WorldMap::GetDistance(const Outline& outline, const Vector2d& place) {
@@ -205,9 +245,13 @@ double WorldMap::MeasureGap(const Vector2d& place) const {
 
 double WorldMap::MeasureRoom(const Vector2d& place) const {
   double room = farthest_;
-  for (const Outline& outline : outlines_)
-    if (outline.box.exteriorDistance(place) < room)
-      room = std::min(room, GetDistance(outline, place));
+  // It cannot be much more than at the closest node
+  const int node = GetNode(place);
+  const double most = rooms_[node] + (GetPlace(node) - place).norm() + 0.001;
+  ForOutlines(AlignedBox2d(place), std::min(farthest_, most),
+              [&](const Outline& outline) {
+                room = std::min(room, GetDistance(outline, place));
+              });
   return room;
 }
 
@@ -240,22 +284,30 @@ bool WorldMap::IsFree(const Vector2d& from, const Vector2d& to,
     place += std::max(0.5 * step_, here - room);
   }
 
-  AlignedBox2d around(from);
-  around.extend(to);
+  // One piece after the other, each with what is around it
   const int parts = 1 + static_cast<int>(length / (0.2 * step_));
-  for (const Outline& outline : outlines_) {
-    if (outline.box.exteriorDistance(around) >= room) continue;
-    for (int i = 0; i <= parts; ++i)
-      if (GetDistance(outline, from + static_cast<double>(i) / parts * way) <
-          room)
-        return false;
+  const auto get_place = [&](int i) {
+    return Vector2d(from + static_cast<double>(i) / parts * way);
+  };
+  const int parts_of_piece =
+      1 + static_cast<int>(2.0 * cell_size_ / (0.2 * step_));
+  for (int first = 0; first <= parts; first += parts_of_piece) {
+    const int last = std::min(parts, first + parts_of_piece - 1);
+    AlignedBox2d piece(get_place(first));
+    piece.extend(get_place(last));
+    bool is_free = true;
+    ForOutlines(piece, room, [&](const Outline& outline) {
+      for (int i = first; i <= last && is_free; ++i)
+        is_free = GetDistance(outline, get_place(i)) >= room;
+    });
+    if (!is_free) return false;
   }
   return true;
 }
 
 std::vector<Vector2d> WorldMap::FindWay(const Vector2d& from,
-                                        const Vector2d& to,
-                                        double* narrowest) const {
+                                        const Vector2d& to, double* narrowest,
+                                        double room) const {
   constexpr float kUnseen = -1.0f;
   const int start = GetNode(from), goal = GetNode(to);
 
@@ -267,7 +319,8 @@ std::vector<Vector2d> WorldMap::FindWay(const Vector2d& from,
   widths[start] = rooms_[start];
   widest.emplace(rooms_[start], start);
   while (!widest.empty() && widths[goal] == kUnseen) {
-    const auto [width, node] = widest.top();
+    const float width = widest.top().first;
+    const int node = widest.top().second;
     widest.pop();
     ForNeighbors(node, [&](int neighbor, double) {
       if (widths[neighbor] != kUnseen) return;
@@ -285,17 +338,17 @@ std::vector<Vector2d> WorldMap::FindWay(const Vector2d& from,
       *narrowest = std::min(*narrowest, MeasureGap(GetPlace(node)));
   }
   if (!std::isfinite(*narrowest)) *narrowest = 2.0 * widths[goal];
-  return FindShortWay(from, to, std::min(widths[goal], 1.0f));
+  return FindShortWay(from, to, std::min<double>(widths[goal], room), room);
 }
 
 std::vector<Vector2d> WorldMap::FindShortWay(const Vector2d& from,
                                              const Vector2d& to,
-                                             double least_room) const {
+                                             double least_room,
+                                             double room) const {
   const int start = GetNode(from), goal = GetNode(to);
   // 1 m close to an obstacle counts like several others
   const auto get_cost = [&](int node) {
-    const double room = rooms_[node];
-    return 1.0 + 3.0 * std::max(0.0, 1.0 - room / 1.5);
+    return 1.0 + 3.0 * std::max(0.0, 1.0 - rooms_[node] / (1.5 * room));
   };
   // What the rest of the way costs at least, so that this looks into the
   // direction of the goal first
@@ -310,7 +363,8 @@ std::vector<Vector2d> WorldMap::FindShortWay(const Vector2d& from,
   costs[start] = 0.0f;
   shortest.emplace(get_rest(start), start);
   while (!shortest.empty()) {
-    const auto [whole, node] = shortest.top();
+    const float whole = shortest.top().first;
+    const int node = shortest.top().second;
     shortest.pop();
     if (node == goal) break;
     const float cost = costs[node];
@@ -336,17 +390,30 @@ std::vector<Vector2d> WorldMap::FindShortWay(const Vector2d& from,
   places.front() = from;
   places.back() = to;
 
-  // Leaves out every corner that is not needed
   std::vector<double> rooms;
-  for (const Vector2d& place : places) rooms.push_back(MeasureRoom(place));
+  for (const Vector2d& place : places)
+    rooms.push_back(0.95 * std::min(MeasureRoom(place), room));
+  // Is a straight piece nowhere closer to something than what it replaces?
+  const auto can_replace = [&](size_t first, size_t last) {
+    const Vector2d& a = places[first];
+    const Vector2d& b = places[last];
+    // This is quick, and most pieces fail here already
+    if (!IsFree(a, b, *std::min_element(&rooms[first], &rooms[last] + 1)))
+      return false;
+    for (size_t i = first; i < last; ++i) {
+      if (!IsFree(GetClosestOnLine(a, b, places[i]),
+                  GetClosestOnLine(a, b, places[i + 1]),
+                  std::min(rooms[i], rooms[i + 1])))
+        return false;
+    }
+    return true;
+  };
+
+  // Leaves out every corner that is not needed
   std::vector<Vector2d> way{places.front()};
   for (size_t i = 0; i + 1 < places.size();) {
     size_t next = places.size() - 1;
-    for (; next > i + 1; --next) {
-      const double room =
-          *std::min_element(rooms.begin() + i, rooms.begin() + next + 1);
-      if (IsFree(places[i], places[next], 0.95 * std::min(room, 1.0))) break;
-    }
+    while (next > i + 1 && !can_replace(i, next)) --next;
     way.push_back(places[next]);
     i = next;
   }

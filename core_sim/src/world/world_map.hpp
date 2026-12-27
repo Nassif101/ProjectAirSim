@@ -21,27 +21,30 @@ class WorldMap {
  public:
   // Looks at everything between two heights over the ground. The places that it
   // compares are `step` m apart, and beyond `farthest` m it measures nothing.
+  // Without an area it is a map of the whole world.
   WorldMap(const GeneratedWorld& world, double lowest, double highest,
-           double step, double farthest);
+           double step, double farthest, const Eigen::AlignedBox2d& area = {});
 
   double GetStep() const { return step_; }
+  const Eigen::AlignedBox2d& GetArea() const { return area_; }
 
   // How far it is from there to the next obstacle, 0 in one, in m
   double GetRoom(const Eigen::Vector2d& place) const;
 
-  // Finds a short way that keeps away from obstacles where it can. There is
-  // none if the result is empty. `narrowest` is the narrowest gap on the widest
-  // of all ways, which is not always this one. If two ways differ by less than
-  // `step`, it can take the wrong one.
+  // Finds a short way that stays `room` m away from obstacles where it can.
+  // There is none if the result is empty. `narrowest` is the narrowest gap on
+  // the widest of all ways, which is not always this one. If two ways differ by
+  // less than `step`, it can take the wrong one.
   std::vector<Eigen::Vector2d> FindWay(const Eigen::Vector2d& from,
                                        const Eigen::Vector2d& to,
-                                       double* narrowest) const;
+                                       double* narrowest,
+                                       double room = 1.0) const;
 
-  // The same for somebody who needs this much room on each side. It takes the
-  // first way that is wide enough.
+  // The same for somebody who needs at least so much room on each side
   std::vector<Eigen::Vector2d> FindShortWay(const Eigen::Vector2d& from,
                                             const Eigen::Vector2d& to,
-                                            double least_room) const;
+                                            double least_room,
+                                            double room = 1.0) const;
 
   // Somebody who needs this much room on each side gets from one place to
   // another if the numbers of their nodes here are the same. It is -1 where
@@ -69,6 +72,15 @@ class WorldMap {
   };
 
   void AddOutline(Outline outline);
+
+  // Calls visit(outline) for all whose boxes are closer than this to a region.
+  // It can get some others too, and the same one again.
+  template <typename Visit>
+  void ForOutlines(const Eigen::AlignedBox2d& region, double distance,
+                   Visit&& visit) const;
+  // The first and the last cell that a region touches in each direction
+  Eigen::AlignedBox2i GetCells(const Eigen::AlignedBox2d& region) const;
+
   static double GetDistance(const Outline& outline,
                             const Eigen::Vector2d& place);
   // The width of the gap in which this place is, if it is in one
@@ -90,6 +102,10 @@ class WorldMap {
   int rows_, columns_;
   std::vector<float> rooms_;  // of all nodes
   std::vector<Outline> outlines_;
+  // The numbers of the outlines that touch each cell of a coarser grid
+  double cell_size_;  // m
+  Eigen::Array2i cell_counts_;
+  std::vector<std::vector<int>> cells_;
 };
 
 }  // namespace projectairsim

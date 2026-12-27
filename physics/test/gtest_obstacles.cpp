@@ -9,6 +9,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <random>
 #include <string>
@@ -535,6 +536,48 @@ TEST(Obstacles, TellsWhatLiesBelow) {
   EXPECT_FALSE(obstacles.FindGround({0, 0, 1}, &ground)) << "Inside the floor";
 }
 
+TEST(Obstacles, CanShareAShape) {
+  std::mt19937 random(7);
+  std::vector<Vector3d> points;
+  for (int i = 0; i < 9; ++i) points.push_back(RandomPoint(&random, 1.0));
+  const double radius = 0.1;
+  const auto shape =
+      std::make_shared<const ConvexShape>(MakeConvexShape(points, radius));
+
+  for (double size : {0.4, 1.0, 2.5}) {
+    const Eigen::Affine3d place =
+        Eigen::Translation3d(5.0, -2.0, 30.0) *
+        Eigen::AngleAxisd(0.7, Vector3d(1.0, 2.0, 3.0).normalized());
+    Obstacles shared, own;
+    ASSERT_GE(shared.Add("Rock", shape, size, place), 0);
+    std::vector<Vector3d> larger = points;
+    for (Vector3d& point : larger) point *= size;
+    ASSERT_GE(own.Add("Rock", larger, size * radius, place), 0);
+
+    const AlignedBox3d everywhere(Vector3d(-99, -99, -99),
+                                  Vector3d(99, 99, 99));
+    const auto pieces = shared.Find(everywhere), others = own.Find(everywhere);
+    ASSERT_EQ(pieces.size(), 1);
+    ASSERT_EQ(others.size(), 1);
+    EXPECT_TRUE(pieces[0].box.isApprox(others[0].box, 1e-12));
+    const ConvexShape &a = pieces[0].GetShape(), &b = others[0].GetShape();
+    EXPECT_NEAR(a.radius, b.radius, 1e-12);
+    ASSERT_EQ(a.points.size(), b.points.size());
+    for (size_t i = 0; i < a.points.size(); ++i)
+      EXPECT_LT((a.points[i] - b.points[i]).norm(), 1e-12);
+    ASSERT_EQ(a.faces.size(), b.faces.size());
+    for (size_t i = 0; i < a.faces.size(); ++i)
+      EXPECT_LT((a.faces[i].normal - b.faces[i].normal).norm(), 1e-12);
+
+    // It is found where it is, and nowhere else
+    const Vector3d highest = b.points[0];
+    const Vector3d little(1e-3, 1e-3, 1e-3);
+    EXPECT_EQ(shared.Find({highest - little, highest + little}).size(), 1);
+    const Vector3d beside = others[0].box.max() + 2.0 * little;
+    EXPECT_TRUE(shared.Find({beside - little, beside + little}).empty());
+  }
+}
+
 TEST(Obstacles, RefusesWhatMakesNoSense) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   Obstacles obstacles;
@@ -543,6 +586,14 @@ TEST(Obstacles, RefusesWhatMakesNoSense) {
   EXPECT_LT(obstacles.Add("Negative", {{0, 0, 0}}, -1.0), 0);
   EXPECT_LT(obstacles.Add("Endless", {{0, 0, 0}}, INFINITY), 0);
   EXPECT_LT(obstacles.Add("Too large", {{0, 0, 0}}, 1e300), 0);
+  const auto here = Eigen::Affine3d::Identity();
+  const auto ball =
+      std::make_shared<const ConvexShape>(MakeConvexShape({{0, 0, 0}}, 1.0));
+  for (double size : {0.0, -1.0, nan, double{INFINITY}, 1e300})
+    EXPECT_LT(obstacles.Add("Wrong size", ball, size, here), 0) << size;
+  EXPECT_LT(obstacles.Add("No shape", nullptr, 1.0, here), 0);
+  EXPECT_LT(
+      obstacles.Add("Nothing", std::make_shared<ConvexShape>(), 1.0, here), 0);
   EXPECT_LT(obstacles.AddMesh({{0, 0, 0}, {1, 0, 0}}, {0, 1, 2}), 0);
   EXPECT_LT(obstacles.AddMesh({{0, 0, 0}, {1, 0, 0}, {0, nan, 0}}, {0, 1, 2}),
             0);

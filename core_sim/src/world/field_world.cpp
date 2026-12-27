@@ -34,6 +34,7 @@ void MakeField(const RobotPlaces& robots, WorldSettings* settings,
 
   land.area.min() << -5.0, -0.5 * width;
   land.area.max() << length + 5.0, 0.5 * width;
+  land.details = land.area;
   land.goal << length, 0.0;
   land.road_middle << 0.5 * length, 0.0;
   land.road_radii << 0.33 * length, 0.33 * width;

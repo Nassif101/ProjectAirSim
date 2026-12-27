@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "for_all.hpp"
+
 namespace microsoft {
 namespace projectairsim {
 
@@ -60,13 +62,15 @@ WorldGround MakeGround(
   ground.step = box.sizes().x() / (count - 1);
   ground.place = box.min();
   ground.materials = materials;
-  ground.depths.reserve(static_cast<size_t>(count) * count);
-  ground.shares.reserve(ground.depths.capacity() * materials.size());
-  for (int row = 0; row < count; ++row) {
-    for (int column = 0; column < count; ++column) {
+  ground.depths.resize(static_cast<size_t>(count) * count);
+  ground.shares.resize(ground.depths.size() * materials.size());
+  ForAll(count, [&](int row) {
+    size_t number = static_cast<size_t>(row) * count;
+    uint8_t* next_share = &ground.shares[number * materials.size()];
+    for (int column = 0; column < count; ++column, ++number) {
       const double north = ground.place.x() + row * ground.step;
       const double east = ground.place.y() + column * ground.step;
-      ground.depths.push_back(static_cast<float>(-get_height(north, east)));
+      ground.depths[number] = static_cast<float>(-get_height(north, east));
 
       const std::vector<double> shares = get_shares(north, east);
       double sum = 0.0;
@@ -79,11 +83,11 @@ WorldGround MakeGround(
         const int next =
             sum > 0.0 ? static_cast<int>(std::lround(255.0 * so_far / sum))
                       : 255;
-        ground.shares.push_back(static_cast<uint8_t>(next - used));
+        *next_share++ = static_cast<uint8_t>(next - used);
         used = next;
       }
     }
-  }
+  });
   return ground;
 }
 

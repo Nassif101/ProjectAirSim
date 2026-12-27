@@ -109,14 +109,13 @@ Path FindPath(const Traveler& traveler, const WorldMap& map,
               const std::vector<int>& regions, const RobotPlaces& robots,
               const GeneratedWorld& world, WorldRandom* random) {
   constexpr double kNearest = 3.0;  // m, to the other places
-  const Eigen::AlignedBox2d area(world.area.min().head<2>(),
-                                 world.area.max().head<2>());
   // The route also goes where only somebody small gets through, and what is
   // long cannot turn everywhere
   std::vector<Vector2d> stops;
   int region = -1;
   for (int i = 0; i < 100 && stops.empty(); ++i) {
     const Vector2d stop = PickPlace(world.route, random);
+    if (!map.GetArea().contains(stop)) continue;
     region = regions[map.GetNode(stop)];
     if (region >= 0 && (traveler.half_length == 0.0 ||
                         map.GetRoom(stop) > GetRoomToTurn(traveler)))
@@ -128,7 +127,7 @@ Path FindPath(const Traveler& traveler, const WorldMap& map,
     const double distance = random->Get(kNearest, traveler.reach);
     const Vector2d stop = stops[0] + distance * Vector2d(std::cos(direction),
                                                          std::sin(direction));
-    if (area.contains(stop) && regions[map.GetNode(stop)] == region &&
+    if (map.GetArea().contains(stop) && regions[map.GetNode(stop)] == region &&
         map.GetRoom(stop) > GetRoomToTurn(traveler))
       stops.push_back(stop);
   }
@@ -158,7 +157,7 @@ Path FindPath(const Traveler& traveler, const WorldMap& map,
   for (size_t i = 0; i < path.size(); ++i) {
     for (const Vector3d& robot : robots)
       if ((robot.head<2>() - path[i]).norm() < kFromRobots) return {};
-    if (!area.contains(path[i]) ||
+    if (!map.GetArea().contains(path[i]) ||
         !map.IsFree(path[i], path[(i + 1) % path.size()], traveler.radius))
       return {};
   }

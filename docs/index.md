@@ -40,6 +40,7 @@ wheeled_vehicle.md
 
 config.md
 config_scene.md
+generated_worlds.md
 config_robot.md
 multiple_robots.md
 command_line_switches.md

@@ -17,9 +17,11 @@ namespace projectairsim {
 // These belong to the end of a world, because they go around what is there. An
 // easy world has none of them, and a hard one has `most`.
 
-// People who walk around. `step` is that of the map for their ways, in m.
+// People who walk around. `step` is that of the map for their ways, in m. They
+// stay in the area if there is one.
 void AddPeople(double most, double step, const RobotPlaces& robots,
-               WorldSettings* settings, GeneratedWorld* world);
+               WorldSettings* settings, GeneratedWorld* world,
+               const Eigen::AlignedBox2d& area = {});
 
 // Forklifts that drive by themselves
 void AddForklifts(double most, double step, const RobotPlaces& robots,

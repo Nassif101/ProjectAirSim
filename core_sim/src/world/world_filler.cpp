@@ -3,6 +3,7 @@
 
 #include "world_filler.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -13,6 +14,16 @@ namespace projectairsim {
 
 using Eigen::Vector2d;
 using Eigen::Vector3d;
+
+namespace {
+
+// In which row or column of a grid a place is
+int GetCell(double meters) {
+  constexpr double kCell = 10.0;  // m
+  return static_cast<int>(std::floor(meters / kCell));
+}
+
+}  // namespace
 
 int WorldFiller::AddModel(WorldModel model) {
   world_->models.push_back(std::move(model));
@@ -51,12 +62,22 @@ void WorldFiller::Add(int model, const Vector3d& place,
 }
 
 void WorldFiller::KeepFree(const Vector2d& place, double radius) {
-  taken_.push_back({place, radius});
+  taken_[{GetCell(place.x()), GetCell(place.y())}].push_back({place, radius});
+  largest_ = std::max(largest_, radius);
 }
 
 bool WorldFiller::IsFree(const Vector2d& place, double radius) const {
-  for (const Circle& circle : taken_)
-    if ((circle.place - place).norm() < circle.radius + radius) return false;
+  const double reach = largest_ + radius;
+  const int last_row = GetCell(place.x() + reach);
+  for (int row = GetCell(place.x() - reach); row <= last_row; ++row) {
+    const auto end = taken_.upper_bound({row, GetCell(place.y() + reach)});
+    for (auto cell = taken_.lower_bound({row, GetCell(place.y() - reach)});
+         cell != end; ++cell) {
+      for (const Circle& circle : cell->second)
+        if ((circle.place - place).norm() < circle.radius + radius)
+          return false;
+    }
+  }
   return true;
 }
 
@@ -86,11 +107,11 @@ Eigen::Quaterniond WorldFiller::GetSlope(const Vector2d& place, double heading,
                             Eigen::AngleAxisd(climb, Vector3d::UnitY()));
 }
 
-bool WorldFiller::FindRoute(const WorldMap& map, double height) {
+bool WorldFiller::FindRoute(const WorldMap& map, double height, double room) {
   constexpr double kLongest = 5.0;  // m, then it looks at the ground again
   WorldMeasures& measures = world_->measures;
   const auto way = map.FindWay(world_->start.head<2>(), world_->goal.head<2>(),
-                               &measures.narrowest_gap);
+                               &measures.narrowest_gap, room);
   if (way.empty()) return false;
   world_->route.clear();
   measures.route_length = 0.0;

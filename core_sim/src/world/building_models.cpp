@@ -220,6 +220,26 @@ Building MakeSilo(WorldRandom* random) {
   return {builder.Take(), Vector2d::Constant(2.0 * radius + 0.12)};
 }
 
+Building MakeHangar() {
+  constexpr double kEaves = 4.2, kOver = 0.3;  // m
+  constexpr double kPitch = 14.0 * M_PI / 180.0;
+  const Vector2d size(11.0, 15.0);
+  ModelBuilder builder("Hangar");
+  builder.AddBoard(-0.5 * size.x(), 0.5 * size.x(), -0.5 * size.y(),
+                   0.5 * size.y(), -kFoot, kEaves, "sheet_white");
+  AddRoof(size, kEaves, kPitch, kOver, "sheet_white", "sheet_gray", &builder);
+  for (double along : {-1.5, -0.5, 0.5, 1.5}) {  // a wide gate that folds
+    FaceWall(0, size, 2.7 * along, 0.0, &builder);
+    AddDoor(2.5, 3.6, "sheet_green", &builder);
+  }
+  for (double along : {-1.0, 0.0, 1.0}) {
+    FaceWall(2, size, 4.5 * along, 2.6, &builder);
+    AddWindow(2.0, 0.9, &builder);
+  }
+  EndWall(&builder);
+  return {builder.Take(), size + Vector2d(2.0 * kOver, 1.4 * kOver)};
+}
+
 WorldModel MakeFence(bool is_second) {
   // On uneven ground the boards of two pieces overlap, so they are not in line
   const double shift = is_second ? 0.006 : 0.0;  // m
@@ -269,6 +289,40 @@ WorldModel MakeCables(const Vector3d& to_next, double sag) {
     }
     builder.AddTube(places, std::vector<double>(places.size(), kRadius), 5,
                     "plastic_black");
+  }
+  return builder.Take();
+}
+
+WorldModel MakeRunway(double length, double width) {
+  constexpr double kStripe = 6.0, kDash = 10.0;  // m
+  ModelBuilder builder("Runway");
+  const auto paint = [&](double south, double north, double west, double east,
+                         double height, const std::string& material) {
+    builder.AddSide({{south, west, -height},
+                     {south, east, -height},
+                     {north, east, -height},
+                     {north, west, -height}},
+                    material);
+  };
+  const auto add_line = [&](double south, double north, double along,
+                            double line_width) {
+    paint(south, north, along - 0.5 * line_width, along + 0.5 * line_width,
+          0.014, "paint_white");
+  };
+  paint(0.0, length, -0.5 * width, 0.5 * width, 0.01, "asphalt");
+  const double edge = 0.5 * width - 0.4;
+  for (double side : {-edge, edge}) add_line(0.0, length, side, 0.15);
+  // Stripes where it starts and ends, and dashes in its middle between them
+  const double between = length - 2.0 * (kStripe + 4.0);
+  const int stripes = static_cast<int>((edge - 0.6) / 1.2);
+  for (double south : {2.0, length - 2.0 - kStripe})
+    for (int i = 0; i < stripes; ++i)
+      for (double side : {-1.0, 1.0})
+        add_line(south, south + kStripe, side * 1.2 * (i + 0.75), 0.6);
+  const int dashes = static_cast<int>(between / kDash);
+  for (int i = 0; i < dashes; ++i) {
+    const double middle = 0.5 * length + (i - 0.5 * (dashes - 1)) * kDash;
+    add_line(middle - 0.3 * kDash, middle + 0.3 * kDash, 0.0, 0.2);
   }
   return builder.Take();
 }

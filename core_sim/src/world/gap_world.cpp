@@ -87,8 +87,8 @@ void MakeGaps(const RobotPlaces& robots, WorldSettings* settings,
   constexpr double kRoomBelow = 0.4;     // m, and above the gap
   constexpr double kFlightHeight = 1.8;  // m
   const uint64_t seed = settings->GetSeed();
-  const double width = settings->Get("gap-width", 2.4, 1.1, 0.2, 10.0);
-  const double height = settings->Get("gap-height", 2.0, 1.1, 0.2, 4.0);
+  const double width = settings->Get("gap-width", 2.4, 1.2, 0.2, 10.0);
+  const double height = settings->Get("gap-height", 2.0, 1.2, 0.2, 4.0);
   const double tilt = settings->Get("gap-angle", 0.0, 25.0, 0.0, 35.0);  // deg
   const int walls = settings->GetCount("walls", 1.0, 3.0, 20);
 

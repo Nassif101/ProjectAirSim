@@ -359,9 +359,11 @@ ConvexShape MakeTriangle(const Vector3d& a, const Vector3d& b,
 }
 
 void MoveShape(const ConvexShape& shape, const Eigen::Matrix3d& rotation,
-               const Vector3d& place, ConvexShape* moved) {
+               const Vector3d& place, ConvexShape* moved, double size) {
   *moved = shape;
-  for (Vector3d& point : moved->points) point = rotation * point + place;
+  moved->radius *= size;
+  for (Vector3d& point : moved->points)
+    point = rotation * (size * point) + place;
   for (auto& face : moved->faces) face.normal = rotation * face.normal;
 }
 
