@@ -198,20 +198,28 @@ namespace UnityProjectAirSim.Sensors
                 Physics.SyncTransforms();  // the lasers hit colliders
                 Simulate((float)((simTime - _lastSimTime) / 1.0E9));
             }
-            else
+            else if (simTime % _reportInterval < _sweepInterval)
             {
+                // Begins at the same time as a report, so that also the first has a whole turn
                 _isTurning = true;
-                _nextReportTime = simTime + _reportInterval;
+                _nextReportTime = NextReportAfter(simTime);
+                ForgetPoints();
             }
             _lastSimTime = simTime;
 
-            if (simTime >= _nextReportTime)
+            if (_isTurning && simTime >= _nextReportTime)
             {
-                // Reports are due at multiples of the interval
-                _nextReportTime = (simTime / _reportInterval + 1) * _reportInterval;
+                _nextReportTime = NextReportAfter(simTime);
                 Report(simTime);
+                ForgetPoints();
             }
             published();
+        }
+
+        // Reports are due at multiples of the interval
+        private Int64 NextReportAfter(Int64 simTime)
+        {
+            return (simTime / _reportInterval + 1) * _reportInterval;
         }
 
         public void Finish() { }
@@ -224,7 +232,10 @@ namespace UnityProjectAirSim.Sensors
                 _laserIndexCloud.ToArray(), UnityTransform.UnityEUNToNED(transform));
 
             PInvokeWrapper.PublishLidarData(_simRobotIndex, _simSensorIndex, lidarMessage);
+        }
 
+        private void ForgetPoints()
+        {
             _pointCloud.Clear();
             _segmentationCloud.Clear();
             _intensityCloud.Clear();
