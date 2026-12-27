@@ -17,7 +17,10 @@
         "xyz": "0.0 0.0 -0.3",
         "rpy-deg": "0 0 0"
       },
-      "robot-config": "robot_quadrotor_fastphysics.jsonc"
+      "robot-config": [
+        "robot_quadrotor_fastphysics.jsonc",
+        "precise_flight.jsonc"
+      ]
     }
   ],
   "clock": {

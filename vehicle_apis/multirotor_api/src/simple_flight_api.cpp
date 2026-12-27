@@ -9,6 +9,7 @@
 #include <LVMon/lvmon.h>
 #endif  // LVMON_REPORTING
 
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 
@@ -597,6 +598,9 @@ float SimpleFlightApi::GetTakeoffZ() const {
 }
 
 float SimpleFlightApi::GetDistanceAccuracy() const {
+  const auto wanted = params_map_.find("MC_DIST_ACC");
+  if (wanted != params_map_.end())
+    return std::max(0.01f, wanted->second);  // nobody gets exactly there
   return 0.5f;  // measured in simulator by firing commands "MoveToLocation -x 0
                 // -y 0" multiple times and looking at distance traveled
 }

@@ -450,6 +450,27 @@ TEST_F(FlownMoves, KeepASlowSpeedToTheEnd) {
   }
 }
 
+// The next move starts there, so this is how much a drone cuts its corners
+TEST_F(PathCompletion, EndsAsCloseToTheGoalAsSomebodyWants) {
+  const projectairsim::Vector3 goal(10, 0, -20), wind(3, 0, 0);
+  const auto get_distance = [&](const std::string& parameters) {
+    const std::string settings =
+        R"({"precise-control": true, "parameters": {)" + parameters + "}}";
+    FlownDrone drone(projectairsim::Scene::MakePathTestRobot(settings.c_str()),
+                     *clock, wind);
+    EXPECT_TRUE(
+        drone.MoveToPosition(goal.x(), goal.y(), goal.z(), 3, 30,
+                             projectairsim::DrivetrainType::MaxDegreeOfFreedom,
+                             true, 0, -1, 1, clock->now));
+    return (drone.body.Position() - goal).norm();
+  };
+  EXPECT_NEAR(get_distance(""), 0.5f, 0.1f);
+  EXPECT_NEAR(get_distance(R"("MC_DIST_ACC": 1.5)"), 1.5f, 0.1f);
+  EXPECT_NEAR(get_distance(R"("MC_DIST_ACC": 0.1)"), 0.1f, 0.02f);
+  // No drone gets exactly there
+  EXPECT_NEAR(get_distance(R"("MC_DIST_ACC": 0)"), 0.01f, 0.01f);
+}
+
 TEST_F(FlownMoves, LandRightAfterTakingOff) {
   drone->body.ground = -19;
   EXPECT_TRUE(drone->Land(60, clock->now));

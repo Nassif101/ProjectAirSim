@@ -49,6 +49,8 @@ With `precise-control` a quadrotor or hexarotor flies as accurately as its rotor
 - `go_home_async()` ends at take-off height above the home position, not on the ground.
 - After landing it reports the landed state, and its rotors idle until the next command.
 
+A move still counts as done 0.5 m before its goal, and the next one starts there.  For narrow doors that is too much, so make the parameter `MC_DIST_ACC` smaller, see [below](#parameters).  `precise_flight.jsonc` in the example scenes does both.
+
 It does not affect VTOL airframes.  Its limits are those of the drone.  When the wind takes more lean than `MC_ROLL_MAX` and `MC_PITCH_MAX` allow, the drone is blown away.  Moves brake with half of that lean, so with a tail wind that takes the other half, they end too far.
 
 ## Flying on sensors
@@ -112,6 +114,7 @@ The `parameters` in the [Simple Flight settings](../config_robot.md#simple-fligh
 | `MC_TKO_Z` | -2 | -2 | Take-off height (meters, negative is up) |
 | `MPC_MIN_THR` | 0.3 | 0.4 times the throttle for hovering | Least throttle in flight (0 to 1).  A drone that hovers with less than this can't come down. |
 | `MPC_XY_VEL_MAX`, `MPC_Z_VEL_MAX` | 6 | 6 | Fastest way back to a position or height (meters/second).  Speeds in commands are not limited. |
+| `MC_DIST_ACC` | 0.5 | 0.5 | How close to its goal a move counts as done (meters).  The next move starts there, so this is about how much a drone cuts its corners.  Smaller values need [precise control](#precise-control). |
 | `MPC_XY_P` | 0.25 | 0.2 | Horizontal position error to speed.  The value times `MPC_XY_VEL_MAX` is the speed for each meter of error. |
 | `MPC_Z_P` | 0.25 | 0.25 | The same for the height, with `MPC_Z_VEL_MAX` |
 | `MPC_XY_VEL_P` | 0.2 | 0.455 | Horizontal speed error to lean.  The value times `MC_ROLL_MAX` or `MC_PITCH_MAX` is the lean for each meter/second of error. |

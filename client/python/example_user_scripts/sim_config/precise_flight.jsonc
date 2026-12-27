@@ -1,0 +1,15 @@
+// Makes a multirotor that Simple Flight controls fly closely along its path.
+// Add it to a robot in a scene:
+//   "robot-config": ["robot_quadrotor_fastphysics.jsonc", "precise_flight.jsonc"]
+{
+  "controller": {
+    "simple-flight-api-settings": {
+      "precise-control": true,
+      "parameters": {
+        // How close to its goal a move counts as done, in m. The default of 0.5
+        // is too much for narrow doors.
+        "MC_DIST_ACC": 0.1
+      }
+    }
+  }
+}
