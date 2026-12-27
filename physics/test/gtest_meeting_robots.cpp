@@ -187,6 +187,16 @@ class RobotsThatMeet : public ::testing::Test {
     }
   }
 
+  // Returns how far south the first robot gets
+  double FlyAndTurnBack(double seconds) {
+    double least = Place(0).x();
+    for (int i = 0; i < std::lround(seconds / kStep); ++i) {
+      Fly(kStep);
+      least = std::min(least, Place(0).x());
+    }
+    return least;
+  }
+
   Vector3d Place(int i) const {
     return robots_[i]->GetKinematics().pose.position.cast<double>();
   }
@@ -286,9 +296,11 @@ TEST_F(RobotsThatMeet, KeepWhatTheyHaveTogether) {
   SetBodies({0.3, 0.2, 0.1});
   const int count = static_cast<int>(robots_.size());
   int met = 0;
-  for (int seed = 0; seed < 40; ++seed) {
+  for (int scene = 0; scene <= 40; ++scene) {
+    if (scene == 20) MakeBouncy();
+    // In the last one, somebody with a fast spin gets a hard push
+    const int seed = scene < 40 ? scene : 5847;
     SCOPED_TRACE(seed);
-    if (seed == 20) MakeBouncy();
     std::mt19937 random(seed);
     const auto any = [&] { return 2.0 * random() / random.max() - 1.0; };
     for (int i = 0; i < count; ++i) {
@@ -539,18 +551,34 @@ TEST_F(RobotsThatMeet, AreNotHitByOneThatIsPutElsewhere) {
 TEST_F(RobotsThatMeet, PartIfTheyStartInEachOther) {
   Load({1, 1});
   SetBodies({0.5, 0.5, 0.2});
+  const Quaterniond level = Quaterniond::Identity();
   const Quaterniond tilted(AngleAxisd(0.7, Vector3d(1, 0.4, 0).normalized()));
-  for (const auto& attitudes :
-       {std::make_pair(Quaterniond::Identity(), Quaterniond::Identity()),
-        std::make_pair(Quaterniond::Identity(), tilted),
-        std::make_pair(tilted, Quaterniond::Identity())}) {
-    SCOPED_TRACE(attitudes.first.w() + 2 * attitudes.second.w());
-    Put(0, {0, 0, -100}, {0, 0, 0}, {0, 0, 0}, attitudes.first);
-    Put(1, {0.1, 0.05, -100.3}, {0, 0, 0}, {0, 0, 0}, attitudes.second);
-    ASSERT_LT(Room(0, 1), -0.05);
-    Fly(2.0);
-    EXPECT_GT(Room(0, 1), 0.0);
-    EXPECT_LT((Speed(0) - Speed(1)).norm(), 3.0) << "They part slowly";
+  const Vector3d corner(0.5, 0.5, 0.2);
+  const Quaterniond stands_on_corner =
+      Quaterniond::FromTwoVectors(corner, Vector3d::UnitZ());
+  const double deep_in = 0.2 + corner.norm() - 0.06;
+  struct Scene {
+    Quaterniond attitude_a, attitude_b;
+    Vector3d from_a_to_b;
+  };
+  for (const Scene& scene : {Scene{level, level, {0.1, 0.05, -0.3}},
+                             Scene{level, tilted, {0.1, 0.05, -0.3}},
+                             Scene{tilted, level, {0.1, 0.05, -0.3}},
+                             Scene{level, stands_on_corner, {0, 0, -deep_in}},
+                             Scene{stands_on_corner, level, {0, 0, deep_in}}}) {
+    SCOPED_TRACE(testing::Message()
+                 << scene.attitude_a.w() << " " << scene.attitude_b.w());
+    const Vector3d place(0, 0, -100);
+    Put(0, place, {0, 0, 0}, {0, 0, 0}, scene.attitude_a);
+    Put(1, place + scene.from_a_to_b, {0, 0, 0}, {0, 0, 0}, scene.attitude_b);
+    const double depth = -Room(0, 1);
+    ASSERT_GT(depth, 0.05);
+    double time = 0.0;
+    for (; Room(0, 1) < 0.0 && time < 3.0; time += kStep) Fly(kStep);
+    // They part slowly, and a bit faster if they turn meanwhile
+    EXPECT_GT(depth / time, 0.29);
+    EXPECT_LT(depth / time, 0.36);
+    EXPECT_LT((Speed(0) - Speed(1)).norm(), 1.0);
   }
 }
 
@@ -617,12 +645,16 @@ TEST_F(RobotsThatMeet, ArePushedByThoseWhoGoTheirOwnWay) {
 TEST_F(RobotsThatMeet, BounceOffThoseWhoGoTheirOwnWay) {
   Load({1}, -1, -1, MakePerson({0, 1}, {0, 0}));
   SetBodies({0.5, 0.5, 0.2});
-  // Of two solids, of which only the second one is in the way
+  // Its body gets smaller after the first step. Then it has two solids, of which
+  // only the second one is in the way.
+  ASSERT_TRUE(world_.SetActorBody("Person1", {Box({3, 3, 3})}));
+  Put(0, {9, 0, -100});
+  Fly(kStep);
   ASSERT_TRUE(
       world_.SetActorBody("Person1", {{{0, 0, 5}}, Box({0.25, 0.25, 0.9})}));
   GetEnvironment(0).env_info.gravity.setZero();
-  Put(0, {2, 0, -100}, {-5, 0, 0});
-  Fly(0.6);
+  Put(0, {5, 0, -100}, {-5, 0, 0});
+  EXPECT_NEAR(FlyAndTurnBack(1.2), 0.75, 0.01);
   EXPECT_GT(Speed(0).x(), 0.4);
   EXPECT_EQ(actors_[0]->GetKinematics().pose.position.x(), 0.0f);
 }
@@ -652,7 +684,9 @@ TEST_F(RobotsThatMeet, FlyThroughActorsWithoutABody) {
   SetBodies({0.5, 0.5, 0.2});
   EXPECT_FALSE(world_.SetActorBody("Person2", {Box({0.25, 0.25, 0.9})}));
   EXPECT_FALSE(world_.SetActorBody("Person1", {}));
-  EXPECT_FALSE(world_.SetActorBody("Person1", {{{0, 0, NAN}}}));
+  auto broken = Box({0.25, 0.25, 0.9});
+  broken[3].z() = NAN;
+  EXPECT_FALSE(world_.SetActorBody("Person1", {broken}));
   GetEnvironment(0).env_info.gravity.setZero();
   Put(0, {2, 0, -100}, {-5, 0, 0});
   Fly(0.6);
@@ -674,7 +708,7 @@ TEST_F(RobotsThatMeet, HitThePeopleOfAWorld) {
   GetEnvironment(0).env_info.gravity.setZero();
   for (int i = 0; i < 2; ++i) {
     Put(0, {2, 0, -100}, {-5, 0, 0});
-    Fly(0.6);
+    EXPECT_NEAR(FlyAndTurnBack(0.6), 0.75, 0.01);
     EXPECT_GT(Speed(0).x(), 0.4);
     const auto events = robots_[0]->DrainStepEvents();
     ASSERT_EQ(events.size(), 1u);

@@ -272,11 +272,9 @@ void MomentumExchange::FindPairs() {
       if (from_b_to_a.norm() > body_a.reach + body_b.reach + pair.range)
         continue;
       pair.separation = FindRoom(body_a.shape, body_b.shape, from_b_to_a);
-      pair.room =
-          pair.separation
-              ? pair.separation->gap - body_a.shape.radius - body_b.shape.radius
-              : FindNearness(body_a.shape, body_b.shape, {}).room;
-      if (pair.room > pair.range) continue;
+      const double radii = body_a.shape.radius + body_b.shape.radius;
+      if (pair.separation && pair.separation->gap - radii > pair.range)
+        continue;
       pairs_.push_back(pair);
     }
   }
@@ -307,15 +305,14 @@ bool MomentumExchange::FindNewSpots() {
       }
     }
 
-    // Do they get deeper into each other? Or are they there already?
-    constexpr double kDeeper = 1e-5;  // m
+    // Are they in each other at the end, or do they start like that?
+    constexpr double kInIt = 1e-5;  // m
     const bool is_in_it = !pair.separation && !had_contacts;
     ConvexShape shape = a.shape;
     if (!is_in_it) MoveShape(a.shape, way.linear(), way.translation(), &shape);
     const Nearness nearness = FindNearness(
         shape, b.shape, FindRoom(shape, b.shape, way * a.center - b.center));
-    const double limit = is_in_it ? 0.0 : std::min(pair.room, 0.0) - kDeeper;
-    if (nearness.room >= limit) continue;
+    if (nearness.room >= -kInIt) continue;
     const Vector3d start =
         is_in_it ? nearness.on_a : way.inverse() * nearness.on_a;
     Contact contact;

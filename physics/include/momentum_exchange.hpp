@@ -74,7 +74,6 @@ class MomentumExchange {
  private:
   struct Pair {
     size_t a, b;
-    double room;  // between them, negative if they are in each other
     std::optional<Separation> separation;  // if they are apart
     double range;  // how far their points can move towards each other
     bool has_contacts = false;
