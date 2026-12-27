@@ -19,6 +19,7 @@ using Eigen::Vector3d;
 using Eigen::Vector3f;
 using projectairsim::GeneratedWorld;
 using projectairsim::ModelBuilder;
+using projectairsim::WorldLamp;
 using projectairsim::WorldLight;
 using projectairsim::WorldMesh;
 
@@ -83,16 +84,41 @@ std::vector<Part> GetParts(const GeneratedWorld& world, const WorldLight& light,
 
 }  // namespace
 
+TEST(WorldLamp, SendsAllOfItsLightIntoItsCone) {
+  for (const float angle : {180.0f, 130.0f, 60.0f}) {
+    WorldLamp lamp;
+    lamp.lumens = 500.0f;
+    lamp.angle = angle;
+    double sum = 0.0;
+    constexpr int kSteps = 100000;
+    for (int i = 0; i < kSteps; ++i)
+      sum += lamp.GetLight((i + 0.5f) / kSteps) * 2.0 * M_PI / kSteps;
+    EXPECT_NEAR(sum, 500.0, 0.5);
+
+    // Like a flat lamp, but with an edge
+    const auto get = [&](float degrees) {
+      return lamp.GetLight(std::cos(degrees * static_cast<float>(M_PI) / 180));
+    };
+    EXPECT_NEAR(get(0.25f * angle), get(0.0f) * std::cos(angle * M_PI / 720),
+                0.001 * get(0.0f));
+    EXPECT_NEAR(get(0.5f * angle + 0.1f), 0.0, 0.01);
+    EXPECT_EQ(get(120.0f), 0.0f);
+  }
+}
+
 // Of the light that gets to a surface, a share gets to the next one, and so on.
 // All of that together is what the lamp sends out times share / (1 - share).
 TEST(WorldLight, LosesNothingInAClosedRoom) {
   const struct {
     std::string material;
     Vector3f share;
-  } kMaterials[] = {{"plaster", {0.70f, 0.67f, 0.62f}},
-                    {"metal", {0.25f, 0.25f, 0.25f}}};
-  for (const auto& [material, share] : kMaterials) {
-    const GeneratedWorld room = MakeRoom(material);
+    float angle;
+  } kRooms[] = {{"plaster", {0.70f, 0.67f, 0.62f}, 180.0f},
+                {"metal", {0.25f, 0.25f, 0.25f}, 180.0f},
+                {"plaster", {0.70f, 0.67f, 0.62f}, 120.0f}};
+  for (const auto& [material, share, angle] : kRooms) {
+    GeneratedWorld room = MakeRoom(material);
+    room.lamps[0].angle = angle;
     const WorldLight light(room);
     const Eigen::AlignedBox3d inside(Vector3d(-3.01, -2.01, -3.01),
                                      Vector3d(3.01, 2.01, 0.01));
@@ -115,7 +141,7 @@ TEST(WorldLight, LosesNothingInAClosedRoom) {
       const double expected = 1000.0 * room.lamps[0].color[color] *
                               share[color] / (1.0 - share[color]) / true_area;
       EXPECT_NEAR(sum[color] / area, expected, 0.05 * expected)
-          << material << ", color " << color;
+          << material << ", color " << color << ", angle " << angle;
     }
   }
 }
@@ -220,6 +246,19 @@ TEST(WorldLight, LightsAllLooks) {
   ASSERT_EQ(close.size(), far_away.size());
   for (size_t i = 0; i < close.size(); ++i)
     EXPECT_NEAR(far_away[i].x(), close[i].x(), 0.3f * close[i].x());
+}
+
+// Nobody would see anything on the floor if a camera were set for that light
+TEST(WorldLight, IsNotBrighterBecauseOfThingsCloseToALamp) {
+  GeneratedWorld world;
+  AddBox("Floor", {-6.0, -6.0, 0.0}, {6.0, 6.0, 0.2}, "concrete", &world);
+  world.lamps.push_back({{0.0, 0.0, -7.0}, {1.0f, 1.0f, 1.0f}, 20000.0f, 1e6f});
+  const float before = WorldLight(world).GetBrightness();
+  EXPECT_GT(before, 0.0f);
+  for (const double south : {-5.0, 1.0})
+    AddBox("Shelf", {south, -3.0, -4.1}, {south + 4.0, 3.0, -4.0}, "wood",
+           &world);
+  EXPECT_NEAR(WorldLight(world).GetBrightness(), before, 0.25f * before);
 }
 
 TEST(WorldLight, IsTheSameEveryTime) {

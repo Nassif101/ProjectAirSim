@@ -18,11 +18,13 @@ namespace projectairsim {
 struct Traveler {
   std::string name;           // gets a number
   double radius = 0.3;        // m, it stays this far away from everything
+  double half_length = 0.0;   // m, how far it reaches ahead and back, if more
   double height = 0.0;        // m, over the ground
   double speed = 1.0;         // m/s, where the way is straight
   double turn_rate = 3.0;     // rad/s, at most
   double acceleration = 1.5;  // m/s², at most
   double keeps_right = 0.0;   // m, from the middle of the way, if there is room
+  double reach = 8.0;         // m, how far it goes away from the route
 };
 
 // Sends so many of them on their way. Each one goes around on its own path,

@@ -21,6 +21,8 @@ naming anybody. The menu "Project AirSim > Make World Materials" makes the mater
 | tiles | [floor_tiles_06](https://polyhaven.com/a/floor_tiles_06) | Floors |
 | carpet | [dirty_carpet](https://polyhaven.com/a/dirty_carpet) | Floors |
 | wood_floor | [wood_floor](https://polyhaven.com/a/wood_floor) | Floors |
+| concrete | [concrete_floor_worn_001](https://polyhaven.com/a/concrete_floor_worn_001), lighter | Floors and walls of halls |
+| metal_sheet | [box_profile_metal_sheet](https://polyhaven.com/a/box_profile_metal_sheet), without its colour | Walls, roofs and gates of halls |
 | wood | [oak_veneer_01](https://polyhaven.com/a/oak_veneer_01) | Furniture |
 | wood_dark | [dark_wood](https://polyhaven.com/a/dark_wood) | Furniture |
 | fabric | Only the weave of [rough_linen](https://polyhaven.com/a/rough_linen) | Sofas and chairs |

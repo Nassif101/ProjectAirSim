@@ -16,7 +16,7 @@ from projectairsim import Drone, EnvActor, ProjectAirSimClient, World
 from projectairsim.utils import load_scene_config_as_dict
 
 SCENES = str(Path(__file__).parents[2] / "example_user_scripts" / "sim_config")
-TYPES = ["forest", "gap", "rooms"]
+TYPES = ["forest", "gap", "rooms", "warehouse"]
 
 
 def get_sent_world(scene, **kwargs):
@@ -190,7 +190,7 @@ def test_everybody_goes_around_on_a_path(client, kind):
 
     wait_until(world, max(mover["duration"] for mover in movers) + 2.0)
 
-    for mover, places in zip(movers, everybody):
+    for mover, places in zip(movers, [dict(places) for places in everybody]):  # more and more come in
         times = sorted(places)
         steps = [(b - a, math.dist(places[a], places[b])) for a, b in zip(times, times[1:])]
         fastest = max(way / time for time, way in steps)

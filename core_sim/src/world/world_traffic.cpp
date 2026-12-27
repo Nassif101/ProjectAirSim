@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "moving_models.hpp"
+#include "warehouse_models.hpp"
 #include "world_paths.hpp"
 #include "world_random.hpp"
 
@@ -47,6 +48,26 @@ void AddPeople(double most, double step, const RobotPlaces& robots,
   const WorldMap map(*world, kLowest, kHighest, step, 2.0);
   AddTravelers(person, count, AddModels(MakePerson, count, "person", world),
                map, robots, world);
+}
+
+void AddForklifts(double most, double step, const RobotPlaces& robots,
+                  WorldSettings* settings, GeneratedWorld* world) {
+  const int count = settings->GetCount("forklifts", 0.0, most, kMost);
+  Traveler forklift;
+  forklift.name = "Forklift";
+  forklift.radius = 0.5 * kForkliftWidth;
+  forklift.half_length = 0.5 * kForkliftLength;
+  forklift.reach = 16.0;
+  forklift.speed = settings->Get("forklifts-speed", 1.0, 2.5, 0.1, 6.0);
+  forklift.turn_rate = 1.2;
+  forklift.acceleration = 1.0;
+  forklift.keeps_right = 0.3;
+  if (count == 0) return;
+  constexpr double kLowest = 0.05;  // m
+  const WorldMap map(*world, kLowest, kForkliftHeight, step, 2.0);
+  AddTravelers(forklift, count,
+               AddModels(MakeForklift, count, "forklift", world), map, robots,
+               world);
 }
 
 void AddOtherDrones(double most, double height, const WorldMap& map,

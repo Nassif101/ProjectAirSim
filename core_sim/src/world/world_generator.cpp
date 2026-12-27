@@ -23,8 +23,10 @@ struct WorldType {
   void (*make)(const RobotPlaces&, WorldSettings*, GeneratedWorld*);
 };
 
-constexpr WorldType kTypes[] = {
-    {"forest", MakeForest}, {"gap", MakeGaps}, {"rooms", MakeRooms}};
+constexpr WorldType kTypes[] = {{"forest", MakeForest},
+                                {"gap", MakeGaps},
+                                {"rooms", MakeRooms},
+                                {"warehouse", MakeWarehouse}};
 
 // To the millimetre
 

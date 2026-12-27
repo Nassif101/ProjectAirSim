@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cmath>
 #include <map>
+#include <random>
 #include <set>
 #include <string>
 #include <vector>
@@ -107,6 +108,20 @@ std::vector<AlignedBox3d> GetInsides(const GeneratedWorld& world) {
   return insides;
 }
 
+// How deep somebody stands there: on a floor, or else on the ground
+double GetStand(const GeneratedWorld& world, const Vector3d& place) {
+  for (const auto& thing : world.things) {
+    if (thing.name.compare(0, 5, "Floor") != 0) continue;
+    AlignedBox3d floor;
+    for (const auto& solid : world.models[thing.model].solids)
+      for (const Vector3d& point : solid.points)
+        floor.extend(thing.place + point);
+    const Vector3d inside(place.x(), place.y(), floor.center().z());
+    if (floor.contains(inside)) return floor.min().z();
+  }
+  return world.ground.GetDepth(place.x(), place.y());
+}
+
 // Around all solids of things with such a name
 std::vector<AlignedBox3d> GetSolids(const GeneratedWorld& world,
                                     const std::string& name) {
@@ -120,6 +135,179 @@ std::vector<AlignedBox3d> GetSolids(const GeneratedWorld& world,
     }
   }
   return boxes;
+}
+
+// Something that is upright, seen from above
+struct Shape {
+  std::string name;  // of its thing
+  std::vector<Vector3d> points;
+  Vector3d ahead;  // along one of its sides
+  AlignedBox3d box;
+
+  void Add(const Vector3d& point) {
+    points.push_back(point);
+    box.extend(point);
+  }
+};
+
+std::vector<Shape> GetShapes(const GeneratedWorld& world,
+                             const std::set<std::string>& names) {
+  std::vector<Shape> shapes;
+  for (const auto& thing : world.things) {
+    if (names.count(thing.name.substr(0, thing.name.find('_'))) == 0) continue;
+    for (const auto& solid : world.models[thing.model].solids) {
+      shapes.push_back({thing.name, {}, thing.turn * Vector3d::UnitX(), {}});
+      for (const Vector3d& point : solid.points)
+        shapes.back().Add(thing.place + thing.turn * point);
+    }
+  }
+  return shapes;
+}
+
+// How far one shape gets into another one, 0 if they are apart
+double GetOverlap(const Shape& a, const Shape& b) {
+  double overlap = std::min(a.box.max().z(), b.box.max().z()) -
+                   std::max(a.box.min().z(), b.box.min().z());
+  if (overlap <= 0.0 || !a.box.intersects(b.box)) return 0.0;
+  for (const Shape* shape : {&a, &b}) {
+    const Vector3d side(-shape->ahead.y(), shape->ahead.x(), 0.0);
+    for (const Vector3d& direction : {shape->ahead, side}) {
+      Eigen::AlignedBox1d ways[2];
+      for (const Vector3d& point : a.points)
+        ways[0].extend(Eigen::Matrix<double, 1, 1>(direction.dot(point)));
+      for (const Vector3d& point : b.points)
+        ways[1].extend(Eigen::Matrix<double, 1, 1>(direction.dot(point)));
+      overlap =
+          std::min(overlap, std::min(ways[0].max()[0], ways[1].max()[0]) -
+                                std::max(ways[0].min()[0], ways[1].min()[0]));
+    }
+  }
+  return std::max(0.0, overlap);
+}
+
+// A piece of a surface
+struct Triangle {
+  std::string name;  // of its thing or model, with its material
+  Vector3d corners[3];
+  Vector3d normal;
+  AlignedBox3d box;
+};
+
+// Leaves out the ones that are smaller than this, in m^2
+void AddTriangles(const std::string& name, const std::vector<WorldMesh>& look,
+                  const Eigen::Affine3d& place, double smallest,
+                  std::vector<Triangle>* triangles) {
+  for (const WorldMesh& mesh : look) {
+    for (size_t i = 0; i < mesh.triangles.size(); i += 3) {
+      Triangle triangle;
+      for (int k = 0; k < 3; ++k) {
+        triangle.corners[k] =
+            place * mesh.points[mesh.triangles[i + k]].cast<double>();
+      }
+      triangle.normal = (triangle.corners[1] - triangle.corners[0])
+                            .cross(triangle.corners[2] - triangle.corners[0]);
+      if (0.5 * triangle.normal.norm() < smallest) continue;
+      triangle.normal.normalize();
+      triangle.name = name + " " + mesh.material;
+      const Vector3d little = Vector3d::Constant(1e-4);  // m
+      for (const Vector3d& corner : triangle.corners) {
+        triangle.box.extend(corner - little);
+        triangle.box.extend(corner + little);
+      }
+      triangles->push_back(triangle);
+    }
+  }
+}
+
+// The part of a triangle that is in the same place as another one and looks to
+// the same side, or nothing
+std::vector<Vector3d> GetShared(const Triangle& a, const Triangle& b) {
+  constexpr double kSame = 2e-4;  // m
+  if (!a.box.intersects(b.box) || a.normal.dot(b.normal) < 0.9999) return {};
+  std::vector<Vector3d> shared(b.corners, b.corners + 3);
+  for (int i = 0; i < 3; ++i) {
+    // Cuts off what is outside of this edge
+    const Vector3d inside =
+        a.normal.cross(a.corners[(i + 1) % 3] - a.corners[i]);
+    std::vector<Vector3d> left;
+    for (size_t k = 0; k < shared.size(); ++k) {
+      const Vector3d &from = shared[k], &to = shared[(k + 1) % shared.size()];
+      const double at_from = inside.dot(from - a.corners[i]);
+      const double at_to = inside.dot(to - a.corners[i]);
+      if (at_from >= 0.0) left.push_back(from);
+      if ((at_from >= 0.0) != (at_to >= 0.0))
+        left.push_back(from + at_from / (at_from - at_to) * (to - from));
+    }
+    shared = left;
+  }
+  for (const Vector3d& corner : shared) {
+    if (std::abs(a.normal.dot(corner - a.corners[0])) > kSame) return {};
+  }
+  return shared;
+}
+
+// If a place is inside of something: a line from there leaves more things than
+// it gets into. Two of three lines have to say so, as models do not have all of
+// the sides that nobody can see.
+bool IsInside(const Vector3d& place, const std::vector<Triangle>& triangles) {
+  const Vector3d lines[] = {
+      {0.0123, 0.0077, -1.0}, {-0.0091, 0.0133, 1.0}, {1.0, 0.0211, 0.0057}};
+  int inside = 0;
+  for (const Vector3d& line : lines) {
+    int count = 0;
+    for (const Triangle& triangle : triangles) {
+      Vector3d corners[3];
+      for (int i = 0; i < 3; ++i) corners[i] = triangle.corners[i] - place;
+      // The line gets through the triangle if it passes all edges on one side
+      const double a = line.dot(corners[0].cross(corners[1]));
+      const double b = line.dot(corners[1].cross(corners[2]));
+      const double c = line.dot(corners[2].cross(corners[0]));
+      if (std::min({a, b, c}) < 0.0 && std::max({a, b, c}) > 0.0) continue;
+      const double across = triangle.normal.dot(line);
+      if (triangle.normal.dot(corners[0]) * across > 0.0)
+        count += across > 0.0 ? 1 : -1;
+    }
+    inside += count > 0;
+  }
+  return inside >= 2;
+}
+
+// Surfaces that are in the same place, and on how many m^2. A camera cannot
+// tell which one is in front, so that it shows a mix of both.
+std::map<std::string, double> GetSharedAreas(
+    const std::vector<Triangle>& triangles) {
+  constexpr double kStep = 0.01;  // m
+  std::map<std::pair<int, long>, std::vector<int>> planes;
+  std::map<std::string, double> areas;
+  for (size_t i = 0; i < triangles.size(); ++i) {
+    const Triangle& triangle = triangles[i];
+    int side = 0;
+    triangle.normal.cwiseAbs().maxCoeff(&side);
+    if (triangle.normal[side] < 0.0) side += 3;
+    const long at =
+        std::lround(triangle.normal.dot(triangle.corners[0]) / kStep);
+    for (long k = at - 1; k <= at + 1; ++k) {
+      const auto found = planes.find({side, k});
+      if (found == planes.end()) continue;
+      for (int number : found->second) {
+        const Triangle& other = triangles[number];
+        const std::vector<Vector3d> shared = GetShared(other, triangle);
+        Vector3d across = Vector3d::Zero(), middle = Vector3d::Zero();
+        for (size_t j = 0; j < shared.size(); ++j) {
+          across += 0.5 * shared[j].cross(shared[(j + 1) % shared.size()]);
+          middle += shared[j] / shared.size();
+        }
+        const double area = std::abs(across.dot(triangle.normal));
+        // Nobody sees it if something else is right in front
+        if (area < 1e-4 || IsInside(middle + 1e-3 * triangle.normal, triangles))
+          continue;
+        areas[std::min(other.name, triangle.name) + " and " +
+              std::max(other.name, triangle.name)] += area;
+      }
+    }
+    planes[{side, at}].push_back(static_cast<int>(i));
+  }
+  return areas;
 }
 
 }  // namespace
@@ -213,6 +401,20 @@ TEST_P(EveryWorld, GivesEverythingItsOwnName) {
   }
 }
 
+TEST_P(EveryWorld, TellsWhereEverythingIs) {
+  const GeneratedWorld world = Make({{"type", GetParam()}, {"seed", 4}});
+  const json description = world.Describe();
+  ASSERT_EQ(description["things"].size(), world.things.size());
+  for (const json& thing : description["things"]) {
+    for (int axis = 0; axis < 3; ++axis) {
+      const double least = thing["min"][axis], most = thing["max"][axis];
+      EXPECT_LT(least, most) << thing["name"];
+      EXPECT_GT(least, -1000.0) << thing["name"];
+      EXPECT_LT(most, 1000.0) << thing["name"];
+    }
+  }
+}
+
 TEST_P(EveryWorld, HasOnlyMeshesThatCanBeShown) {
   const GeneratedWorld world = Make({{"type", GetParam()}, {"seed", 4}});
   for (const auto& model : world.models) {
@@ -231,6 +433,20 @@ TEST_P(EveryWorld, HasOnlyMeshesThatCanBeShown) {
           ASSERT_GE(point, 0);
           ASSERT_LT(point, static_cast<int>(mesh.points.size()));
         }
+        // The light has to come from the side from which it can be seen. Leaves
+        // have the light of their whole tree.
+        if (mesh.material == "leaves") continue;
+        int wrong = 0;
+        for (size_t i = 0; i < mesh.triangles.size(); i += 3) {
+          const int* const corners = &mesh.triangles[i];
+          const Eigen::Vector3f a = mesh.points[corners[0]];
+          const Eigen::Vector3f outside =
+              (mesh.points[corners[1]] - a).cross(mesh.points[corners[2]] - a);
+          for (int k = 0; k < 3; ++k)
+            wrong += outside.dot(mesh.normals[corners[k]]) < 0.0f;
+        }
+        EXPECT_EQ(wrong, 0) << model.name << " " << mesh.material << " of "
+                            << mesh.triangles.size();
         for (size_t i = 0; i < mesh.points.size(); ++i) {
           ASSERT_TRUE(mesh.points[i].allFinite()) << model.name;
           ASSERT_NEAR(mesh.normals[i].norm(), 1.0f, 1e-3f) << model.name;
@@ -238,6 +454,38 @@ TEST_P(EveryWorld, HasOnlyMeshesThatCanBeShown) {
         }
       }
     }
+  }
+}
+
+TEST_P(EveryWorld, HasNoTwoSurfacesInOnePlace) {
+  for (double difficulty : {0.0, 1.0}) {
+    const GeneratedWorld world =
+        Make({{"type", GetParam()}, {"seed", 4}, {"difficulty", difficulty}});
+    std::map<std::string, double> areas;
+    // Each model with everything that is not tiny
+    for (const auto& model : world.models) {
+      std::vector<Triangle> triangles;
+      const auto add = [&](const std::vector<WorldMesh>& look) {
+        AddTriangles(model.name, look, Eigen::Affine3d::Identity(), 2e-4,
+                     &triangles);
+      };
+      add(model.looks[0]);
+      for (const auto& part : model.parts) add(part.look);
+      for (const auto& [names, area] : GetSharedAreas(triangles))
+        areas[names] = std::max(areas[names], area);
+    }
+    // The large surfaces of all things together
+    std::vector<Triangle> triangles;
+    for (const auto& thing : world.things) {
+      Eigen::Affine3d place = Eigen::Affine3d::Identity();
+      place.translate(thing.place).rotate(thing.turn).scale(thing.size);
+      AddTriangles(thing.name, world.models[thing.model].looks[0], place, 0.01,
+                   &triangles);
+    }
+    for (const auto& [names, area] : GetSharedAreas(triangles))
+      areas[names] = std::max(areas[names], area);
+    for (const auto& [names, area] : areas)
+      EXPECT_LT(1e4 * area, 1.0) << "cm^2 of " << names;
   }
 }
 
@@ -275,9 +523,9 @@ TEST_P(EveryWorld, HasPeopleAndOtherDronesIfItIsHarder) {
             std::max(fastest, (mover.places[i] - mover.places[i - 1]).norm() /
                                   (mover.times[i] - mover.times[i - 1]));
         const Vector3d& place = mover.places[i];
-        const double height =
-            world.ground.GetDepth(place.x(), place.y()) - place.z();
-        EXPECT_NEAR(height, is_drone ? -world.route[0].z() : 0.0, 1e-6);
+        const double height = GetStand(world, place) - place.z();
+        ASSERT_NEAR(height, is_drone ? -world.route[0].z() : 0.0, 1e-6)
+            << mover.name;
       }
       EXPECT_LT(fastest, (is_drone ? 2.5 : 1.2) + 1e-6);
       EXPECT_GT(fastest, (is_drone ? 1.5 : 1.0));
@@ -413,6 +661,71 @@ TEST(ForestWorld, HasHillsButAFlatStart) {
   }
 }
 
+TEST(GapWorld, HasGapsAsLargeAsItSays) {
+  constexpr double kStep = 0.01;  // m
+  // If a line to the north through (0, 0) is in the hull of these points
+  const auto is_inside = [](const std::vector<Vector2d>& points) {
+    for (const Vector2d& a : points) {
+      for (const Vector2d& b : points) {
+        const Vector2d side(a.y() - b.y(), b.x() - a.x());
+        if (side.norm() < 1e-9 || side.dot(a) > 0.0) continue;
+        // Everything is on the other side of the edge from a to b
+        if (std::all_of(points.begin(), points.end(), [&](const Vector2d& c) {
+              return side.dot(c) <= side.dot(a) + 1e-9;
+            }))
+          return false;
+      }
+    }
+    return true;
+  };
+  for (uint64_t seed = 1; seed <= 4; ++seed) {
+    const GeneratedWorld world =
+        Make({{"type", "gap"}, {"seed", seed}, {"difficulty", 1}});
+    int walls = 0;
+    for (const auto& thing : world.things) {
+      if (thing.name.rfind("Brickwall", 0) != 0) continue;
+      const auto& model = world.models[thing.model];
+      const Vector2d center = world.route[2 * walls + 1].tail<2>();
+      ++walls;
+      // What stops a drone, and what it sees from the south and the north
+      double open[3] = {0.0, 0.0, 0.0};  // m^2
+      for (double east = -1.0; east < 1.0; east += kStep) {
+        for (double down = -1.0; down < 1.0; down += kStep) {
+          const Vector2d line = center + Vector2d(east, down);
+          const auto is_hit = [&](const std::vector<Vector3d>& points) {
+            std::vector<Vector2d> seen;
+            for (const Vector3d& point : points)
+              seen.push_back((thing.place + point).tail<2>() - line);
+            return is_inside(seen);
+          };
+          bool is_closed[3] = {false, false, false};
+          for (const auto& solid : model.solids)
+            is_closed[0] = is_closed[0] || is_hit(solid.points);
+          for (const WorldMesh& mesh : model.looks[0]) {
+            for (size_t i = 0; i < mesh.triangles.size(); i += 3) {
+              const int first = mesh.triangles[i];
+              const float north = mesh.normals[first].x();
+              if (std::abs(north) < 0.5f) continue;
+              bool& is_seen = is_closed[north < 0.0f ? 1 : 2];
+              if (is_seen) continue;
+              std::vector<Vector3d> corners;
+              for (int k = 0; k < 3; ++k)
+                corners.push_back(
+                    mesh.points[mesh.triangles[i + k]].cast<double>());
+              is_seen = is_hit(corners);
+            }
+          }
+          for (int i = 0; i < 3; ++i)
+            open[i] += is_closed[i] ? 0.0 : kStep * kStep;
+        }
+      }
+      for (double area : open)
+        EXPECT_NEAR(area, 1.1 * 1.1, 0.02) << thing.name << ", seed " << seed;
+    }
+    EXPECT_EQ(walls, 3);
+  }
+}
+
 TEST(RoomsWorld, HasDoorsForEveryRoomAndLampsInTheLightOnes) {
   const GeneratedWorld world = Make({{"type", "rooms"}, {"seed", 6}});
   EXPECT_TRUE(world.is_indoors);
@@ -480,29 +793,56 @@ TEST(RoomsWorld, ShowsNoBricksInside) {
   EXPECT_GT(bricks, 1000);
 }
 
-// Two surfaces in the same place would flicker
-TEST(RoomsWorld, HasWallsThatMeetWithoutOverlapping) {
-  for (int seed = 0; seed < 5; ++seed) {
+// The outer walls of two rooms are in one line or clearly apart
+TEST(RoomsWorld, HasNoTinyStepsInItsWalls) {
+  int walls = 0;
+  for (int seed = 0; seed < 10; ++seed) {
     const GeneratedWorld world =
-        Make({{"type", "rooms"}, {"seed", seed}, {"difficulty", 0.25 * seed}});
-    const auto insides = GetInsides(world);
-    const auto faces = GetFaces(world, "Brickwall");
-    for (size_t i = 0; i < faces.size(); ++i) {
-      const Face& face = faces[i];
-      for (size_t j = 0; j < i; ++j) {
-        if (face.name == faces[j].name || face.normal != faces[j].normal)
+        Make({{"type", "rooms"}, {"seed", seed}, {"difficulty", 0.1 * seed}});
+    std::map<std::string, AlignedBox3d> bricks, plaster;
+    for (const Face& face : GetFaces(world, "Brickwall")) {
+      if (face.material == "brick") bricks[face.name].extend(face.box);
+      if (face.material == "plaster") plaster[face.name].extend(face.box);
+    }
+    walls += static_cast<int>(bricks.size());
+    for (const auto& [name, box] : bricks) {
+      const int across = box.sizes().x() < box.sizes().y() ? 0 : 1;
+      const Vector3d outside = box.center() - plaster[name].center();
+      for (const auto& [other_name, other] : bricks) {
+        const int other_across = other.sizes().x() < other.sizes().y() ? 0 : 1;
+        const Vector3d other_outside =
+            other.center() - plaster[other_name].center();
+        if (other_across != across ||
+            outside[across] * other_outside[across] < 0.0)
           continue;
-        const AlignedBox3d both = face.box.intersection(faces[j].box);
-        if (both.isEmpty() || (both.sizes().array() > 0.001).count() < 2)
-          continue;
-        const Vector3d before = both.center() + 0.01 * face.normal;
-        for (const AlignedBox3d& inside : insides) {
-          ASSERT_FALSE(inside.contains(before))
-              << face.name << " and " << faces[j].name << " at "
-              << before.transpose() << " with seed " << seed;
-        }
+        const double step =
+            std::abs(box.center()[across] - other.center()[across]);
+        const int along = 1 - across;
+        const double between = std::max(box.min()[along] - other.max()[along],
+                                        other.min()[along] - box.max()[along]);
+        EXPECT_TRUE(step < 0.001 || step > 0.29 || between > 0.3)
+            << step << " m from " << name << " to " << other_name << ", seed "
+            << seed;
       }
     }
+  }
+  EXPECT_GT(walls, 200);
+}
+
+// Two surfaces in the same place would flicker
+TEST(RoomsWorld, HasWallsThatMeetWithoutOverlapping) {
+  for (int seed = 0; seed < 10; ++seed) {
+    const GeneratedWorld world = Make(
+        {{"type", "rooms"}, {"seed", seed}, {"difficulty", 0.25 * (seed % 5)}});
+    std::vector<Triangle> triangles;
+    for (const auto& thing : world.things) {
+      if (thing.name.rfind("Brickwall", 0) != 0) continue;
+      AddTriangles(thing.name, world.models[thing.model].looks[0],
+                   Eigen::Affine3d(Eigen::Translation3d(thing.place)), 1e-4,
+                   &triangles);
+    }
+    for (const auto& [names, area] : GetSharedAreas(triangles))
+      ADD_FAILURE() << 1e4 * area << " cm^2 of " << names << ", seed " << seed;
   }
 }
 
@@ -550,4 +890,195 @@ TEST(RoomsWorld, IsNarrowerAndLongerIfItIsHarder) {
   }
   EXPECT_LT(free_distance[1], 0.85 * free_distance[0]);
   EXPECT_GT(length[1], 1.5 * length[0]);
+}
+
+TEST(WarehouseWorld, IsNarrowerAndFullerIfItIsHarder) {
+  double last = 0.0;
+  for (const double difficulty : {0.0, 0.5, 1.0}) {
+    const double aisle = 3.2 - 1.4 * difficulty;
+    double clutter = 0.0;
+    for (int seed = 1; seed <= 8; ++seed) {
+      const GeneratedWorld world = Make(
+          {{"type", "warehouse"}, {"seed", seed}, {"difficulty", difficulty}});
+      EXPECT_TRUE(world.is_indoors);
+      EXPECT_NEAR(world.settings["aisle-width"].get<double>(), aisle, 1e-9);
+      EXPECT_LT(world.measures.narrowest_gap, aisle + 0.05);
+      EXPECT_GT(world.measures.narrowest_gap, 1.05);
+      for (const char* name : {"Boxes_", "Pallet_", "Barrel_", "Crate_"})
+        clutter += Count(world, name) / 8.0;
+    }
+    EXPECT_GT(clutter, last + 8.0);
+    last = clutter;
+  }
+}
+
+// The aisles behind the way in the middle are not where those before it are
+TEST(WarehouseWorld, HasNoStraightWayThrough) {
+  for (const double difficulty : {0.0, 1.0}) {
+    const GeneratedWorld world =
+        Make({{"type", "warehouse"}, {"seed", 1}, {"difficulty", difficulty}});
+    const auto shapes = GetShapes(world, {"Rack", "Goods"});
+    const double south = world.start.x(), north = world.goal.x();
+    int blocked = 0, ways = 0;
+    for (double east = world.area.min().y() + 0.45;
+         east < world.area.max().y() - 0.45; east += 0.05) {
+      const AlignedBox3d way(Vector3d(south, east - 0.45, -1.7),
+                             Vector3d(north, east + 0.45, -1.3));
+      ++ways;
+      blocked += std::any_of(shapes.begin(), shapes.end(), [&](const auto& it) {
+        return it.box.intersects(way);
+      });
+    }
+    EXPECT_GT(ways, 400);
+    EXPECT_EQ(blocked, ways);
+  }
+}
+
+TEST(WarehouseWorld, HasNothingInsideOfSomethingElse) {
+  for (int seed = 1; seed <= 6; ++seed) {
+    const GeneratedWorld world =
+        Make({{"type", "warehouse"}, {"seed", seed}, {"difficulty", 1}});
+    const auto shapes =
+        GetShapes(world, {"Rack", "Goods", "Boxes", "Pallet", "Barrel", "Crate",
+                          "Column", "Brickwall", "Floor", "Rollgate"});
+    EXPECT_GT(shapes.size(), 1000u);
+    for (size_t i = 0; i < shapes.size(); ++i)
+      for (size_t j = 0; j < i; ++j)
+        if (shapes[i].name != shapes[j].name)
+          EXPECT_LT(GetOverlap(shapes[i], shapes[j]), 0.011)
+              << shapes[i].name << " and " << shapes[j].name << " in " << seed;
+  }
+}
+
+// Sides that something else hides are left out. Whoever looks from outside must
+// never see the back of another side through such a hole.
+TEST(WarehouseWorld, LeavesOutOnlyWhatIsHidden) {
+  const GeneratedWorld world =
+      Make({{"type", "warehouse"}, {"seed", 1}, {"difficulty", 1}});
+  std::mt19937 random(1);
+  std::uniform_real_distribution<double> any(-1.0, 1.0);
+  int seen = 0, stacks = 0;
+  for (const auto& model : world.models) {
+    AlignedBox3d box;
+    for (const WorldMesh& mesh : model.looks[0])
+      for (const auto& point : mesh.points) box.extend(point.cast<double>());
+    std::set<std::string> materials;
+    int holes = 0, hits = 0, dark = 0;
+    for (int i = 0; i < 500; ++i) {
+      Vector3d places[2];
+      for (Vector3d& place : places)
+        place = Vector3d(any(random), any(random), any(random));
+      const Vector3d half = 0.5 * box.sizes();
+      const Vector3d to = box.center() + half.cwiseProduct(places[0]);
+      const Vector3d from =
+          to + 2.0 * box.sizes().norm() * places[1].normalized();
+      double closest = 1e9;
+      bool is_back = false, is_dark = false;
+      for (const WorldMesh& mesh : model.looks[0]) {
+        materials.insert(mesh.material);
+        for (size_t k = 0; k < mesh.triangles.size(); k += 3) {
+          Eigen::Matrix3d corners;
+          for (int j = 0; j < 3; ++j)
+            corners.col(j) =
+                mesh.points[mesh.triangles[k + j]].cast<double>() - from;
+          // The line gets to the triangle if all three parts have this sign
+          const Vector3d parts = corners.inverse() * (to - from);
+          if (!parts.allFinite() || parts.minCoeff() < 0.0) continue;
+          const double distance = 1.0 / parts.sum();
+          if (distance >= closest) continue;
+          closest = distance;
+          const Vector3d across = (corners.col(1) - corners.col(0))
+                                      .cross(corners.col(2) - corners.col(0));
+          is_back = across.dot(to - from) > 0.0;
+          is_dark = mesh.material == "plastic_black";
+        }
+      }
+      hits += closest < 1e9;
+      holes += is_back;
+      dark += is_dark;
+    }
+    seen += hits > 50;
+    EXPECT_LE(holes, 0.01 * hits) << model.name;
+    if (model.name != "Boxes" || materials.count("wood") == 0) continue;
+    ++stacks;
+    EXPECT_LT(dark, 0.04 * hits) << "It is only dark between the boxes";
+  }
+  EXPECT_GT(seen, 40);
+  EXPECT_GT(stacks, 2);
+}
+
+TEST(WarehouseWorld, HasForkliftsThatTouchNothing) {
+  const auto get_shape = [](const auto& mover, const Vector3d& place,
+                            double heading) {
+    const bool is_forklift = mover.name[0] == 'F';
+    const double length = is_forklift ? 1.3 : 0.2;
+    const double width = is_forklift ? 0.6 : 0.2;
+    const Vector3d ahead(std::cos(heading), std::sin(heading), 0.0);
+    const Vector3d side(-ahead.y(), ahead.x(), 0.0);
+    Shape shape{mover.name, {}, ahead, {}};
+    for (const double front : {-length, length})
+      for (const double right : {-width, width})
+        for (const double height : {0.05, 2.1})
+          shape.Add(place + front * ahead + right * side -
+                    height * Vector3d::UnitZ());
+    return shape;
+  };
+  int count = 0;
+  for (int seed = 1; seed <= 8; ++seed) {
+    const GeneratedWorld world =
+        Make({{"type", "warehouse"}, {"seed", seed}, {"difficulty", 1}},
+             {Vector3d::Zero()});
+    const auto shapes =
+        GetShapes(world, {"Rack", "Goods", "Boxes", "Pallet", "Barrel", "Crate",
+                          "Column", "Brickwall", "Rollgate"});
+    std::vector<std::vector<Shape>> everybody;  // at each time
+    for (const auto& mover : world.movers) {
+      const bool is_forklift = mover.name[0] == 'F';
+      if (mover.name[0] == 'O') continue;
+      count += is_forklift;
+      size_t next = 1;
+      everybody.resize(1200);
+      for (size_t i = 0; i < everybody.size(); ++i) {
+        const double time = std::fmod(0.1 * i, mover.times.back());
+        if (time < mover.times[next - 1]) next = 1;
+        while (mover.times[next] < time) ++next;
+        const double part = (time - mover.times[next - 1]) /
+                            (mover.times[next] - mover.times[next - 1]);
+        const Vector3d place =
+            mover.places[next - 1] +
+            part * (mover.places[next] - mover.places[next - 1]);
+        const double heading =
+            mover.headings[next - 1] +
+            part * (mover.headings[next] - mover.headings[next - 1]);
+        const Shape body = get_shape(mover, place, heading);
+        for (const Shape& other : everybody[i])
+          ASSERT_EQ(GetOverlap(body, other), 0.0)
+              << mover.name << " and " << other.name << " after " << 0.1 * i;
+        everybody[i].push_back(body);
+        if (!is_forklift || 0.1 * i > mover.times.back()) continue;
+        for (const Shape& shape : shapes)
+          ASSERT_EQ(GetOverlap(body, shape), 0.0)
+              << mover.name << " and " << shape.name << " in " << seed;
+        for (const Vector3d& point : body.points)
+          ASSERT_GT(point.head<2>().norm(), 2.0) << "Too close to the robot";
+      }
+    }
+  }
+  EXPECT_GE(count, 12) << "Some halls only have room for one";
+}
+
+// Whether everything is blocked depends on the seed
+TEST(WarehouseWorld, TellsWhenItIsTooFull) {
+  for (int seed = 1; seed <= 20; ++seed) {
+    const std::string error = GetError({{"type", "warehouse"},
+                                        {"seed", seed},
+                                        {"aisle-width", 1.2},
+                                        {"clutter", 1.0},
+                                        {"width", 8.0},
+                                        {"length", 150.0}});
+    if (error.empty()) continue;
+    EXPECT_TRUE(Contains(error, "There is no way through this warehouse"));
+    return;
+  }
+  FAIL() << "All have a way";
 }

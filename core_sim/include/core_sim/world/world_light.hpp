@@ -34,8 +34,9 @@ class WorldLight {
   using LightFromAround = Eigen::Matrix<float, 3, 4>;
   LightFromAround GetLightAt(const Eigen::Vector3d& place) const;
 
-  // How much light there is on the floor where it is brightly lit, with that of
-  // the lamps. A camera is set well if it shows white things as white there.
+  // How much light there is where it is brightly lit, on the floor or not far
+  // above it, with that of the lamps. A camera is set well if it shows white
+  // things as white there.
   float GetBrightness() const;
 
  private:

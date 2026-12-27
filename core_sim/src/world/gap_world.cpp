@@ -63,7 +63,14 @@ WorldModel MakeWall(const Gap& gap, double width, double height,
   }
   for (int i = 0; i < 4; ++i) {
     const int j = (i + 1) % 4;
-    builder.AddPrism({outer[i], outer[j], inner[j], inner[i]},
+    // Two triangles, which meet at the corner of the gap that is closer to this
+    // side. With the other one they would reach into the gap.
+    const Vector3d side = outer[j] - outer[i];
+    const bool is_next = side.cross(inner[j] - outer[i]).norm() <
+                         side.cross(inner[i] - outer[i]).norm();
+    builder.AddPrism({outer[i], outer[j], is_next ? inner[j] : inner[i]},
+                     thickness * kNorth, "brick");
+    builder.AddPrism({is_next ? outer[i] : outer[j], inner[j], inner[i]},
                      thickness * kNorth, "brick");
   }
   return builder.Take();

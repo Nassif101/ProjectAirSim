@@ -19,8 +19,8 @@ namespace UnityProjectAirSim.World
     public static class IndoorLight
     {
         // Unity cannot shine to the sides, so the light fades out towards them, in degrees
-        private const float LampAngle = 172;
-        private const float BrightAngle = 150;
+        private const float WidestAngle = 172;
+        private const float FadeAngle = 30;  // less at the widest one
         private const float LampSize = 0.56f;  // m, of the bright part of a lamp
         private const float Step = 0.05f;  // m, over which the light hardly changes
 
@@ -28,7 +28,8 @@ namespace UnityProjectAirSim.World
         private static readonly int OwnLight = Shader.PropertyToID("_EmissionColor");
 
         private static float _exposure;  // 0 outdoors
-        private static Texture2D _lampPicture;
+        private static readonly Dictionary<float, Texture2D> LampPictures =
+            new Dictionary<float, Texture2D>();  // by angle
 
         // Where they were when they last got their light
         private static readonly Dictionary<Component, (Vector3 Place, Renderer[] Parts)> Moving =
@@ -123,12 +124,12 @@ namespace UnityProjectAirSim.World
             light.transform.SetPositionAndRotation(
                 GeneratedWorld.ToUnity(lamp.Place), Quaternion.LookRotation(Vector3.down));
             light.type = LightType.Spot;
-            light.spotAngle = LampAngle;
-            light.innerSpotAngle = BrightAngle;
-            light.cookie = GetLampPicture();
+            light.spotAngle = Mathf.Min(lamp.Angle, WidestAngle);
+            light.innerSpotAngle = lamp.Angle - FadeAngle;
+            light.cookie = GetLampPicture(light.spotAngle);
             light.range = lamp.Reach;
             light.color = GetColour(lamp).gamma;
-            light.intensity = _exposure * lamp.Lumens / Mathf.PI;
+            light.intensity = _exposure * lamp.StraightDown;
             light.shadows = LightShadows.Soft;
         }
 
@@ -144,12 +145,12 @@ namespace UnityProjectAirSim.World
 
         // A flat lamp gives the most light straight down and nothing to the sides. Unity throws
         // this picture into the room, with straight down in the middle.
-        private static Texture2D GetLampPicture()
+        private static Texture2D GetLampPicture(float angle)
         {
-            if (_lampPicture != null) return _lampPicture;
+            if (LampPictures.TryGetValue(angle, out var picture) && picture != null) return picture;
             const int size = 256;  // pixels
             var pixels = new ushort[size * size];
-            var edge = Mathf.Tan(0.5f * LampAngle * Mathf.Deg2Rad);
+            var edge = Mathf.Tan(0.5f * angle * Mathf.Deg2Rad);
             for (int i = 0; i < pixels.Length; ++i)
             {
                 var pixel = new Vector2(i % size + 0.5f, i / size + 0.5f);
@@ -157,13 +158,14 @@ namespace UnityProjectAirSim.World
                 var down = 1 / Mathf.Sqrt(1 + edge * edge * place.sqrMagnitude);  // cosine
                 pixels[i] = (ushort)Mathf.RoundToInt(down * ushort.MaxValue);
             }
-            _lampPicture = new Texture2D(size, size, TextureFormat.R16, false, true)
+            picture = new Texture2D(size, size, TextureFormat.R16, false, true)
             {
                 name = "Lamp", wrapMode = TextureWrapMode.Clamp
             };
-            _lampPicture.SetPixelData(pixels, 0);
-            _lampPicture.Apply();
-            return _lampPicture;
+            picture.SetPixelData(pixels, 0);
+            picture.Apply();
+            LampPictures[angle] = picture;
+            return picture;
         }
     }
 }

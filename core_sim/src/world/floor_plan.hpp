@@ -64,6 +64,8 @@ class FloorPlan {
   void AddRooms(const PlanSizes& sizes, const PlanArea& leg, int heading,
                 WorldRandom* random);
   bool IsFree(const PlanBlock& block) const;
+  // Also without walls that are close to each other, but not the same
+  bool IsFreeForRoom(const PlanBlock& block) const;
 
   std::vector<PlanArea> areas_;
   std::vector<int> headings_;  // of the legs

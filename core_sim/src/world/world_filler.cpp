@@ -61,8 +61,7 @@ bool WorldFiller::TakePlace(const Eigen::AlignedBox2d& area, double radius,
 }
 
 Vector3d WorldFiller::GetGround(const Vector2d& place) const {
-  return Vector3d(place.x(), place.y(),
-                  world_->ground.GetDepth(place.x(), place.y()));
+  return Vector3d(place.x(), place.y(), world_->GetFloor(place.x(), place.y()));
 }
 
 Eigen::Quaterniond WorldFiller::GetSlope(const Vector2d& place, double heading,

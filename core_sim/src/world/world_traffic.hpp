@@ -19,6 +19,10 @@ namespace projectairsim {
 void AddPeople(double most, double step, const RobotPlaces& robots,
                WorldSettings* settings, GeneratedWorld* world);
 
+// Forklifts that drive by themselves
+void AddForklifts(double most, double step, const RobotPlaces& robots,
+                  WorldSettings* settings, GeneratedWorld* world);
+
 // Other drones, this high over the ground. The map has to be for that height.
 void AddOtherDrones(double most, double height, const WorldMap& map,
                     const RobotPlaces& robots, WorldSettings* settings,

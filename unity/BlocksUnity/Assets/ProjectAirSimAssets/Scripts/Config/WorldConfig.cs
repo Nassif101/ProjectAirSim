@@ -83,8 +83,14 @@ namespace UnityProjectAirSim.Config
         [JsonProperty(PropertyName = "lumens")]
         public float Lumens { get; set; }
 
+        [JsonProperty(PropertyName = "straight-down")]
+        public float StraightDown { get; set; }  // cd
+
         [JsonProperty(PropertyName = "reach")]
         public float Reach { get; set; }
+
+        [JsonProperty(PropertyName = "angle")]
+        public float Angle { get; set; }  // degrees
     }
 
     public class WorldGroundConfig

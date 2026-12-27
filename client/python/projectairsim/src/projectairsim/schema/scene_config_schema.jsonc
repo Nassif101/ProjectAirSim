@@ -461,7 +461,8 @@
                     "enum": [
                         "forest",
                         "gap",
-                        "rooms"
+                        "rooms",
+                        "warehouse"
                     ]
                 },
                 "seed": {

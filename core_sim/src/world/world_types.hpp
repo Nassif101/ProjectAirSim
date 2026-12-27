@@ -29,6 +29,10 @@ void MakeGaps(const RobotPlaces& robots, WorldSettings* settings,
 void MakeRooms(const RobotPlaces& robots, WorldSettings* settings,
                GeneratedWorld* world);
 
+// A hall with racks full of pallets
+void MakeWarehouse(const RobotPlaces& robots, WorldSettings* settings,
+                   GeneratedWorld* world);
+
 }  // namespace projectairsim
 }  // namespace microsoft
 

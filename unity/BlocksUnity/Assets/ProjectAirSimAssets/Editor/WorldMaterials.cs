@@ -35,6 +35,10 @@ namespace UnityProjectAirSim.Editor
             MakeMaterial("carpet", 0.05f, picture: "carpet", size: new Vector2(0.6f, 0.6f));
             MakeMaterial("wood_floor", 0.5f, picture: "wood_floor",
                          size: new Vector2(1.7f, 1.7f));
+            MakeMaterial("concrete", 0.35f, picture: "concrete", size: new Vector2(3.0f, 3.0f));
+            var sheet = new Vector2(2.0f, 2.0f);
+            MakeMaterial("sheet_white", 0.4f, new Color(0.88f, 0.88f, 0.86f), "metal_sheet", sheet);
+            MakeMaterial("sheet_gray", 0.4f, new Color(0.55f, 0.57f, 0.60f), "metal_sheet", sheet);
             MakeMaterial("wood", 0.4f, picture: "wood", size: new Vector2(1.8f, 1.8f));
             MakeMaterial("wood_dark", 0.4f, picture: "wood_dark", size: new Vector2(2.0f, 2.0f));
             MakeMaterial("wood_cut", 0.1f, new Color(1.0f, 0.95f, 0.8f), "wood",
@@ -64,6 +68,12 @@ namespace UnityProjectAirSim.Editor
             MakeMaterial("plastic_black", 0.55f, new Color(0.10f, 0.10f, 0.11f));
             MakeMaterial("plastic_white", 0.55f, new Color(0.85f, 0.85f, 0.85f));
             MakeMaterial("plastic_gray", 0.55f, new Color(0.35f, 0.36f, 0.38f));
+            MakeMaterial("plastic_blue", 0.55f, new Color(0.08f, 0.25f, 0.55f));
+            MakeMaterial("wrap", 0.75f, new Color(0.75f, 0.80f, 0.83f));
+            MakeMaterial("paint_blue", 0.5f, new Color(0.10f, 0.22f, 0.48f));
+            MakeMaterial("paint_orange", 0.5f, new Color(0.85f, 0.36f, 0.08f));
+            MakeMaterial("paint_yellow", 0.5f, new Color(0.92f, 0.70f, 0.08f));
+            MakeMaterial("paint_gray", 0.5f, new Color(0.55f, 0.57f, 0.60f));
             MakeMaterial("leather", 0.5f, new Color(0.30f, 0.18f, 0.10f));
             MakeMaterial("skin_light", 0.35f, new Color(0.87f, 0.68f, 0.57f));
             MakeMaterial("skin_tan", 0.35f, new Color(0.70f, 0.50f, 0.37f));

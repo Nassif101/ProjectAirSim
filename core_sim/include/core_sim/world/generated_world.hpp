@@ -83,6 +83,7 @@ struct WorldMover {
   std::vector<Eigen::Vector3d> places;
   std::vector<double> headings;  // rad, clockwise from north, without jumps
   double radius = 0.0;           // m, nothing of it is farther from its middle
+  double half_width = 0.0;       // m, less than that if it is long
 };
 
 // Heights on a square grid. Physics and pictures cut each cell into the same
@@ -106,6 +107,13 @@ struct WorldLamp {
   Eigen::Vector3f color = Eigen::Vector3f::Ones();
   float lumens = 1000.0f;
   float reach = 10.0f;  // m, it lights nothing beyond that
+  // deg, of the cone below it that gets its light. A flat lamp has 180, others
+  // have a reflector.
+  float angle = 180.0f;
+
+  // Its light in a direction, in cd. `down` is 1 straight down and 0 to the
+  // sides.
+  float GetLight(float down) const;
 };
 
 // How hard it is to fly there, for the drone of the scene. The first two are
@@ -136,6 +144,10 @@ struct GeneratedWorld {
   Eigen::Vector3d goal = Eigen::Vector3d::Zero();
   std::vector<Eigen::Vector3d> route;  // a free way from the start to the goal
   WorldMeasures measures;
+
+  // How deep somebody stands there: on the ground, and indoors on the floor,
+  // which is a bit higher than the ground outside
+  double GetFloor(double north, double east) const;
 
   // What clients get to know about it
   nlohmann::json Describe() const;

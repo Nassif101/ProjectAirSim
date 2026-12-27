@@ -18,14 +18,6 @@ namespace {
 using Eigen::Vector2d;
 using Eigen::Vector3d;
 
-// Between two heights over the floor
-void AddBoard(double south, double north, double west, double east, double low,
-              double high, const std::string& material, ModelBuilder* builder) {
-  builder->AddBox(
-      Vector3d(0.5 * (south + north), 0.5 * (west + east), -0.5 * (low + high)),
-      Vector3d(north - south, east - west, high - low), material);
-}
-
 void AddLegs(const Vector2d& size, double height, double thickness,
              const std::string& material, ModelBuilder* builder) {
   for (double north : {-1.0, 1.0}) {
@@ -33,8 +25,8 @@ void AddLegs(const Vector2d& size, double height, double thickness,
       const double x = north * (0.5 * size.x() - thickness);
       const double y = east * (0.5 * size.y() - thickness);
       const double half = 0.5 * thickness;
-      AddBoard(x - half, x + half, y - half, y + half, 0.0, height, material,
-               builder);
+      builder->AddBoard(x - half, x + half, y - half, y + half, 0.0, height,
+                        material);
     }
   }
 }
@@ -57,8 +49,8 @@ Furniture MakeTable(WorldRandom* random) {
   const Vector2d size(depth, width);
   ModelBuilder builder("Table");
   AddLegs(size, 0.71, 0.06, wood, &builder);
-  AddBoard(-0.5 * depth, 0.5 * depth, -0.5 * width, 0.5 * width, 0.71, 0.75,
-           wood, &builder);
+  builder.AddBoard(-0.5 * depth, 0.5 * depth, -0.5 * width, 0.5 * width, 0.71,
+                   0.75, wood);
   return {builder.Take(), size};
 }
 
@@ -68,11 +60,11 @@ Furniture MakeChair(WorldRandom* random) {
   const std::string seat = random->IsTrue(0.5) ? PickFabric(random) : wood;
   ModelBuilder builder("Chair");
   AddLegs({size, size}, 0.43, 0.04, wood, &builder);
-  AddBoard(-half, half, -half, half, 0.43, 0.47, seat, &builder);
-  AddBoard(-half, -half + 0.03, -half, half, 0.55, 0.92, seat, &builder);
+  builder.AddBoard(-half, half, -half, half, 0.43, 0.47, seat);
+  builder.AddBoard(-half, -half + 0.03, -half, half, 0.55, 0.92, seat);
   for (double side : {-half + 0.02, half - 0.02}) {
-    AddBoard(-half, -half + 0.03, side - 0.02, side + 0.02, 0.47, 0.55, wood,
-             &builder);
+    builder.AddBoard(-half, -half + 0.03, side - 0.02, side + 0.02, 0.47, 0.55,
+                     wood);
   }
   return {builder.Take(), {size, size}};
 }
@@ -81,17 +73,17 @@ Furniture MakeDesk(WorldRandom* random) {
   const double width = random->Get(1.2, 1.6), half = 0.5 * width;
   const std::string wood = PickWood(random);
   ModelBuilder builder("Desk");
-  AddBoard(-0.35, 0.35, -half, half, 0.72, 0.75, wood, &builder);
-  AddBoard(-0.33, 0.33, -half, -half + 0.03, 0.0, 0.72, wood, &builder);
-  AddBoard(-0.33, 0.3, half - 0.42, half, 0.05, 0.72, wood, &builder);
+  builder.AddBoard(-0.35, 0.35, -half, half, 0.72, 0.75, wood);
+  builder.AddBoard(-0.33, 0.33, -half, -half + 0.03, 0.0, 0.72, wood);
+  builder.AddBoard(-0.33, 0.3, half - 0.42, half, 0.05, 0.72, wood);
   // A screen, a keyboard and a stack of paper
-  AddBoard(-0.2, -0.17, -0.3, 0.3, 0.87, 1.22, "plastic_black", &builder);
-  AddBoard(-0.22, -0.18, -0.03, 0.03, 0.75, 0.95, "plastic_black", &builder);
-  AddBoard(-0.27, -0.09, -0.12, 0.12, 0.75, 0.765, "plastic_black", &builder);
-  AddBoard(0.05, 0.19, -0.22, 0.22, 0.75, 0.77, "plastic_black", &builder);
+  builder.AddBoard(-0.2, -0.17, -0.3, 0.3, 0.87, 1.22, "plastic_black");
+  builder.AddBoard(-0.22, -0.18, -0.03, 0.03, 0.75, 0.95, "plastic_black");
+  builder.AddBoard(-0.27, -0.09, -0.12, 0.12, 0.75, 0.765, "plastic_black");
+  builder.AddBoard(0.05, 0.19, -0.22, 0.22, 0.75, 0.77, "plastic_black");
   const double paper = random->Get(0.02, 0.12);
-  AddBoard(-0.1, 0.2, half - 0.35, half - 0.14, 0.75, 0.75 + paper, "paper",
-           &builder);
+  builder.AddBoard(-0.1, 0.2, half - 0.35, half - 0.14, 0.75, 0.75 + paper,
+                   "paper");
   return {builder.Take(), {0.7, width}};
 }
 
@@ -101,15 +93,16 @@ Furniture MakeShelf(WorldRandom* random) {
   const std::string wood = PickWood(random);
   constexpr double kBoard = 0.025;  // m thick
   ModelBuilder builder("Shelf");
-  AddBoard(-0.16, 0.16, -half, -half + kBoard, 0.0, height, wood, &builder);
-  AddBoard(-0.16, 0.16, half - kBoard, half, 0.0, height, wood, &builder);
-  AddBoard(-0.16, -0.15, -half, half, 0.0, height, wood, &builder);
+  builder.AddBoard(-0.16, 0.16, -half, -half + kBoard, 0.0, height, wood);
+  builder.AddBoard(-0.16, 0.16, half - kBoard, half, 0.0, height, wood);
+  builder.AddBoard(-0.16, -0.15, -half + kBoard, half - kBoard, 0.0, height,
+                   wood);
   const int boards = static_cast<int>(height / 0.36);
   const double between = (height - kBoard) / boards;
   for (int i = 0; i <= boards; ++i) {
     const double low = i * between;
-    AddBoard(-0.15, 0.16, -half + kBoard, half - kBoard, low, low + kBoard,
-             wood, &builder);
+    builder.AddBoard(-0.15, 0.16, -half + kBoard, half - kBoard, low,
+                     low + kBoard, wood);
     if (i == boards) break;
     // Books, with some space left. One solid is enough for all of them.
     const double start = -half + kBoard + 0.01;
@@ -140,12 +133,12 @@ Furniture MakeSofa(WorldRandom* random) {
   const double width = random->Get(1.6, 2.2), half = 0.5 * width;
   const std::string fabric = PickFabric(random);
   ModelBuilder builder("Sofa");
-  AddBoard(-0.45, 0.45, -half, half, 0.06, 0.28, fabric, &builder);
-  AddBoard(-0.45, -0.22, -half, half, 0.28, 0.82, fabric, &builder);
-  AddBoard(-0.22, 0.45, -half, -half + 0.18, 0.28, 0.6, fabric, &builder);
-  AddBoard(-0.22, 0.45, half - 0.18, half, 0.28, 0.6, fabric, &builder);
-  AddBoard(-0.22, 0.44, -half + 0.19, -0.005, 0.28, 0.44, fabric, &builder);
-  AddBoard(-0.22, 0.44, 0.005, half - 0.19, 0.28, 0.44, fabric, &builder);
+  builder.AddBoard(-0.45, 0.45, -half, half, 0.06, 0.28, fabric);
+  builder.AddBoard(-0.45, -0.22, -half, half, 0.28, 0.82, fabric);
+  builder.AddBoard(-0.22, 0.45, -half, -half + 0.18, 0.28, 0.6, fabric);
+  builder.AddBoard(-0.22, 0.45, half - 0.18, half, 0.28, 0.6, fabric);
+  builder.AddBoard(-0.22, 0.44, -half + 0.19, -0.005, 0.28, 0.44, fabric);
+  builder.AddBoard(-0.22, 0.44, 0.005, half - 0.19, 0.28, 0.44, fabric);
   AddLegs({0.86, width - 0.04}, 0.06, 0.05, "wood_dark", &builder);
   return {builder.Take(), {0.9, width}};
 }
@@ -156,15 +149,15 @@ Furniture MakeCabinet(WorldRandom* random) {
   const bool is_white = random->IsTrue(0.5);
   const std::string board = is_white ? "plastic_white" : PickWood(random);
   ModelBuilder builder("Cabinet");
-  AddBoard(-0.225, 0.2, -half, half, 0.0, height, board, &builder);
+  builder.AddBoard(-0.225, 0.2, -half, half, 0.0, height, board);
   for (double side : {-1.0, 1.0}) {  // its doors
     const double middle = 0.5 * side * half;
     const double wide = 0.5 * half - 0.006;
-    AddBoard(0.2, 0.22, middle - wide, middle + wide, 0.05, height - 0.01,
-             board, &builder);
+    builder.AddBoard(0.2, 0.22, middle - wide, middle + wide, 0.05,
+                     height - 0.01, board);
     const double handle = side * 0.05;
-    AddBoard(0.22, 0.235, handle - 0.008, handle + 0.008, 0.5 * height - 0.08,
-             0.5 * height + 0.08, "metal", &builder);
+    builder.AddBoard(0.22, 0.235, handle - 0.008, handle + 0.008,
+                     0.5 * height - 0.08, 0.5 * height + 0.08, "metal");
   }
   return {builder.Take(), {0.46, width}};
 }
@@ -204,8 +197,9 @@ Furniture MakeBoxes(WorldRandom* random) {
     builder.SetPlace(
         Eigen::Affine3d(Eigen::AngleAxisd(turn, Vector3d::UnitZ())));
     const double part = low > 0.0 ? 0.85 : 1.0;
-    AddBoard(-0.5 * part * depth, 0.5 * part * depth, -0.5 * part * width,
-             0.5 * part * width, low, high, "cardboard", &builder);
+    builder.AddBoard(-0.5 * part * depth, 0.5 * part * depth,
+                     -0.5 * part * width, 0.5 * part * width, low, high,
+                     "cardboard");
     low = high;
   }
   return {builder.Take(), {depth, width}};
@@ -219,12 +213,17 @@ Furniture MakeBin(WorldRandom* random) {
   return {builder.Take(), {2.0 * radius, 2.0 * radius}};
 }
 
-WorldModel MakeCeilingLamp() {
+WorldModel MakeCeilingLamp(double wire) {
   ModelBuilder builder("Lamp");
   builder.AddBox(Vector3d(0.0, 0.0, 0.02), Vector3d(0.62, 0.62, 0.04),
                  "plastic_white");
   builder.AddThinBox(Vector3d(0.0, 0.0, 0.042), Vector3d(0.56, 0.56, 0.006),
                      "lamp");
+  for (double side : {-0.25, 0.25}) {
+    if (wire == 0.0) break;
+    builder.AddBox(Vector3d(0.0, side, -0.5 * wire),
+                   Vector3d(0.012, 0.012, wire), "metal");
+  }
   return builder.Take();
 }
 

@@ -318,7 +318,9 @@ nlohmann::json ToJson(const projectairsim::GeneratedWorld& world) {
     json["lamps"].push_back({{"place", ToJson(lamp.place)},
                              {"color", ToJson(lamp.color)},
                              {"lumens", lamp.lumens},
-                             {"reach", lamp.reach}});
+                             {"straight-down", lamp.GetLight(1.0f)},
+                             {"reach", lamp.reach},
+                             {"angle", lamp.angle}});
   }
   json["ground"] = {{"place", ToJson(world.ground.place)},
                     {"step", world.ground.step},

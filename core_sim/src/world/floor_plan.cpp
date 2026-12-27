@@ -48,11 +48,50 @@ bool DoOverlap(const PlanBlock& a, const PlanBlock& b) {
          (b.min().array() < a.max().array()).all();
 }
 
+// The sizes of a room in the order in which they are tried: first the wanted
+// one, then larger ones, with which it may get to another wall close by, and
+// then smaller ones
+std::vector<int> GetSizes(int wanted, int lowest, int highest) {
+  std::vector<int> sizes;
+  for (int size = std::min(wanted, highest); size <= highest; ++size)
+    sizes.push_back(size);
+  for (int size = std::min(wanted, highest) - 1; size >= lowest; --size)
+    sizes.push_back(size);
+  return sizes;
+}
+
+// Two rooms are at least so far apart, if they have no wall together
+constexpr double kNarrowest = 1.0;  // m
+
 }  // namespace
 
 bool FloorPlan::IsFree(const PlanBlock& block) const {
   return std::none_of(areas_.begin(), areas_.end(), [&](const PlanArea& area) {
     return DoOverlap(area.block, block);
+  });
+}
+
+bool FloorPlan::IsFreeForRoom(const PlanBlock& block) const {
+  const int narrowest = ToUnits(kNarrowest), next = ToUnits(0.3);
+  return std::none_of(areas_.begin(), areas_.end(), [&](const PlanArea& area) {
+    const PlanBlock& other = area.block;
+    const int distance = std::max((other.min() - block.max()).maxCoeff(),
+                                  (block.min() - other.max()).maxCoeff());
+    if (distance != 0) return distance < narrowest;
+    // Where they meet, their other walls either go on in one line or are
+    // clearly beside each other
+    for (int a = 0; a < 4; ++a) {
+      for (int b = 0; b < 4; ++b) {
+        const auto type = [](int i) {
+          return static_cast<PlanBlock::CornerType>(i);
+        };
+        const int apart = (block.corner(type(a)) - other.corner(type(b)))
+                              .cwiseAbs()
+                              .maxCoeff();
+        if (apart != 0 && apart < next) return true;
+      }
+    }
+    return false;
   });
 }
 
@@ -100,7 +139,7 @@ bool FloorPlan::AddLeg(const PlanSizes& sizes, const Vector2i& start,
       const int size = Pick(4.0, 5.0, random);
       const PlanBlock room =
           MakeBlock(start + length * along, heading, size, size);
-      if (IsFree(room)) {
+      if (IsFreeForRoom(room)) {
         areas_.push_back({2, room});
         return true;
       }
@@ -128,7 +167,7 @@ bool FloorPlan::AddLeg(const PlanSizes& sizes, const Vector2i& start,
 
 void FloorPlan::AddRooms(const PlanSizes& sizes, const PlanArea& leg,
                          int heading, WorldRandom* random) {
-  const int least_depth = ToUnits(2.4), less = ToUnits(0.4);
+  const int least_depth = ToUnits(2.4), more = ToUnits(kNarrowest);
   const int least_width =
       std::max(least_depth,
                static_cast<int>(std::ceil(sizes.wall_for_door / kPlanUnit)));
@@ -148,20 +187,24 @@ void FloorPlan::AddRooms(const PlanSizes& sizes, const PlanArea& leg,
       const int wanted_width =
           std::max(least_width, Pick(sizes.room_low, sizes.room_high, random));
       const int wanted_depth = Pick(sizes.room_low, sizes.room_high, random);
+      const std::vector<int> depths =
+          GetSizes(wanted_depth, least_depth, wanted_depth + more);
       bool is_done = false;
-      for (int width = std::min(wanted_width, length - place);
-           width >= least_width && !is_done; width -= less) {
-        for (int depth = wanted_depth; depth >= least_depth; depth -= less) {
+      for (int width :
+           GetSizes(wanted_width, least_width,
+                    std::min(wanted_width + more, length - place))) {
+        for (int depth : depths) {
           PlanBlock room(first + place * along);
           room.extend(Vector2i(first + (place + width) * along + depth * out));
-          if (!IsFree(room)) continue;
+          if (!IsFreeForRoom(room)) continue;
           areas_.push_back({++rooms_, room});
           place += width;
           is_done = true;
           break;
         }
+        if (is_done) break;
       }
-      if (!is_done) place += less;
+      if (!is_done) place += ToUnits(0.4);
     }
   }
 }

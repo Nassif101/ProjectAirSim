@@ -28,8 +28,9 @@ Furniture MakePlant(WorldRandom* random);
 Furniture MakeBoxes(WorldRandom* random);  // of cardboard
 Furniture MakeBin(WorldRandom* random);
 
-// A flat one that hangs under the ceiling
-WorldModel MakeCeilingLamp();
+// A flat one. It is below the origin, and hangs on wires of this length in m
+// or is fixed to the ceiling.
+WorldModel MakeCeilingLamp(double wire = 0.0);
 
 }  // namespace projectairsim
 }  // namespace microsoft

@@ -18,6 +18,16 @@ const Eigen::Vector3d kNorth(1.0, 0.0, 0.0);
 const Eigen::Vector3d kEast(0.0, 1.0, 0.0);
 const Eigen::Vector3d kUpwards(0.0, 0.0, -1.0);
 
+// The sides of a box, to be added up
+enum BoxSide {
+  kLowerSide = 1,
+  kUpperSide = 2,
+  kSouthSide = 4,
+  kNorthSide = 8,
+  kEastSide = 16,
+  kWestSide = 32
+};
+
 // Horizontally in this direction, in rad clockwise from north
 Eigen::Vector3d GetHeading(double angle);
 
@@ -52,9 +62,13 @@ class ModelBuilder {
   void AddBox(const Eigen::Vector3d& center, const Eigen::Vector3d& size,
               const std::string& material);
 
-  // One that can only be seen
+  // The same between two heights over the ground
+  void AddBoard(double south, double north, double west, double east,
+                double low, double high, const std::string& material);
+
+  // One that can only be seen, without the sides that something else hides
   void AddThinBox(const Eigen::Vector3d& center, const Eigen::Vector3d& size,
-                  const std::string& material);
+                  const std::string& material, int hidden_sides = 0);
 
   // A flat outline without dents that is pulled along a way. Both can be seen
   // and stop vehicles.

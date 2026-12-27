@@ -1,0 +1,40 @@
+// A warehouse with high racks and forklifts. The simulator makes it itself.
+{
+  "id": "SceneWarehouse",
+  // The same type, seed and difficulty always give the same world.
+  // To choose more, add for example "aisle-width" (m), "clutter" (0 to 1),
+  // "length" (m), "width" (m), "people" or "forklifts" to "world".
+  "world": {
+    "type": "warehouse",
+    "seed": 1,
+    "difficulty": 0.5
+  },
+  "actors": [
+    {
+      "type": "robot",
+      "name": "Drone1",
+      "origin": {
+        "xyz": "0.0 0.0 -0.3",
+        "rpy-deg": "0 0 0"
+      },
+      "robot-config": "robot_quadrotor_fastphysics.jsonc"
+    }
+  ],
+  "clock": {
+    "type": "steppable",
+    "step-ns": 3000000,
+    "real-time-update-rate": 3000000,
+    "pause-on-start": false
+  },
+  "home-geo-point": {
+    "latitude": 47.641468,
+    "longitude": -122.140165,
+    "altitude": 122.0
+  },
+  "segmentation": {
+    "initialize-ids": true,
+    "ignore-existing": false,
+    "use-owner-name": true
+  },
+  "scene-type": "UnrealNative"
+}

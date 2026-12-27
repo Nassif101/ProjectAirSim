@@ -35,6 +35,8 @@ add_library(
     world/moving_models.cpp
     world/nature_models.cpp
     world/rooms_world.cpp
+    world/warehouse_models.cpp
+    world/warehouse_world.cpp
     world/world_filler.cpp
     world/world_generator.cpp
     world/world_ground.cpp

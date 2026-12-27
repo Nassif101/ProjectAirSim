@@ -36,9 +36,13 @@ bool IsSoft(const std::string& material) {
   return soft.count(material) > 0;
 }
 
-double GetDistance(const Vector3d& place, const WorldModel& model) {
-  double distance = 1e9;
+double GetDistance(const Vector3d& place, const WorldModel& model,
+                   double farthest = 1e9) {
+  double distance = farthest;
   for (const auto& solid : model.solids) {
+    AlignedBox3d box;
+    for (const Vector3d& point : solid.points) box.extend(point);
+    if (box.exteriorDistance(place) - solid.radius >= distance) continue;
     projectairsim::Separation separation;
     if (!projectairsim::FindSeparation(
             projectairsim::MakeConvexShape({place}),
@@ -56,8 +60,8 @@ double GetDistance(const Vector3d& place, const GeneratedWorld& world) {
   for (const WorldThing& thing : world.things) {
     const Vector3d there =
         thing.turn.conjugate() * (place - thing.place) / thing.size;
-    const double here = GetDistance(there, world.models[thing.model]);
-    distance = std::min(distance, thing.size * here);
+    distance = thing.size * GetDistance(there, world.models[thing.model],
+                                        distance / thing.size);
   }
   return distance;
 }
@@ -122,9 +126,18 @@ TEST_P(ObstaclesOfWorld, AreWhereSomethingIsToBeSeen) {
   for (size_t i = 0; i < world.models.size(); ++i) {
     for (const WorldMesh& mesh : world.models[i].looks[0]) {
       if (IsSoft(mesh.material)) continue;
-      for (const auto& point : mesh.points) {
-        if (GetDistance(point.cast<double>(), world.models[i]) > kAccuracy)
-          far_away[i].push_back(point.cast<double>());
+      std::vector<Vector3d> points;
+      for (const auto& point : mesh.points)
+        points.push_back(point.cast<double>());
+      for (size_t k = 0; k < mesh.triangles.size(); k += 3) {
+        Vector3d middle = Vector3d::Zero();
+        for (size_t j = k; j < k + 3; ++j)
+          middle += mesh.points[mesh.triangles[j]].cast<double>() / 3.0;
+        points.push_back(middle);
+      }
+      for (const Vector3d& point : points) {
+        if (GetDistance(point, world.models[i]) > kAccuracy)
+          far_away[i].push_back(point);
       }
     }
   }

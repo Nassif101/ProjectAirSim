@@ -11,6 +11,10 @@
 namespace microsoft {
 namespace projectairsim {
 
+// m, from a place to the straight line between two others
+double GetDistanceToLine(const Eigen::Vector2d& a, const Eigen::Vector2d& b,
+                         const Eigen::Vector2d& place);
+
 // A map from above of what is in the way of somebody who flies at the same
 // height over the ground all the time. It knows only what stays where it is.
 class WorldMap {

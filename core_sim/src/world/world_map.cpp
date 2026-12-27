@@ -50,17 +50,17 @@ std::vector<Vector2d> FindHull(std::vector<Vector2d> points) {
   return hull;
 }
 
-double GetDistanceToEdge(const Vector2d& a, const Vector2d& b,
-                         const Vector2d& place) {
-  const Vector2d edge = b - a;
-  const double length = edge.squaredNorm();
-  const double part =
-      length > 0.0 ? std::min(1.0, std::max(0.0, edge.dot(place - a) / length))
-                   : 0.0;
-  return (a + part * edge - place).norm();
-}
-
 }  // namespace
+
+double GetDistanceToLine(const Vector2d& a, const Vector2d& b,
+                         const Vector2d& place) {
+  const Vector2d line = b - a;
+  const double length = line.squaredNorm();
+  const double part =
+      length > 0.0 ? std::min(1.0, std::max(0.0, line.dot(place - a) / length))
+                   : 0.0;
+  return (a + part * line - place).norm();
+}
 
 WorldMap::WorldMap(const GeneratedWorld& world, double lowest, double highest,
                    double step, double farthest)
@@ -81,7 +81,7 @@ WorldMap::WorldMap(const GeneratedWorld& world, double lowest, double highest,
         middle += points.back() / static_cast<double>(solid.points.size());
       }
       // Down is positive
-      const double ground = world.ground.GetDepth(middle.x(), middle.y());
+      const double ground = world.GetFloor(middle.x(), middle.y());
       const double top = ground - highest - radius;
       const double bottom = ground - lowest + radius;
 
@@ -137,7 +137,7 @@ double WorldMap::GetDistance(const Outline& outline, const Vector2d& place) {
   for (size_t i = 0; i < corners.size(); ++i) {
     const Vector2d& a = corners[i];
     const Vector2d& b = corners[(i + 1) % corners.size()];
-    distance = std::min(distance, GetDistanceToEdge(a, b, place));
+    distance = std::min(distance, GetDistanceToLine(a, b, place));
     if (Cross(b - a, place - a) < 0.0) is_inside = false;
   }
   return is_inside ? 0.0 : std::max(0.0, distance - outline.radius);

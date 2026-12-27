@@ -247,8 +247,9 @@ class World(object):
         """Tells about the world that the simulator has made for this scene
 
         It has all settings, a start, a goal and a free route between them, how hard
-        it is to fly there ("measures"), and all things with their places. All places
-        are in m (north, east, down).
+        it is to fly there ("measures"), all things with their places, and people,
+        vehicles and other drones with the space that they never leave ("movers"). All
+        places are in m (north, east, down).
 
         Returns:
             Dict: all of that, or None if the scene config has no "world"

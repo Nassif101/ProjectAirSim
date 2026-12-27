@@ -61,6 +61,24 @@ std::vector<Eigen::Isometry3d> GetPartPlaces(const WorldModel& model,
   return places;
 }
 
+float WorldLamp::GetLight(float down) const {
+  if (down <= 0.0f) return 0.0f;
+  constexpr float kPi = static_cast<float>(M_PI);
+  if (angle >= 180.0f) return lumens / kPi * down;
+  // It fades out over the last 15 degrees like a spot light in Unity
+  const float outer = std::cos(0.5f * angle * kPi / 180.0f);
+  const float inner = std::cos((0.5f * angle - 15.0f) * kPi / 180.0f);
+  const float fade = inner - outer;
+  const float all = kPi * (1.0f - inner * inner) +
+                    2.0f * kPi * fade * (outer / 3.0f + fade / 4.0f);
+  const float part = std::min(1.0f, std::max(0.0f, (down - outer) / fade));
+  return lumens / all * down * part * part;
+}
+
+double GeneratedWorld::GetFloor(double north, double east) const {
+  return is_indoors ? 0.0 : ground.GetDepth(north, east);
+}
+
 json GeneratedWorld::Describe() const {
   json description;
   description["type"] = type;
@@ -89,13 +107,21 @@ json GeneratedWorld::Describe() const {
 
   description["things"] = json::array();
   for (const WorldThing& thing : things) {
+    const WorldModel& model = models[thing.model];
     Eigen::AlignedBox3d box;
-    for (const WorldSolid& solid : models[thing.model].solids) {
+    for (const WorldSolid& solid : model.solids) {
       const Vector3d more = Vector3d::Constant(thing.size * solid.radius);
       for (const Vector3d& point : solid.points) {
         const Vector3d place = thing.place + thing.turn * (thing.size * point);
         box.extend(place - more).extend(place + more);
       }
+    }
+    // Nobody hits a line on the floor, but it can be seen
+    if (model.solids.empty()) {
+      for (const WorldMesh& mesh : model.looks[0])
+        for (const Eigen::Vector3f& point : mesh.points)
+          box.extend(thing.place +
+                     thing.turn * (thing.size * point.cast<double>()));
     }
     description["things"].push_back({{"name", thing.name},
                                      {"position", ToJson(thing.place)},

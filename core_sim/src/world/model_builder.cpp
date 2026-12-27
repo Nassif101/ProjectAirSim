@@ -160,15 +160,25 @@ void ModelBuilder::AddSide(const std::vector<Vector3d>& corners,
                picture_places, triangles, material);
 }
 
+void ModelBuilder::AddBoard(double south, double north, double west,
+                            double east, double low, double high,
+                            const std::string& material) {
+  AddBox({0.5 * (south + north), 0.5 * (west + east), -0.5 * (low + high)},
+         {north - south, east - west, high - low}, material);
+}
+
 void ModelBuilder::AddThinBox(const Vector3d& center, const Vector3d& size,
-                              const std::string& material) {
+                              const std::string& material, int hidden_sides) {
   const auto c = GetCorners(center, size);
-  AddSide({c[3], c[2], c[1], c[0]}, material);  // bottom
-  AddSide({c[5], c[6], c[7], c[4]}, material);  // top
-  AddSide({c[1], c[5], c[4], c[0]}, material);  // south
-  AddSide({c[3], c[7], c[6], c[2]}, material);  // north
-  AddSide({c[2], c[6], c[5], c[1]}, material);  // east
-  AddSide({c[0], c[4], c[7], c[3]}, material);  // west
+  const auto add = [&](BoxSide side, const std::vector<Vector3d>& corners) {
+    if ((hidden_sides & side) == 0) AddSide(corners, material);
+  };
+  add(kLowerSide, {c[3], c[2], c[1], c[0]});
+  add(kUpperSide, {c[5], c[6], c[7], c[4]});
+  add(kSouthSide, {c[1], c[5], c[4], c[0]});
+  add(kNorthSide, {c[3], c[7], c[6], c[2]});
+  add(kEastSide, {c[2], c[6], c[5], c[1]});
+  add(kWestSide, {c[0], c[4], c[7], c[3]});
 }
 
 void ModelBuilder::AddBox(const Vector3d& center, const Vector3d& size,

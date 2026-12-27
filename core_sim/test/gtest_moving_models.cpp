@@ -14,6 +14,7 @@
 #include "gtest/gtest.h"
 #include "world/model_builder.hpp"
 #include "world/moving_models.hpp"
+#include "world/warehouse_models.hpp"
 #include "world/world_random.hpp"
 
 namespace projectairsim = microsoft::projectairsim;
@@ -295,4 +296,47 @@ TEST(MovingModels, HaveDronesWithRotors) {
   for (const WorldSolid& solid : drone.solids)
     for (const Vector3d& point : solid.points)
       EXPECT_LE(point.head<2>().norm() + solid.radius, 0.35);
+}
+
+TEST(MovingModels, HaveForkliftsOnFourWheels) {
+  for (int seed = 0; seed < 8; ++seed) {
+    WorldRandom random(seed, "forklift");
+    const WorldModel forklift = projectairsim::MakeForklift(&random);
+    EXPECT_EQ(forklift.name, "Forklift");
+
+    // Others count on these sizes when they keep out of its way
+    const AlignedBox3d box = GetBox(forklift, 0.0);
+    const Vector3d half(0.5 * projectairsim::kForkliftLength,
+                        0.5 * projectairsim::kForkliftWidth, 0.0);
+    const AlignedBox3d room(
+        -half - projectairsim::kForkliftHeight * Vector3d::UnitZ(), half);
+    const Vector3d edge(0.005, 0.005, 1e-6);
+    const AlignedBox3d allowed(room.min() - edge, room.max() + edge);
+    EXPECT_TRUE(allowed.contains(box)) << box.min() << "\n" << box.max();
+    EXPECT_GT(box.volume(), 0.9 * room.volume());
+    AlignedBox3d solid;
+    for (const WorldSolid& part : forklift.solids)
+      for (const Vector3d& point : part.points) solid.extend(point);
+    EXPECT_LT((solid.min() - box.min()).cwiseAbs().maxCoeff(), 0.1);
+    EXPECT_LT((solid.max() - box.max()).cwiseAbs().maxCoeff(), 0.1);
+
+    // Where a wheel touches the ground, it goes back as fast as the forklift
+    // goes ahead
+    ASSERT_EQ(forklift.parts.size(), 4u);
+    const double way = 0.001;
+    const auto places = GetPartPlaces(forklift, way, 0.0);
+    for (size_t i = 0; i < 4; ++i) {
+      const WorldPart& wheel = forklift.parts[i];
+      const Vector3d foot(wheel.pivot.x(), wheel.pivot.y(), 0.0);
+      EXPECT_NEAR((places[i] * foot - foot).x(), -way, 0.01 * way);
+      AlignedBox3d around;
+      for (const WorldMesh& mesh : wheel.look) {
+        ExpectGoodMesh(mesh);
+        for (const auto& point : mesh.points)
+          around.extend(point.cast<double>());
+      }
+      EXPECT_NEAR(around.max().z(), 0.0, 1e-6) << "It stands on the ground";
+      EXPECT_NEAR(around.center().z(), wheel.pivot.z(), 1e-3);
+    }
+  }
 }

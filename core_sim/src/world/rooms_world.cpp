@@ -88,7 +88,8 @@ double GetMoreBricksAtEnd(const PlanWall& plan,
   const bool is_before = plan.before == kOutdoors;
   const int outside = is_before ? next.first : next.second;
   const int inside = is_before ? next.second : next.first;
-  if (outside != kOutdoors) return -kHalf;
+  // In a corner that is open to the outdoors, there are bricks on both walls
+  if (outside != kOutdoors) return plan.goes_north ? -kHalf - kBricks : -kHalf;
   if (inside != kOutdoors) return 0.0;
   return plan.goes_north ? kHalf + kBricks : kHalf;
 }
@@ -134,10 +135,12 @@ WorldModel MakeWall(const Wall& wall) {
              "brick", false, &builder);
   }
 
-  // Frames around the openings, on both sides
+  // Frames around the openings, where no bricks are
   constexpr double kWide = 0.07, kThick = 0.014;  // m
   for (const Opening& opening : wall.openings) {
     for (double side : {-1.0, 1.0}) {
+      if ((side < 0.0 ? wall.plan.before : wall.plan.after) == kOutdoors)
+        continue;
       const auto add = [&](double from, double to, double low, double high) {
         const Vector2d a = wall.GetPlace(from, side * kHalf);
         const Vector2d b = wall.GetPlace(to, side * (kHalf + kThick));
@@ -170,17 +173,17 @@ WorldModel MakeWindow(const Wall& wall, const Opening& opening) {
   };
   constexpr double kBar = 0.05;  // m
   const double middle = 0.5 * (opening.from + opening.to);
-  add(opening.from, opening.to, opening.low, opening.high, 0.012, "glass");
-  add(opening.from, opening.from + kBar, opening.low, opening.high, 0.06,
-      "wood_white");
-  add(opening.to - kBar, opening.to, opening.low, opening.high, 0.06,
-      "wood_white");
-  add(middle - 0.5 * kBar, middle + 0.5 * kBar, opening.low, opening.high, 0.06,
-      "wood_white");
+  constexpr double kIn = 0.5 * kBar;  // m, how far the glass is in the bars
+  add(opening.from + kIn, opening.to - kIn, opening.low + kIn,
+      opening.high - kIn, 0.012, "glass");
   add(opening.from, opening.to, opening.low, opening.low + kBar, 0.06,
       "wood_white");
   add(opening.from, opening.to, opening.high - kBar, opening.high, 0.06,
       "wood_white");
+  for (double start : {opening.from, middle - 0.5 * kBar, opening.to - kBar}) {
+    add(start, start + kBar, opening.low + kBar, opening.high - kBar, 0.06,
+        "wood_white");
+  }
   return builder.Take();
 }
 

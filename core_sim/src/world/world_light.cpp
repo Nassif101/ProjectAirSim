@@ -25,6 +25,8 @@ using Eigen::Vector3f;
 using Eigen::Vector4f;
 
 constexpr int kRays = 192;  // from each point
+constexpr int kFewestRays = 64;       // where there are very many points,
+constexpr int kAllRays = 10'000'000;  // so that it does not take too long
 constexpr int kBounces = 16;
 constexpr float kFar = 1e4f;    // m
 constexpr float kAway = 0.01f;  // m, from a surface to where its rays start
@@ -51,7 +53,16 @@ Vector3f GetReflectance(const std::string& material) {
       {"plastic_black", {0.01f, 0.01f, 0.01f}},
       {"plastic_white", {0.69f, 0.69f, 0.69f}},
       {"cardboard", {0.39f, 0.21f, 0.09f}},
-      {"paper", {0.79f, 0.77f, 0.69f}}};
+      {"paper", {0.79f, 0.77f, 0.69f}},
+      {"concrete", {0.25f, 0.25f, 0.24f}},
+      {"sheet_white", {0.61f, 0.61f, 0.58f}},
+      {"sheet_gray", {0.21f, 0.23f, 0.26f}},
+      {"plastic_blue", {0.01f, 0.05f, 0.26f}},
+      {"wrap", {0.52f, 0.60f, 0.66f}},
+      {"paint_blue", {0.01f, 0.04f, 0.20f}},
+      {"paint_orange", {0.69f, 0.11f, 0.01f}},
+      {"paint_yellow", {0.83f, 0.45f, 0.01f}},
+      {"paint_gray", {0.26f, 0.29f, 0.32f}}};
   const auto found = reflectances.find(material);
   return found != reflectances.end() ? found->second
                                      : Vector3f::Constant(0.25f).eval();
@@ -302,10 +313,10 @@ float GetSpread(uint32_t i) {
 // Directions around the z axis. More of them go where light has more effect on
 // a surface. All points use the same ones, so that they do not differ by
 // chance.
-std::vector<Vector3f> GetDirections() {
+std::vector<Vector3f> GetDirections(int count) {
   std::vector<Vector3f> directions;
-  for (int i = 0; i < kRays; ++i) {
-    const float part = (i + 0.5f) / kRays, radius = std::sqrt(part);
+  for (int i = 0; i < count; ++i) {
+    const float part = (i + 0.5f) / count, radius = std::sqrt(part);
     const float angle = static_cast<float>(2.0 * M_PI) * GetSpread(i);
     directions.emplace_back(radius * std::cos(angle), radius * std::sin(angle),
                             std::sqrt(1.0f - part));
@@ -479,8 +490,11 @@ class WorldLight::Impl {
   // walls are often inside of other walls. They get what one sees from a bit
   // farther inwards.
   void FindSurroundings() {
-    const auto directions = GetDirections();
-    seen_.assign(spots_.size() * kRays, kNothing);
+    rays_ = std::min(
+        kRays, std::max(kFewestRays,
+                        static_cast<int>(kAllRays / (1 + spots_.size()))));
+    const auto directions = GetDirections(rays_);
+    seen_.assign(spots_.size() * rays_, kNothing);
     ForAll(static_cast<int>(spots_.size()), [&](int i) {
       Spot& spot = spots_[i];
       for (float inwards : {0.04f, 0.12f, 0.2f}) {  // m
@@ -492,7 +506,7 @@ class WorldLight::Impl {
                       std::min(inwards / length, 0.7f) * point.inwards;
           spot.is_free = !IsInside(spot);
           if (spot.is_free) {
-            LookAround(spot, directions, &seen_[i * size_t{kRays}]);
+            LookAround(spot, directions, &seen_[i * rays_]);
             return;
           }
         }
@@ -517,7 +531,7 @@ class WorldLight::Impl {
                   int* seen) const {
     const Eigen::Quaternionf turn =
         Eigen::Quaternionf::FromTwoVectors(Vector3f::UnitZ(), spot.normal);
-    for (int ray = 0; ray < kRays; ++ray) {
+    for (size_t ray = 0; ray < directions.size(); ++ray) {
       const Vector3f direction = turn * directions[ray];
       seen[ray] = tree_->Find(spot.from, direction, kFar);
       // Nothing comes from the back of a surface
@@ -542,20 +556,19 @@ class WorldLight::Impl {
         if (tree_->Find(spot.from, way / distance, distance - kAway) >= 0)
           continue;
         const float left = 1.0f - std::pow(distance / lamp.reach, 4.0f);
-        spot.of_lamps += lamp.lumens / static_cast<float>(M_PI) * down *
-                         facing / (distance * distance) * left * left *
-                         lamp.color;
+        spot.of_lamps += lamp.GetLight(down) * facing / (distance * distance) *
+                         left * left * lamp.color;
       }
     });
   }
 
   Vector3f Collect(int i) const {
     Vector3f sum = Vector3f::Zero();
-    for (int ray = 0; ray < kRays; ++ray) {
-      const int seen = seen_[i * size_t{kRays} + ray];
+    for (size_t ray = 0; ray < rays_; ++ray) {
+      const int seen = seen_[i * rays_ + ray];
       if (seen != kNothing) sum += thrown_back_[seen];
     }
-    return sum / static_cast<float>(kRays);
+    return sum / static_cast<float>(rays_);
   }
 
   void UpdateThrownBack() {
@@ -607,9 +620,11 @@ class WorldLight::Impl {
   }
 
   void FindBrightness() {
+    constexpr float kHighest = 2.0f;  // m, it is brighter close to the lamps
     std::vector<float> lit;
     for (const Spot& spot : spots_) {
-      if (spot.is_free && spot.normal.z() < -0.9f && !spot.of_lamps.isZero())
+      if (spot.is_free && spot.normal.z() < -0.9f &&
+          spot.from.z() > -kHighest && !spot.of_lamps.isZero())
         lit.push_back((spot.of_lamps + spot.light).mean());
     }
     if (lit.empty()) return;
@@ -627,7 +642,8 @@ class WorldLight::Impl {
   std::vector<int> first_points_;  // of each thing, and the end
   std::vector<Vector3f> materials_;
   std::unique_ptr<TriangleTree> tree_;
-  std::vector<int> seen_;              // kRays for each spot
+  size_t rays_ = kRays;                // from each spot
+  std::vector<int> seen_;              // what they get to
   std::vector<Vector3f> thrown_back_;  // by each triangle
   float brightness_ = 0.0f;
 };

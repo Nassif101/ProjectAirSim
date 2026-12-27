@@ -8,6 +8,7 @@
 #include <iterator>
 #include <utility>
 
+#include "model_builder.hpp"
 #include "world_random.hpp"
 
 namespace microsoft {
@@ -91,25 +92,44 @@ Vector2d PickPlace(const std::vector<Vector3d>& route, WorldRandom* random) {
   return route.back().head<2>();
 }
 
+// How much room somebody needs on the way, and to turn around. What is long
+// swings out in every bend.
+double GetRoomToPass(const Traveler& traveler) {
+  return traveler.radius + (traveler.half_length > 0.0 ? 0.2 : 0.0);
+}
+
+double GetRoomToTurn(const Traveler& traveler) {
+  return std::max(traveler.radius + 0.3,
+                  std::hypot(traveler.radius, traveler.half_length) + 0.1);
+}
+
 // Crosses the route somewhere and turns at two other places. The result is
 // empty if these are no good places.
 Path FindPath(const Traveler& traveler, const WorldMap& map,
               const std::vector<int>& regions, const RobotPlaces& robots,
               const GeneratedWorld& world, WorldRandom* random) {
-  constexpr double kNearest = 3.0, kFarthest = 8.0;  // m, to the other places
-  constexpr double kLongest = 60.0;                  // m, once around
+  constexpr double kNearest = 3.0;  // m, to the other places
   const Eigen::AlignedBox2d area(world.area.min().head<2>(),
                                  world.area.max().head<2>());
-  std::vector<Vector2d> stops{PickPlace(world.route, random)};
-  const int region = regions[map.GetNode(stops[0])];
-  if (region < 0) return {};
+  // The route also goes where only somebody small gets through, and what is
+  // long cannot turn everywhere
+  std::vector<Vector2d> stops;
+  int region = -1;
+  for (int i = 0; i < 100 && stops.empty(); ++i) {
+    const Vector2d stop = PickPlace(world.route, random);
+    region = regions[map.GetNode(stop)];
+    if (region >= 0 && (traveler.half_length == 0.0 ||
+                        map.GetRoom(stop) > GetRoomToTurn(traveler)))
+      stops.push_back(stop);
+  }
+  if (stops.empty()) return {};
   for (int i = 0; i < 100 && stops.size() < 3; ++i) {
     const double direction = random->Get(0.0, 2.0 * M_PI);
-    const double distance = random->Get(kNearest, kFarthest);
+    const double distance = random->Get(kNearest, traveler.reach);
     const Vector2d stop = stops[0] + distance * Vector2d(std::cos(direction),
                                                          std::sin(direction));
     if (area.contains(stop) && regions[map.GetNode(stop)] == region &&
-        map.GetRoom(stop) > traveler.radius + 0.3)
+        map.GetRoom(stop) > GetRoomToTurn(traveler))
       stops.push_back(stop);
   }
   if (stops.size() < 3) return {};
@@ -118,17 +138,18 @@ Path FindPath(const Traveler& traveler, const WorldMap& map,
   double length = 0.0;
   for (size_t i = 0; i < stops.size(); ++i) {
     const auto way = map.FindShortWay(stops[i], stops[(i + 1) % stops.size()],
-                                      traveler.radius);
+                                      GetRoomToPass(traveler));
     if (way.empty()) return {};
     for (size_t j = 1; j < way.size(); ++j) {
       corners.push_back(way[j]);
       length += (way[j] - way[j - 1]).norm();
     }
   }
-  if (length > kLongest) return {};
+  if (length > 7.5 * traveler.reach) return {};
 
   // The map only knows the room at its nodes
-  const double least_room = traveler.radius + map.GetStep();
+  const double least_room =
+      std::max(traveler.radius + map.GetStep(), GetRoomToPass(traveler));
   Path path = Resample(corners);
   Smooth(map, least_room, &path);
   KeepRight(map, least_room, traveler.keeps_right, &path);
@@ -146,13 +167,14 @@ Path FindPath(const Traveler& traveler, const WorldMap& map,
 
 // Goes around on this path as fast as it can
 WorldMover Travel(const Path& path, const Traveler& traveler,
-                  const WorldGround& ground) {
+                  const GeneratedWorld& world) {
   const int count = static_cast<int>(path.size());
   WorldMover mover;
-  mover.radius = traveler.radius;
+  mover.radius = std::hypot(traveler.radius, traveler.half_length);
+  mover.half_width = traveler.radius;
   for (int i = 0; i <= count; ++i) {
     const Vector2d& place = path[i % count];
-    const double depth = ground.GetDepth(place.x(), place.y());
+    const double depth = world.GetFloor(place.x(), place.y());
     mover.places.emplace_back(place.x(), place.y(), depth - traveler.height);
     const Vector2d ahead =
         path[(i + 1) % count] - path[(i + count - 1) % count];
@@ -192,15 +214,63 @@ WorldMover Travel(const Path& path, const Traveler& traveler,
   return mover;
 }
 
-Vector2d GetPlace(const WorldMover& mover, double time) {
+// Everything of a mover is close to the line between these two places
+struct Body {
+  Vector2d back, front;
+};
+
+Body GetBody(const WorldMover& mover, double time) {
   time = std::fmod(time, mover.times.back());
   const auto next =
       std::upper_bound(mover.times.begin() + 1, mover.times.end() - 1, time);
-  const auto before = std::prev(next);
-  const double part = (time - *before) / (*next - *before);
-  const Vector3d* const place =
-      &mover.places[std::distance(mover.times.begin(), before)];
-  return (place[0] + part * (place[1] - place[0])).head<2>();
+  const double before = *std::prev(next);
+  const double part = (time - before) / (*next - before);
+  const auto i = std::distance(mover.times.begin(), next);
+  const Vector3d place =
+      mover.places[i - 1] + part * (mover.places[i] - mover.places[i - 1]);
+  const double heading = mover.headings[i - 1] +
+                         part * (mover.headings[i] - mover.headings[i - 1]);
+  const double reach = std::sqrt(std::max(
+      0.0, mover.radius * mover.radius - mover.half_width * mover.half_width));
+  const Vector2d ahead = reach * GetHeading(heading).head<2>();
+  return {place.head<2>() - ahead, place.head<2>() + ahead};
+}
+
+// m, 0 if their lines cross
+double GetDistance(const Body& a, const Body& b) {
+  // Is it on the right side of that line, or on the left one?
+  const auto get_side = [](const Body& body, const Vector2d& place) {
+    const Vector2d ahead = body.front - body.back, there = place - body.back;
+    return ahead.x() * there.y() - ahead.y() * there.x();
+  };
+  if (get_side(a, b.back) * get_side(a, b.front) < 0.0 &&
+      get_side(b, a.back) * get_side(b, a.front) < 0.0)
+    return 0.0;
+  return std::min({GetDistanceToLine(a.back, a.front, b.back),
+                   GetDistanceToLine(a.back, a.front, b.front),
+                   GetDistanceToLine(b.back, b.front, a.back),
+                   GetDistanceToLine(b.back, b.front, a.front)});
+}
+
+// What is long swings out where it turns. Is there enough room everywhere?
+bool Fits(const WorldMover& mover, const WorldMap& map,
+          const RobotPlaces& robots) {
+  constexpr double kLeft = 0.05;  // m, on all sides
+  if (mover.half_width == mover.radius) return true;
+  for (double time : mover.times) {
+    const Body body = GetBody(mover, time);
+    for (const Vector3d& robot : robots)
+      if (GetDistanceToLine(body.back, body.front, robot.head<2>()) <
+          kFromRobots)
+        return false;
+    const Vector2d ahead = (body.front - body.back).normalized();
+    const Vector2d side = mover.half_width * Vector2d(-ahead.y(), ahead.x());
+    const Vector2d corners[] = {body.front + side, body.front - side,
+                                body.back - side, body.back + side};
+    for (int i = 0; i < 4; ++i)
+      if (!map.IsFree(corners[i], corners[(i + 1) % 4], kLeft)) return false;
+  }
+  return true;
 }
 
 // Do they get into each other in the first minutes?
@@ -211,7 +281,8 @@ bool Meet(const WorldMover& a, const WorldMover& b) {
   for (const Vector3d& place : b.places) boxes[1].extend(place.head<2>());
   if (boxes[0].exteriorDistance(boxes[1]) > a.radius + b.radius) return false;
   for (double time = 0.0; time < kAlone; time += 0.05)
-    if ((GetPlace(a, time) - GetPlace(b, time)).norm() < a.radius + b.radius)
+    if (GetDistance(GetBody(a, time), GetBody(b, time)) <
+        a.half_width + b.half_width)
       return true;
   return false;
 }
@@ -222,7 +293,7 @@ void AddTravelers(const Traveler& traveler, int count,
                   const std::vector<int>& models, const WorldMap& map,
                   const RobotPlaces& robots, GeneratedWorld* world) {
   constexpr int kTries = 200;
-  const std::vector<int> regions = map.FindRegions(traveler.radius);
+  const std::vector<int> regions = map.FindRegions(GetRoomToPass(traveler));
   std::vector<WorldMover>& movers = world->movers;
   for (int number = 1; number <= count; ++number) {
     const std::string name = traveler.name + std::to_string(number);
@@ -233,12 +304,14 @@ void AddTravelers(const Traveler& traveler, int count,
       if (path.empty()) continue;
       const int start = random.GetInt(0, static_cast<int>(path.size()) - 1);
       std::rotate(path.begin(), path.begin() + start, path.end());
-      WorldMover mover = Travel(path, traveler, world->ground);
+      WorldMover mover = Travel(path, traveler, *world);
       mover.name = name;
       mover.model = models[(number - 1) % models.size()];
-      has_path = std::none_of(
-          movers.begin(), movers.end(),
-          [&](const WorldMover& other) { return Meet(mover, other); });
+      has_path = Fits(mover, map, robots) &&
+                 std::none_of(movers.begin(), movers.end(),
+                              [&](const WorldMover& other) {
+                                return Meet(mover, other);
+                              });
       if (has_path) movers.push_back(std::move(mover));
     }
     if (!has_path) return;
