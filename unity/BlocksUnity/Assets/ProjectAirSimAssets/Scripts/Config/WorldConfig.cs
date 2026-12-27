@@ -20,6 +20,10 @@ namespace UnityProjectAirSim.Config
         [JsonProperty(PropertyName = "things")]
         public WorldThingConfig[] Things { get; set; }
 
+        // What moves on its own path
+        [JsonProperty(PropertyName = "movers")]
+        public WorldMoverConfig[] Movers { get; set; }
+
         [JsonProperty(PropertyName = "lamps")]
         public WorldLampConfig[] Lamps { get; set; }
 
@@ -35,6 +39,19 @@ namespace UnityProjectAirSim.Config
         // How many meshes each look has. The first look is for close things.
         [JsonProperty(PropertyName = "looks")]
         public int[] Looks { get; set; }
+
+        // How many meshes each part has that moves in relation to the rest
+        [JsonProperty(PropertyName = "parts")]
+        public int[] Parts { get; set; }
+    }
+
+    public class WorldMoverConfig
+    {
+        [JsonProperty(PropertyName = "name")]
+        public string Name { get; set; }
+
+        [JsonProperty(PropertyName = "model")]
+        public int Model { get; set; }
     }
 
     public class WorldThingConfig

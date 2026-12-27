@@ -7,6 +7,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using Newtonsoft.Json;
 using UnityProjectAirSim.Config;
+using UnityProjectAirSim.Robot;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -59,6 +60,7 @@ namespace UnityProjectAirSim.World
             if (world.Lamps.Length > 0 && Materials.TryGetValue("lamp", out var surface))
                 IndoorLight.SetBrightness(surface, world.Lamps[0]);
             RoomReflections.Draw();
+            AddMovers(world);
         }
 
         public static void Unload()
@@ -102,7 +104,7 @@ namespace UnityProjectAirSim.World
         private static void AddThings(WorldConfig world)
         {
             var models = world.Models.Select((model, number) => model.Looks.Select(
-                (meshCount, look) => MakeMesh(number, look, meshCount)).ToArray()).ToArray();
+                (count, look) => MakeLook(number, look, count)).ToArray()).ToArray();
             RoomReflections.SetRooms(
                 world.Things.Where(thing => thing.Name.StartsWith("Ceiling"))
                     .Select(thing => GetRoom(thing, models[thing.Model][0].Mesh)));
@@ -169,17 +171,62 @@ namespace UnityProjectAirSim.World
             return renderer;
         }
 
-        // One mesh for all materials of a look
-        private static (Mesh Mesh, Material[] Materials) MakeMesh(int model, int look, int count)
+        // Those who move on their own path. Rooms do not reflect them.
+        private static void AddMovers(WorldConfig world)
+        {
+            foreach (var mover in world.Movers)
+            {
+                var model = world.Models[mover.Model];
+                var body = MakeLook(mover.Model, 0, model.Looks[0]);
+                var shown = AddMoving(mover.Name, _world.transform, body);
+                var parts = model.Parts.Select((count, part) => AddMoving(
+                    mover.Name, shown, MakePartLook(mover.Model, part, count))).ToArray();
+                shown.gameObject.AddComponent<UnityEnvActor>().Initialize(
+                    mover.Name, parts, body.Mesh.bounds.center);
+            }
+        }
+
+        // Its label comes from its name
+        private static Transform AddMoving(string name, Transform parent,
+                                           (Mesh Mesh, Material[] Materials) look)
+        {
+            look.Mesh.SetUVs(3, new Vector4[look.Mesh.vertexCount]);  // it gets no light in there
+            var shown = new GameObject(name);
+            shown.transform.SetParent(parent, false);
+            AddLook(shown, look);
+            shown.AddComponent<MeshCollider>().sharedMesh = look.Mesh;
+            return shown.transform;
+        }
+
+        private static (Mesh Mesh, Material[] Materials) MakeLook(int model, int look, int count)
+        {
+            return MakeMesh(Enumerable.Range(0, count).Select(mesh =>
+            {
+                PInvokeWrapper.GetWorldMesh(model, look, mesh, out var source);
+                return source;
+            }).ToArray());
+        }
+
+        private static (Mesh Mesh, Material[] Materials) MakePartLook(int model, int part,
+                                                                      int count)
+        {
+            return MakeMesh(Enumerable.Range(0, count).Select(mesh =>
+            {
+                PInvokeWrapper.GetWorldPartMesh(model, part, mesh, out var source);
+                return source;
+            }).ToArray());
+        }
+
+        // One mesh for all materials
+        private static (Mesh Mesh, Material[] Materials) MakeMesh(InteropWorldMesh[] sources)
         {
             var points = new List<Vector3>();
             var normals = new List<Vector3>();
             var picturePlaces = new List<Vector2>();
             var parts = new List<int[]>();
             var materials = new List<Material>();
-            for (int part = 0; part < count; ++part)
+            foreach (var source in sources)
             {
-                PInvokeWrapper.GetWorldMesh(model, look, part, out var source);
                 var triangles = new int[source.indexCount];
                 Marshal.Copy(source.triangles, triangles, 0, triangles.Length);
                 // The mirrored axes turn the triangles around
@@ -195,12 +242,15 @@ namespace UnityProjectAirSim.World
                 materials.Add(GetMaterial(Marshal.PtrToStringAnsi(source.material)));
             }
 
-            var mesh = new Mesh { indexFormat = IndexFormat.UInt32, subMeshCount = count };
+            var mesh = new Mesh
+            {
+                indexFormat = IndexFormat.UInt32, subMeshCount = sources.Length
+            };
             Made.Add(mesh);
             mesh.SetVertices(points);
             mesh.SetNormals(normals);
             mesh.SetUVs(0, picturePlaces);
-            for (int part = 0; part < count; ++part) mesh.SetTriangles(parts[part], part);
+            for (int part = 0; part < parts.Count; ++part) mesh.SetTriangles(parts[part], part);
             mesh.RecalculateTangents();
             return (mesh, materials.ToArray());
         }

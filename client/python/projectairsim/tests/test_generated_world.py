@@ -4,6 +4,7 @@ Tests for worlds that the simulator makes from a seed.
 """
 import asyncio
 import math
+import time
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -11,7 +12,7 @@ import commentjson
 import jsonschema
 import pytest
 
-from projectairsim import Drone, ProjectAirSimClient, World
+from projectairsim import Drone, EnvActor, ProjectAirSimClient, World
 from projectairsim.utils import load_scene_config_as_dict
 
 SCENES = str(Path(__file__).parents[2] / "example_user_scripts" / "sim_config")
@@ -158,3 +159,67 @@ def test_a_wall_stops_a_drone(client):
 
     assert "Brickwall_1" in hits
     assert end[0] < wall["min"][0]
+
+
+def follow(client, world, name):
+    """Where somebody is at which time in s. More and more come in."""
+    places = {}
+
+    def note(_, message):
+        position = message["kinematics"]["pose"]["position"]
+        places[message["time_stamp"] / 1e9] = [position[axis] for axis in "xyz"]
+
+    client.subscribe(EnvActor(client, world, name).actor_info["actual_kinematics"], note)
+    return places
+
+
+def wait_until(world, seconds):
+    while world.get_sim_time() < 1e9 * seconds:
+        time.sleep(0.05)
+    time.sleep(0.3)  # for the last messages
+
+
+@pytest.mark.runtime
+@pytest.mark.parametrize("kind", TYPES)
+def test_everybody_goes_around_on_a_path(client, kind):
+    world = load(client, kind, speed_up=4, **{
+        "seed": 3, "difficulty": 0.0, "people": 2, "people-speed": 1.5, "other-drones": 1})
+    movers = world.get_world_info()["movers"]
+    assert [mover["name"] for mover in movers] == ["Person1", "Person2", "OtherDrone1"]
+    everybody = [follow(client, world, mover["name"]) for mover in movers]
+
+    wait_until(world, max(mover["duration"] for mover in movers) + 2.0)
+
+    for mover, places in zip(movers, everybody):
+        times = sorted(places)
+        steps = [(b - a, math.dist(places[a], places[b])) for a, b in zip(times, times[1:])]
+        fastest = max(way / time for time, way in steps)
+        assert fastest == pytest.approx(mover["speed"], rel=0.05)
+        assert sum(way for _, way in steps) > mover["path-length"]
+        for place in places.values():
+            assert all(least - 0.01 < part < most + 0.01
+                       for least, part, most in zip(mover["min"], place, mover["max"]))
+        # One round later, everybody is at the same place again
+        early = next(time for time in times if time > times[-1] - mover["duration"] - 0.5)
+        late = min(times, key=lambda time: abs(time - early - mover["duration"]))
+        assert places[late] == pytest.approx(places[early], abs=0.02)
+
+
+@pytest.mark.runtime
+def test_somebody_who_is_sent_through_a_drone_pushes_it(client):
+    world = load(client, "gap", people=1, difficulty=0.0)
+    drone = Drone(client, world, "Drone1")
+    places = follow(client, world, "Person1")
+    hits = []
+    client.subscribe(drone.robot_info["collision_info"], lambda _, hit: hits.append(hit["object_name"]))
+    start = drone.get_ground_truth_pose()["translation"]
+    now = world.get_sim_time() / 1e9
+
+    world.import_ned_trajectory("through the drone", [0, 4], [start["x"] + 3, start["x"] - 1],
+                                [start["y"]] * 2, [0, 0], [0, 0], [0, 0], [math.pi] * 2)
+    EnvActor(client, world, "Person1").set_trajectory("through the drone", time_offset=now + 0.5)
+    wait_until(world, now + 5.0)
+
+    assert places[max(places)] == pytest.approx([start["x"] - 1, start["y"], 0], abs=0.01)
+    assert "Person1" in hits
+    assert drone.get_ground_truth_pose()["translation"]["x"] < start["x"] - 1.2

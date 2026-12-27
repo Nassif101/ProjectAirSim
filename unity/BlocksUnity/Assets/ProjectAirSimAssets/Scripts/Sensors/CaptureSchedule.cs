@@ -9,7 +9,6 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using UnityEngine.Rendering;
-using UnityProjectAirSim.Robot;
 
 namespace UnityProjectAirSim.Sensors
 {
@@ -38,15 +37,25 @@ namespace UnityProjectAirSim.Sensors
         void Finish();
     }
 
+    /// <summary>Something that the simulator moves, such as a robot.</summary>
+    public interface IMoving
+    {
+        /// <summary>
+        /// Notes where it is now, on any thread. The result puts it back there, on the main
+        /// thread.
+        /// </summary>
+        Action NotePlace();
+    }
+
     /// <summary>
     /// Takes camera images and laser scans at the simulated time they are due.
     ///
     /// The simulation runs on its own thread and can be much faster or slower than
-    /// Unity. When a sensor is due at the end of a simulation step, the position of
-    /// every robot is noted. The main thread puts the robots back there, captures, and
-    /// returns them to their latest position. The simulation may run ahead meanwhile,
-    /// but it waits if a result would become older than MaxLag. So no image is lost,
-    /// and each shows exactly the moment of its time stamp, at any simulation speed.
+    /// Unity. When a sensor is due at the end of a simulation step, the place of
+    /// everything that moves is noted. The main thread puts it back there, captures, and
+    /// returns it to its latest place. The simulation may run ahead meanwhile, but it
+    /// waits if a result would become older than MaxLag. So no image is lost, and each
+    /// shows exactly the moment of its time stamp, at any simulation speed.
     /// </summary>
     public static class CaptureSchedule
     {
@@ -66,7 +75,7 @@ namespace UnityProjectAirSim.Sensors
         {
             public Int64 SimTime;
             public List<(ITimedSensor sensor, Int64 requests)> Sensors;
-            public List<(UnityRobot robot, UnityRobot.State state)> Robots;
+            public List<Action> Places;
             public int Unpublished;
         }
 
@@ -75,7 +84,7 @@ namespace UnityProjectAirSim.Sensors
         private static readonly StepFinishedDelegate StepFinishedInstance = OnStepFinished;
 
         private static readonly object _lock = new object();
-        private static readonly List<UnityRobot> _robots = new List<UnityRobot>();
+        private static readonly List<IMoving> _moving = new List<IMoving>();
         private static readonly List<ITimedSensor> _sensors = new List<ITimedSensor>();
         private static readonly Queue<Moment> _toCapture = new Queue<Moment>();
         private static readonly LinkedList<Moment> _unpublished = new LinkedList<Moment>();
@@ -113,13 +122,13 @@ namespace UnityProjectAirSim.Sensors
             lock (_lock)
             {
                 _sensors.Clear();
-                _robots.Clear();
+                _moving.Clear();
             }
         }
 
-        public static void Add(UnityRobot robot)
+        public static void Add(IMoving moving)
         {
-            lock (_lock) _robots.Add(robot);
+            lock (_lock) _moving.Add(moving);
         }
 
         public static void Add(ITimedSensor sensor)
@@ -156,11 +165,7 @@ namespace UnityProjectAirSim.Sensors
                 }
                 moment = next;
 
-                // A script of the world may have destroyed one of them
-                foreach (var (robot, state) in moment.Robots)
-                {
-                    if (robot != null) robot.Place(state);
-                }
+                foreach (var putBack in moment.Places) putBack();
                 foreach (var (sensor, requests) in moment.Sensors)
                 {
                     try
@@ -182,10 +187,7 @@ namespace UnityProjectAirSim.Sensors
 
             if (moment != null)
             {
-                foreach (var (robot, _) in moment.Robots)
-                {
-                    if (robot != null) robot.Place(robot.GetState());
-                }
+                foreach (var moving in _moving) moving.NotePlace()();
             }
         }
 
@@ -236,7 +238,7 @@ namespace UnityProjectAirSim.Sensors
             {
                 SimTime = simTime,
                 Sensors = due,
-                Robots = _robots.Select(robot => (robot, robot.GetState())).ToList(),
+                Places = _moving.Select(moving => moving.NotePlace()).ToList(),
                 Unpublished = due.Count
             };
             _toCapture.Enqueue(moment);

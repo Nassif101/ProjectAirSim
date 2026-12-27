@@ -18,7 +18,7 @@ using UnityEngine;
 
 namespace UnityProjectAirSim.Robot
 {
-    public class UnityRobot : MonoBehaviour
+    public class UnityRobot : MonoBehaviour, IMoving
     {
         string RobotName;
         int SimRobotIndex = -1;
@@ -29,8 +29,8 @@ namespace UnityProjectAirSim.Robot
         Dictionary<string, InteropActuatedTransform> RobotActuatedTransforms =
             new Dictionary<string, InteropActuatedTransform>();
 
-        /// <summary>Where the robot and its moving links are at one moment.</summary>
-        public class State
+        // Where the robot and its moving links are at one moment
+        private class State
         {
             public InteropPose Pose;
             public Dictionary<string, InteropActuatedTransform> ActuatedTransforms;
@@ -65,8 +65,18 @@ namespace UnityProjectAirSim.Robot
         // set in the project settings > Time > Fixed Timestep (0.02 sec default)
         void FixedUpdate() { Place(GetState()); }
 
-        /// <summary>The latest state. Can be called from any thread.</summary>
-        public State GetState()
+        public Action NotePlace()
+        {
+            var state = GetState();
+            return () =>
+            {
+                // A script of the world may have destroyed it
+                if (this != null) Place(state);
+            };
+        }
+
+        // The latest state. Can be called from any thread.
+        private State GetState()
         {
             UpdateMutex.WaitOne();
             var state = new State
@@ -79,8 +89,8 @@ namespace UnityProjectAirSim.Robot
             return state;
         }
 
-        /// <summary>Moves the robot and its links to where they are in the state.</summary>
-        public void Place(State state)
+        // Moves the robot and its links to where they are in the state
+        private void Place(State state)
         {
             transform.position = UnityTransform.NEDToUnityEUN(state.Pose.position);
             transform.rotation = UnityTransform.NEDToUnityEUN(state.Pose.orientation);

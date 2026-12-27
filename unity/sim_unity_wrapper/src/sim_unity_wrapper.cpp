@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 
+#include "core_sim/actor/env_actor.hpp"
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/clock.hpp"
 #include "core_sim/error.hpp"
@@ -152,6 +153,10 @@ bool GetRobotByActorIndex(int actor_index, projectairsim::Robot& out_robot) {
   return false;
 }
 
+int GetEnvActorIndex(const char* name) {
+  return simserver ? simserver->GetScene().GetEnvActorIndex(name) : -1;
+}
+
 int GetSensorIndex(int actor_index, const char* sensor_name) {
   if (simserver == nullptr) {
     // TODO Log warning
@@ -291,11 +296,14 @@ nlohmann::json ToJson(const projectairsim::GeneratedWorld& world) {
   nlohmann::json json = {{"is-indoors", world.is_indoors},
                          {"models", nlohmann::json::array()},
                          {"things", nlohmann::json::array()},
+                         {"movers", nlohmann::json::array()},
                          {"lamps", nlohmann::json::array()}};
   for (const auto& model : world.models) {
-    std::vector<size_t> mesh_counts;
-    for (const auto& look : model.looks) mesh_counts.push_back(look.size());
-    json["models"].push_back({{"name", model.name}, {"looks", mesh_counts}});
+    std::vector<size_t> looks, parts;
+    for (const auto& look : model.looks) looks.push_back(look.size());
+    for (const auto& part : model.parts) parts.push_back(part.look.size());
+    json["models"].push_back(
+        {{"name", model.name}, {"looks", looks}, {"parts", parts}});
   }
   for (const auto& thing : world.things) {
     json["things"].push_back({{"name", thing.name},
@@ -304,6 +312,8 @@ nlohmann::json ToJson(const projectairsim::GeneratedWorld& world) {
                               {"turn", ToJson(thing.turn.coeffs())},
                               {"size", thing.size}});
   }
+  for (const auto& mover : world.movers)
+    json["movers"].push_back({{"name", mover.name}, {"model", mover.model}});
   for (const auto& lamp : world.lamps) {
     json["lamps"].push_back({{"place", ToJson(lamp.place)},
                              {"color", ToJson(lamp.color)},
@@ -315,6 +325,31 @@ nlohmann::json ToJson(const projectairsim::GeneratedWorld& world) {
                     {"count", world.ground.count},
                     {"materials", world.ground.materials}};
   return json;
+}
+
+template <typename Item>
+const Item* GetItem(const std::vector<Item>& list, int index) {
+  const bool has_it = index >= 0 && index < static_cast<int>(list.size());
+  return has_it ? &list[index] : nullptr;
+}
+
+const projectairsim::WorldModel* GetModel(int model) {
+  const auto* world = GetWorld();
+  return world != nullptr ? GetItem(world->models, model) : nullptr;
+}
+
+bool Give(const std::vector<projectairsim::WorldMesh>* meshes, int mesh,
+          UnityInterop::InteropWorldMesh* out_mesh) {
+  const auto* source = meshes != nullptr ? GetItem(*meshes, mesh) : nullptr;
+  if (source == nullptr || out_mesh == nullptr) return false;
+  out_mesh->material = source->material.c_str();
+  out_mesh->point_count = static_cast<int>(source->points.size());
+  out_mesh->points = source->points.data()->data();
+  out_mesh->normals = source->normals.data()->data();
+  out_mesh->picture_places = source->picture_places.data()->data();
+  out_mesh->index_count = static_cast<int>(source->triangles.size());
+  out_mesh->triangles = source->triangles.data();
+  return true;
 }
 
 }  // namespace
@@ -329,24 +364,16 @@ const char* GetWorldJSON() {
 
 bool GetWorldMesh(int model, int look, int mesh,
                   UnityInterop::InteropWorldMesh* out_mesh) {
-  const auto* world = GetWorld();
-  const auto has = [](const auto& list, int index) {
-    return index >= 0 && index < static_cast<int>(list.size());
-  };
-  if (world == nullptr || out_mesh == nullptr || !has(world->models, model) ||
-      !has(world->models[model].looks, look) ||
-      !has(world->models[model].looks[look], mesh)) {
-    return false;
-  }
-  const auto& source = world->models[model].looks[look][mesh];
-  out_mesh->material = source.material.c_str();
-  out_mesh->point_count = static_cast<int>(source.points.size());
-  out_mesh->points = source.points.data()->data();
-  out_mesh->normals = source.normals.data()->data();
-  out_mesh->picture_places = source.picture_places.data()->data();
-  out_mesh->index_count = static_cast<int>(source.triangles.size());
-  out_mesh->triangles = source.triangles.data();
-  return true;
+  const auto* source = GetModel(model);
+  return source != nullptr &&
+         Give(GetItem(source->looks, look), mesh, out_mesh);
+}
+
+bool GetWorldPartMesh(int model, int part, int mesh,
+                      UnityInterop::InteropWorldMesh* out_mesh) {
+  const auto* source = GetModel(model);
+  const auto* moving = source ? GetItem(source->parts, part) : nullptr;
+  return moving != nullptr && Give(&moving->look, mesh, out_mesh);
 }
 
 bool GetWorldGround(UnityInterop::InteropWorldGround* out_ground) {
@@ -386,6 +413,35 @@ bool GetWorldLightAt(const float* place, float* light) {
   const projectairsim::WorldLight::LightFromAround around =
       world_light->GetLightAt(Eigen::Vector3f(place).cast<double>());
   std::copy(around.data(), around.data() + around.size(), light);
+  return true;
+}
+
+bool GetEnvActorPlaces(int env_actor_index, UnityInterop::InteropPose* places,
+                       int count) {
+  if (simserver == nullptr || places == nullptr) return false;
+  const auto* actor =
+      GetItem(simserver->GetScene().GetEnvActors(), env_actor_index);
+  if (actor == nullptr ||
+      actor->get().GetType() != projectairsim::ActorType::kEnvActor) {
+    return false;
+  }
+  const auto& moving =
+      static_cast<const projectairsim::EnvActor&>(actor->get());
+  const auto state = moving.GetState();
+  std::vector<Eigen::Isometry3d> parts;
+  if (const auto* world = GetWorld()) {
+    for (const auto& mover : world->movers)
+      if (mover.name == moving.GetID())
+        parts = GetPartPlaces(world->models[mover.model], state.way_length,
+                              state.time);
+  }
+  if (count != 1 + static_cast<int>(parts.size())) return false;
+  *places = UnityInterop::InteropPose(state.pose);
+  for (const auto& part : parts) {
+    *++places = UnityInterop::InteropPose(
+        part.translation().cast<float>().eval(),
+        projectairsim::Quaternion(part.linear().cast<float>()));
+  }
   return true;
 }
 

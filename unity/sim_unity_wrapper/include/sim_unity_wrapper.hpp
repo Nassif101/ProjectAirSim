@@ -45,6 +45,9 @@ extern "C" EXPORT const char* GetSceneConfigJSON();
 
 extern "C" EXPORT int GetActorIndex(const char* actor_name);
 
+// Environment actors have numbers of their own
+extern "C" EXPORT int GetEnvActorIndex(const char* name);
+
 extern "C" EXPORT int GetSensorIndex(int actor_index, const char* sensor_name);
 
 extern "C" EXPORT void InvokeCollisionDetection(
@@ -64,9 +67,9 @@ extern "C" EXPORT void SetActuatedTransformCallback(
 extern "C" EXPORT void SetRobotHasCollided(int actor_index, bool has_collided);
 
 // The world that the simulator has made itself for the scene, as JSON: its
-// models, things, lamps and ground, but without their meshes and heights. It is
-// empty if the scene has no such world. All places are in NED coordinates, and
-// turns are quaternions with w at the end, see
+// models, things, movers, lamps and ground, but without their meshes and
+// heights. It is empty if the scene has no such world. All places are in NED
+// coordinates, and turns are quaternions with w at the end, see
 // core_sim/world/generated_world.hpp.
 extern "C" EXPORT const char* GetWorldJSON();
 
@@ -74,6 +77,10 @@ extern "C" EXPORT const char* GetWorldJSON();
 // no such mesh.
 extern "C" EXPORT bool GetWorldMesh(int model, int look, int mesh,
                                     UnityInterop::InteropWorldMesh* out_mesh);
+
+// The same for a part of a model that moves, such as a leg
+extern "C" EXPORT bool GetWorldPartMesh(
+    int model, int part, int mesh, UnityInterop::InteropWorldMesh* out_mesh);
 
 extern "C" EXPORT bool GetWorldGround(
     UnityInterop::InteropWorldGround* out_ground);
@@ -94,6 +101,13 @@ extern "C" EXPORT bool GetWorldLight(int thing, int look, int number_count,
 // the next three times how much it faces to the north, and so on for the east
 // and down.
 extern "C" EXPORT bool GetWorldLightAt(const float* place, float* light);
+
+// Tells where an environment actor was after the last step, and then where each
+// part of its model was in relation to it. Returns false if these are not as
+// many places as `count`.
+extern "C" EXPORT bool GetEnvActorPlaces(int env_actor_index,
+                                         UnityInterop::InteropPose* places,
+                                         int count);
 
 // The following functions tell what robots can hit. Points are in global NED
 // coordinates. All obstacles are gone when a scene is unloaded, or before that

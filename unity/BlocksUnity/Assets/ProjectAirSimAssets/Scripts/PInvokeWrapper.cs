@@ -49,6 +49,9 @@ namespace UnityProjectAirSim
         public static extern Int32 GetActorIndex(string actorName);
 
         [DllImport(DLL_NAME)]
+        public static extern Int32 GetEnvActorIndex(string name);
+
+        [DllImport(DLL_NAME)]
         public static extern Int32 GetSensorIndex(Int32 actorIndex, string sensorId);
 
         [DllImport(DLL_NAME)]
@@ -65,6 +68,11 @@ namespace UnityProjectAirSim
 
         [DllImport(DLL_NAME)]
         [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool GetWorldPartMesh(Int32 model, Int32 part, Int32 mesh,
+                                                   out InteropWorldMesh worldMesh);
+
+        [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.I1)]
         public static extern bool GetWorldGround(out InteropWorldGround worldGround);
 
         [DllImport(DLL_NAME)]
@@ -78,6 +86,11 @@ namespace UnityProjectAirSim
         [DllImport(DLL_NAME)]
         [return: MarshalAs(UnmanagedType.I1)]
         public static extern bool GetWorldLightAt(float[] place, [Out] float[] light);
+
+        [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool GetEnvActorPlaces(Int32 envActorIndex,
+                                                    [Out] InteropPose[] places, Int32 count);
 
         [DllImport(DLL_NAME)]
         public static extern void ClearObstacles();

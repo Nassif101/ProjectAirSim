@@ -50,6 +50,10 @@ namespace UnityProjectAirSim.Editor
             MakeMaterial("fabric_gray", 0.1f, new Color(0.45f, 0.45f, 0.47f), "fabric", weave);
             MakeMaterial("fabric_blue", 0.1f, new Color(0.16f, 0.25f, 0.42f), "fabric", weave);
             MakeMaterial("fabric_red", 0.1f, new Color(0.45f, 0.12f, 0.11f), "fabric", weave);
+            MakeMaterial("fabric_green", 0.1f, new Color(0.20f, 0.32f, 0.20f), "fabric", weave);
+            MakeMaterial("fabric_beige", 0.1f, new Color(0.62f, 0.54f, 0.42f), "fabric", weave);
+            MakeMaterial("fabric_black", 0.1f, new Color(0.10f, 0.10f, 0.12f), "fabric", weave);
+            MakeMaterial("denim", 0.1f, new Color(0.17f, 0.22f, 0.33f), "fabric", weave);
 
             // Boughs, the holes between the leaves are in the picture
             MakeLeaves("leaves");
@@ -59,6 +63,15 @@ namespace UnityProjectAirSim.Editor
             MakeMaterial("wood_white", 0.5f, new Color(0.86f, 0.86f, 0.84f));
             MakeMaterial("plastic_black", 0.55f, new Color(0.10f, 0.10f, 0.11f));
             MakeMaterial("plastic_white", 0.55f, new Color(0.85f, 0.85f, 0.85f));
+            MakeMaterial("plastic_gray", 0.55f, new Color(0.35f, 0.36f, 0.38f));
+            MakeMaterial("leather", 0.5f, new Color(0.30f, 0.18f, 0.10f));
+            MakeMaterial("skin_light", 0.35f, new Color(0.87f, 0.68f, 0.57f));
+            MakeMaterial("skin_tan", 0.35f, new Color(0.70f, 0.50f, 0.37f));
+            MakeMaterial("skin_dark", 0.35f, new Color(0.36f, 0.23f, 0.16f));
+            MakeMaterial("hair_black", 0.4f, new Color(0.06f, 0.05f, 0.05f));
+            MakeMaterial("hair_brown", 0.4f, new Color(0.25f, 0.16f, 0.10f));
+            MakeMaterial("hair_blond", 0.4f, new Color(0.65f, 0.50f, 0.30f));
+            MakeMaterial("hair_gray", 0.4f, new Color(0.55f, 0.55f, 0.55f));
             MakeMaterial("paper", 0.1f, new Color(0.90f, 0.89f, 0.85f));
             MakeMaterial("book_red", 0.3f, new Color(0.52f, 0.13f, 0.12f));
             MakeMaterial("book_blue", 0.3f, new Color(0.13f, 0.24f, 0.45f));

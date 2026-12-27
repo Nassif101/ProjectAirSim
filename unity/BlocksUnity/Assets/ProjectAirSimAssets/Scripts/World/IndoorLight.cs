@@ -83,7 +83,8 @@ namespace UnityProjectAirSim.World
         }
 
         /// <summary>Gives something that moves the light at the place where it is.</summary>
-        public static void LightUp(Component moving)
+        /// <param name="centre">The place that counts, in relation to it.</param>
+        public static void LightUp(Component moving, Vector3 centre = default)
         {
             if (_exposure <= 0) return;
             if (!Moving.TryGetValue(moving, out var known))
@@ -92,7 +93,7 @@ namespace UnityProjectAirSim.World
                 foreach (var part in known.Parts)
                     part.lightProbeUsage = LightProbeUsage.CustomProvided;
             }
-            var place = moving.transform.position;
+            var place = moving.transform.TransformPoint(centre);
             if (Vector3.Distance(place, known.Place) < Step) return;
             Moving[moving] = (place, known.Parts);
 
