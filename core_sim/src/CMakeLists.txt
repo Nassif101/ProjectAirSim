@@ -26,15 +26,19 @@ add_library(
     geodetic_converter.cpp
     time_of_day.cpp
     wind.cpp
+    world/building_models.cpp
+    world/field_world.cpp
     world/floor_plan.cpp
     world/forest_world.cpp
     world/furniture_models.cpp
     world/gap_world.cpp
     world/generated_world.cpp
+    world/landscape.cpp
     world/model_builder.cpp
     world/moving_models.cpp
     world/nature_models.cpp
     world/rooms_world.cpp
+    world/vehicle_models.cpp
     world/warehouse_models.cpp
     world/warehouse_world.cpp
     world/world_filler.cpp

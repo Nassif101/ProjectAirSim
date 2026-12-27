@@ -15,7 +15,8 @@ naming anybody. The menu "Project AirSim > Make World Materials" makes the mater
 | forest_floor | [forest_leaves_04](https://polyhaven.com/a/forest_leaves_04) | Ground |
 | moss | [forrest_ground_01](https://polyhaven.com/a/forrest_ground_01) | Ground |
 | soil | [forest_ground_06](https://polyhaven.com/a/forest_ground_06) | Ground |
-| grass | [leafy_grass](https://polyhaven.com/a/leafy_grass) | Ground |
+| grass | [leafy_grass](https://polyhaven.com/a/leafy_grass) | Ground, with other colours also crops and straw |
+| asphalt | [clean_asphalt](https://polyhaven.com/a/clean_asphalt) | Roads |
 | brick | [red_brick_03](https://polyhaven.com/a/red_brick_03) | Walls outdoors |
 | plaster | [painted_plaster_wall](https://polyhaven.com/a/painted_plaster_wall) | Walls indoors |
 | tiles | [floor_tiles_06](https://polyhaven.com/a/floor_tiles_06) | Floors |
@@ -23,9 +24,10 @@ naming anybody. The menu "Project AirSim > Make World Materials" makes the mater
 | wood_floor | [wood_floor](https://polyhaven.com/a/wood_floor) | Floors |
 | concrete | [concrete_floor_worn_001](https://polyhaven.com/a/concrete_floor_worn_001), lighter | Floors and walls of halls |
 | metal_sheet | [box_profile_metal_sheet](https://polyhaven.com/a/box_profile_metal_sheet), without its colour | Walls, roofs and gates of halls |
+| roof_tiles | [clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02) | Roofs of houses |
 | wood | [oak_veneer_01](https://polyhaven.com/a/oak_veneer_01) | Furniture |
 | wood_dark | [dark_wood](https://polyhaven.com/a/dark_wood) | Furniture |
 | fabric | Only the weave of [rough_linen](https://polyhaven.com/a/rough_linen) | Sofas and chairs |
 
 Pictures that end in `_normal` have the dents of the surface in them. They are 1024 pixels wide,
-so all together they take 14 MB.
+so all together they take 15 MB.

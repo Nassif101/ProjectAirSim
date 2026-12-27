@@ -550,6 +550,47 @@ TEST(Scene, StartsThePathsOfItsActorsWithItself) {
             1.5 * seconds);
 }
 
+TEST(Scene, LetsVehiclesLeanLikeTheGround) {
+  const json config = {{"id", "a"},
+                       {"world",
+                        {{"type", "field"},
+                         {"seed", 3},
+                         {"difficulty", 1},
+                         {"trees", 0},
+                         {"people", 0},
+                         {"other-drones", 0}}}};
+  auto scene = projectairsim::Simulator::MakeScene();
+  projectairsim::Simulator::LoadScene(scene, config);
+  const auto world = scene.GetWorld();
+  ASSERT_EQ(world->movers.size(), 3u);
+  double most_pitch = 0.0;
+  for (size_t i = 0; i < world->movers.size(); ++i) {
+    const auto& mover = world->movers[i];
+    SCOPED_TRACE(mover.name);
+    auto& actor =
+        static_cast<projectairsim::EnvActor&>(scene.GetEnvActors()[i].get());
+    const auto expect_wheels_on_ground = [&] {
+      const auto& pose = actor.GetKinematics().pose;
+      for (double ahead : {-1.35, 1.35}) {
+        for (double right : {-0.83, 0.83}) {
+          const Eigen::Vector3d wheel = pose.position.cast<double>() +
+                                        pose.orientation.cast<double>() *
+                                            Eigen::Vector3d(ahead, right, 0.0);
+          ASSERT_NEAR(wheel.z(), world->ground.GetDepth(wheel.x(), wheel.y()),
+                      0.04);
+        }
+      }
+    };
+    expect_wheels_on_ground();
+    for (size_t place = 1; place + 1 < mover.places.size(); ++place) {
+      actor.UpdateKinematics(mover.times[place]);
+      expect_wheels_on_ground();
+      most_pitch = std::max(most_pitch, std::abs(mover.pitches[place]));
+    }
+  }
+  EXPECT_GT(most_pitch, 0.08);
+}
+
 TEST(Scene, RejectInvalidWorld) {
   for (json config : {R"({"id": "a", "world": {"type": "jungle"}})"_json,
                       R"({"id": "a", "world": {"type": "gap", "x": 1}})"_json,

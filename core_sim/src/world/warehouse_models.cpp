@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "model_builder.hpp"
+#include "vehicle_models.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -164,30 +165,6 @@ void AddPallet(Load load, double highest, ModelBuilder* builder,
   }
   builder->AddSolidBox(Vector3d(0.0, 0.0, -0.5 * height),
                        Vector3d(kPalletDepth, kPalletWidth, height));
-}
-
-// One wheel that rolls. Dark spots on its hub show how far it has turned.
-void AddWheel(const Vector3d& center, double radius, double width,
-              ModelBuilder* builder) {
-  WorldPart wheel;
-  wheel.pivot = center;
-  wheel.axis = -kEast;
-  wheel.turns_per_m = 1.0 / (2.0 * M_PI * radius);
-  builder->AddPart(wheel);
-  const Vector3d half = 0.5 * width * kEast;
-  builder->AddTube({center - half, center + half}, {radius, radius}, 20,
-                   "plastic_black", "plastic_black");
-  builder->AddTube({center - 1.02 * half, center + 1.02 * half},
-                   {0.6 * radius, 0.6 * radius}, 16, "metal", "metal");
-  for (int i = 0; i < 5; ++i) {
-    const double angle = 2.0 * M_PI * i / 5;
-    const Vector3d bolt =
-        center +
-        0.38 * radius * (std::cos(angle) * kNorth + std::sin(angle) * kUpwards);
-    builder->AddThinBox(bolt,
-                        Vector3d(0.14 * radius, 1.06 * width, 0.14 * radius),
-                        "plastic_black");
-  }
 }
 
 }  // namespace

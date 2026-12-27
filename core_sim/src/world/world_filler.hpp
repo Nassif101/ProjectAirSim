@@ -23,6 +23,13 @@ class WorldFiller {
   // Returns the number of the model
   int AddModel(WorldModel model);
 
+  // Some models of the same kind, so that not all things look the same. `part`
+  // is the part of the world that the random numbers are for.
+  std::vector<int> AddModels(int count, const std::string& name, uint64_t seed,
+                             WorldModel (*make)(const std::string&,
+                                                WorldRandom*),
+                             const std::string& part);
+
   // Adds a thing with the name of its model and the next number
   void Add(int model, const Eigen::Vector3d& place, double heading = 0.0,
            double size = 1.0);

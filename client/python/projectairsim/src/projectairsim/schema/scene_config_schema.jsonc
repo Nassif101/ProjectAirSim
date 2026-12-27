@@ -462,7 +462,8 @@
                         "forest",
                         "gap",
                         "rooms",
-                        "warehouse"
+                        "warehouse",
+                        "field"
                     ]
                 },
                 "seed": {

@@ -82,6 +82,8 @@ struct WorldMover {
   std::vector<double> times;
   std::vector<Eigen::Vector3d> places;
   std::vector<double> headings;  // rad, clockwise from north, without jumps
+  // rad, to its right side and backwards. Empty if it always stays upright.
+  std::vector<double> rolls, pitches;
   double radius = 0.0;           // m, nothing of it is farther from its middle
   double half_width = 0.0;       // m, less than that if it is long
 };

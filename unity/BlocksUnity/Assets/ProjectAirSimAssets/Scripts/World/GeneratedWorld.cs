@@ -126,7 +126,10 @@ namespace UnityProjectAirSim.World
                     (AddLight(look.Mesh, number, i, place), look.Materials)).ToArray();
                 if (looks.Length == 1)
                 {
-                    AddLook(shown, looks[0]);
+                    var renderer = AddLook(shown, looks[0]);
+                    // The sun is so wide that nothing this thin has a shadow
+                    if (thing.Name.StartsWith("Cable"))
+                        renderer.shadowCastingMode = ShadowCastingMode.Off;
                     continue;
                 }
 

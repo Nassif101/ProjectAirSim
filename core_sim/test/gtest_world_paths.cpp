@@ -6,6 +6,7 @@
 #include <cmath>
 #include <vector>
 
+#include "core_sim/transforms/transform_utils.hpp"
 #include "gtest/gtest.h"
 #include "world/model_builder.hpp"
 #include "world/world_map.hpp"
@@ -273,4 +274,135 @@ TEST(WorldPaths, AreFewerWhereThereIsNoRoom) {
   Traveler giant = MakeWalker();
   giant.radius = 12.0;
   EXPECT_TRUE(Send(giant, 3).empty());
+}
+
+namespace {
+
+// A round road of 30 m radius on hills
+GeneratedWorld MakeRoad(double hills, std::vector<Vector2d>* road) {
+  GeneratedWorld world;
+  world.seed = 1;
+  world.area.min() << -50.0, -50.0, -20.0;
+  world.area.max() << 50.0, 50.0, 10.0;
+  world.ground.place << -64.0, -64.0;
+  world.ground.step = 1.0;
+  world.ground.count = 129;
+  for (int row = 0; row < 129; ++row) {
+    for (int column = 0; column < 129; ++column) {
+      const double north = row - 64.0, east = column - 64.0;
+      world.ground.depths.push_back(static_cast<float>(
+          0.1 * north - 0.05 * east +
+          hills * std::sin(0.12 * north) * std::cos(0.1 * east)));
+    }
+  }
+  for (int i = 0; i < 100; ++i) {
+    const double angle = 2.0 * M_PI * i / 100;
+    road->emplace_back(30.0 * std::cos(angle), 30.0 * std::sin(angle));
+  }
+  world.models.push_back(ModelBuilder("Car").Take());
+  world.models.push_back(ModelBuilder("Van").Take());
+  return world;
+}
+
+Traveler MakeDriver() {
+  Traveler driver;
+  driver.radius = 0.9;
+  driver.half_length = 2.2;
+  driver.speed = 8.0;
+  driver.acceleration = 2.0;
+  driver.keeps_right = 1.5;
+  driver.wheelbase = 2.6;
+  driver.track = 1.6;
+  return driver;
+}
+
+}  // namespace
+
+TEST(WorldPaths, LeadVehiclesAroundOnARoad) {
+  std::vector<Vector2d> road;
+  GeneratedWorld world = MakeRoad(0.0, &road);
+  AddTraffic(MakeDriver(), 5, {0, 1}, road, {Vector3d::Zero()}, &world);
+  ASSERT_EQ(world.movers.size(), 5u);
+  int to_the_right = 0;
+  for (size_t number = 0; number < world.movers.size(); ++number) {
+    const WorldMover& mover = world.movers[number];
+    EXPECT_EQ(mover.name,
+              (number % 2 == 0 ? "Car" : "Van") + std::to_string(number + 1));
+    // The middle of the road is on their left
+    const double turns =
+        (mover.headings.back() - mover.headings.front()) / (2.0 * M_PI);
+    EXPECT_NEAR(std::abs(turns), 1.0, 1e-6);
+    to_the_right += turns > 0.0;
+    double fastest = 0.0;
+    for (size_t i = 0; i < mover.places.size(); ++i) {
+      EXPECT_NEAR(mover.places[i].head<2>().norm(), 30.0 - 1.5 * turns, 0.05);
+      if (i == 0) continue;
+      fastest =
+          std::max(fastest, (mover.places[i] - mover.places[i - 1]).norm() /
+                                (mover.times[i] - mover.times[i - 1]));
+    }
+    EXPECT_NEAR(fastest, turns > 0.0 ? 7.55 : 7.94, 0.1)
+        << "It is slower in turns: v^2 / r = 2 m/s^2";
+  }
+  EXPECT_GE(to_the_right, 2);
+  EXPECT_LE(to_the_right, 3);
+
+  // Those with the same direction are as far apart as they can be
+  for (const WorldMover& a : world.movers) {
+    for (const WorldMover& b : world.movers) {
+      const bool is_right = a.headings.back() > a.headings.front();
+      if (&a == &b || (b.headings.back() > b.headings.front()) != is_right)
+        continue;
+      EXPECT_NEAR(a.times.back(), b.times.back(), 0.01);
+      const int count = is_right ? to_the_right : 5 - to_the_right;
+      EXPECT_GT((a.places[0] - b.places[0]).norm(),
+                2.0 * 28.0 * std::sin(M_PI / count));
+    }
+  }
+}
+
+TEST(WorldPaths, LetVehiclesLeanLikeTheGround) {
+  for (double hills : {0.0, 1.0}) {
+    std::vector<Vector2d> road;
+    GeneratedWorld world = MakeRoad(hills, &road);
+    AddTraffic(MakeDriver(), 2, {0}, road, {}, &world);
+    ASSERT_EQ(world.movers.size(), 2u);
+    double farthest = 0.0, steepest = 0.0;
+    for (const WorldMover& mover : world.movers) {
+      ASSERT_EQ(mover.rolls.size(), mover.places.size());
+      ASSERT_EQ(mover.pitches.size(), mover.places.size());
+      for (size_t i = 0; i < mover.places.size(); ++i) {
+        const Eigen::Quaterniond turn =
+            projectairsim::TransformUtils::ToQuaternion(
+                static_cast<float>(mover.rolls[i]),
+                static_cast<float>(mover.pitches[i]),
+                static_cast<float>(mover.headings[i]))
+                .cast<double>();
+        steepest = std::max(steepest, std::abs(mover.pitches[i]));
+        for (double ahead : {-1.3, 1.3}) {
+          for (double right : {-0.8, 0.8}) {
+            const Vector3d wheel =
+                mover.places[i] + turn * Vector3d(ahead, right, 0.0);
+            farthest = std::max(
+                farthest, std::abs(world.ground.GetDepth(wheel.x(), wheel.y()) -
+                                   wheel.z()));
+          }
+        }
+      }
+    }
+    EXPECT_GT(steepest, 0.09);
+    EXPECT_LT(farthest, hills == 0.0 ? 0.002 : 0.03) << "m";
+  }
+}
+
+TEST(WorldPaths, KeepVehiclesAwayFromRobots) {
+  std::vector<Vector2d> road;
+  GeneratedWorld world = MakeRoad(0.0, &road);
+  // On the outer lane, 4 m away from the middle of the other one
+  AddTraffic(MakeDriver(), 4, {0}, road, {Vector3d(32.5, 0.0, 0.0)}, &world);
+  ASSERT_EQ(world.movers.size(), 2u);
+  for (const WorldMover& mover : world.movers)
+    EXPECT_LT(mover.places[0].head<2>().norm(), 30.0);
+  AddTraffic(MakeDriver(), 4, {0}, road, {Vector3d(30.0, 0.0, 0.0)}, &world);
+  EXPECT_EQ(world.movers.size(), 2u);
 }

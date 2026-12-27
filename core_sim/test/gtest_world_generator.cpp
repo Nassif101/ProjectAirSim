@@ -16,6 +16,7 @@
 #include "core_sim/error.hpp"
 #include "core_sim/world/world_generator.hpp"
 #include "gtest/gtest.h"
+#include "world/world_random.hpp"
 
 namespace projectairsim = microsoft::projectairsim;
 
@@ -25,6 +26,7 @@ using Eigen::Vector3d;
 using nlohmann::json;
 using projectairsim::GeneratedWorld;
 using projectairsim::WorldMesh;
+using projectairsim::WorldRandom;
 
 namespace {
 
@@ -310,6 +312,44 @@ std::map<std::string, double> GetSharedAreas(
   return areas;
 }
 
+// How often a camera above the ground sees a side from behind, where it would
+// look through a hole. Leaves can be seen from both sides.
+double GetShareFromBehind(const std::vector<Triangle>& triangles) {
+  constexpr int kLines = 400;
+  WorldRandom random(1, "lines");
+  int seen = 0, behind = 0;
+  for (int i = 0; i < kLines && !triangles.empty(); ++i) {
+    const Triangle& target =
+        triangles[random.GetInt(0, static_cast<int>(triangles.size()) - 1)];
+    const double a = random.Get(0.1, 0.8), b = random.Get(0.1, 0.9 - a);
+    const Vector3d place = a * target.corners[0] + b * target.corners[1] +
+                           (1.0 - a - b) * target.corners[2];
+    const double angle = random.Get(-M_PI, M_PI), up = random.Get(0.05, 1.4);
+    const Vector3d back(std::cos(up) * std::cos(angle),
+                        std::cos(up) * std::sin(angle), -std::sin(up));
+    double farthest = 0.0;
+    bool is_behind = false;
+    for (const Triangle& triangle : triangles) {
+      const double across = triangle.normal.dot(back);
+      const double away =
+          triangle.normal.dot(triangle.corners[0] - place) / across;
+      if (std::abs(across) < 1e-9 || away < farthest - 1e-6) continue;
+      Vector3d corners[3];
+      for (int k = 0; k < 3; ++k) corners[k] = triangle.corners[k] - place;
+      const double u = back.dot(corners[0].cross(corners[1]));
+      const double v = back.dot(corners[1].cross(corners[2]));
+      const double w = back.dot(corners[2].cross(corners[0]));
+      if (std::min({u, v, w}) < 0.0 && std::max({u, v, w}) > 0.0) continue;
+      // Where two sides meet, the one that looks to the camera counts
+      is_behind = across < 0.0 && (is_behind || away > farthest + 1e-6);
+      farthest = std::max(farthest, away);
+    }
+    ++seen;
+    behind += is_behind;
+  }
+  return seen > 0 ? static_cast<double>(behind) / seen : 0.0;
+}
+
 }  // namespace
 
 class EveryWorld : public testing::TestWithParam<std::string> {};
@@ -457,6 +497,14 @@ TEST_P(EveryWorld, HasOnlyMeshesThatCanBeShown) {
   }
 }
 
+// Only those who move can have parts that turn. Nobody shows them for things.
+TEST_P(EveryWorld, HasThingsInOnePiece) {
+  const GeneratedWorld world =
+      Make({{"type", GetParam()}, {"seed", 4}, {"difficulty", 1.0}});
+  for (const auto& thing : world.things)
+    EXPECT_TRUE(world.models[thing.model].parts.empty()) << thing.name;
+}
+
 TEST_P(EveryWorld, HasNoTwoSurfacesInOnePlace) {
   for (double difficulty : {0.0, 1.0}) {
     const GeneratedWorld world =
@@ -487,6 +535,30 @@ TEST_P(EveryWorld, HasNoTwoSurfacesInOnePlace) {
     for (const auto& [names, area] : areas)
       EXPECT_LT(1e4 * area, 1.0) << "cm^2 of " << names;
   }
+}
+
+TEST_P(EveryWorld, ShowsNothingFromBehind) {
+  const GeneratedWorld world =
+      Make({{"type", GetParam()}, {"seed", 4}, {"difficulty", 1.0}});
+  std::map<std::string, double> shares;
+  for (const auto& model : world.models) {
+    if (model.name == "Ceiling") continue;  // nobody gets above it
+    std::vector<Triangle> triangles;
+    AddTriangles("", model.looks[0], Eigen::Affine3d::Identity(), 1e-6,
+                 &triangles);
+    for (const auto& part : model.parts)
+      AddTriangles("", part.look, Eigen::Affine3d::Identity(), 1e-6,
+                   &triangles);
+    triangles.erase(std::remove_if(triangles.begin(), triangles.end(),
+                                   [](const Triangle& triangle) {
+                                     return triangle.name == " leaves" ||
+                                            triangle.name == " needles";
+                                   }),
+                    triangles.end());
+    shares[model.name] =
+        std::max(shares[model.name], GetShareFromBehind(triangles));
+  }
+  for (const auto& [name, share] : shares) EXPECT_LT(share, 0.01) << name;
 }
 
 TEST_P(EveryWorld, HasPeopleAndOtherDronesIfItIsHarder) {

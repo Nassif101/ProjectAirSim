@@ -368,13 +368,17 @@ void ModelBuilder::AddSolidBox(const Vector3d& center, const Vector3d& size) {
 
 void ModelBuilder::AddSolidCone(const Vector3d& from, double radius_from,
                                 const Vector3d& to, double radius_to) {
-  constexpr int kSides = 8;
+  // The flat sides are not more than that inside of the round one
+  constexpr double kInside = 0.03;  // m
+  const double widest = std::max({radius_from, radius_to, 2.0 * kInside});
+  const int sides = std::max(
+      8, static_cast<int>(std::ceil(M_PI / std::acos(1.0 - kInside / widest))));
   const Vector3d along = (to - from).normalized();
   const Vector3d across = GetAcross(along);
   const Vector3d beside = along.cross(across);
   std::vector<Vector3d> points;
-  for (int side = 0; side < kSides; ++side) {
-    const double angle = 2.0 * M_PI * side / kSides;
+  for (int side = 0; side < sides; ++side) {
+    const double angle = 2.0 * M_PI * side / sides;
     const Vector3d outwards =
         std::cos(angle) * across + std::sin(angle) * beside;
     points.push_back(from + radius_from * outwards);

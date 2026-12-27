@@ -13,6 +13,11 @@
 namespace microsoft {
 namespace projectairsim {
 
+// The ground below this area and at least `margin` m around it is a square.
+// This is where it has its corners if it has so many heights in each direction.
+Eigen::AlignedBox2d GetGroundBox(const Eigen::AlignedBox2d& area, double margin,
+                                 int count);
+
 // Makes the ground below this area and at least `margin` m around it.
 // `get_height` tells how high it is at a place to the north and east, and
 // `get_shares` how much there is of each material, all in the same order. What

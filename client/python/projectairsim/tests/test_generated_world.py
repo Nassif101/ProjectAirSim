@@ -16,7 +16,7 @@ from projectairsim import Drone, EnvActor, ProjectAirSimClient, World
 from projectairsim.utils import load_scene_config_as_dict
 
 SCENES = str(Path(__file__).parents[2] / "example_user_scripts" / "sim_config")
-TYPES = ["forest", "gap", "rooms", "warehouse"]
+TYPES = ["forest", "gap", "rooms", "warehouse", "field"]
 
 
 def get_sent_world(scene, **kwargs):
@@ -97,7 +97,8 @@ def test_a_difficult_world_has_less_room(client, kind):
     easy = load(client, kind, seed=5, difficulty=0.0).get_world_info()["measures"]
     hard = load(client, kind, seed=5, difficulty=1.0).get_world_info()["measures"]
 
-    assert hard["narrowest-gap"] < easy["narrowest-gap"]
+    if kind != "field":  # there is always a wide way over it
+        assert hard["narrowest-gap"] < easy["narrowest-gap"]
     if kind != "gap":  # its walls are always as far apart
         assert hard["free-distance"] < easy["free-distance"]
 

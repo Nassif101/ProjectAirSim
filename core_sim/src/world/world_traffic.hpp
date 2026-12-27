@@ -4,6 +4,8 @@
 #ifndef CORE_SIM_SRC_WORLD_WORLD_TRAFFIC_HPP_
 #define CORE_SIM_SRC_WORLD_WORLD_TRAFFIC_HPP_
 
+#include <vector>
+
 #include "core_sim/world/generated_world.hpp"
 #include "world_map.hpp"
 #include "world_settings.hpp"
@@ -22,6 +24,12 @@ void AddPeople(double most, double step, const RobotPlaces& robots,
 // Forklifts that drive by themselves
 void AddForklifts(double most, double step, const RobotPlaces& robots,
                   WorldSettings* settings, GeneratedWorld* world);
+
+// Cars and vans that go around on a closed road, which is given by places in
+// its middle
+void AddVehicles(double most, const std::vector<Eigen::Vector2d>& road,
+                 const RobotPlaces& robots, WorldSettings* settings,
+                 GeneratedWorld* world);
 
 // Other drones, this high over the ground. The map has to be for that height.
 void AddOtherDrones(double most, double height, const WorldMap& map,

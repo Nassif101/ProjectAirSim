@@ -33,6 +33,10 @@ void MakeRooms(const RobotPlaces& robots, WorldSettings* settings,
 void MakeWarehouse(const RobotPlaces& robots, WorldSettings* settings,
                    GeneratedWorld* world);
 
+// Hilly fields with farms along a road
+void MakeField(const RobotPlaces& robots, WorldSettings* settings,
+               GeneratedWorld* world);
+
 }  // namespace projectairsim
 }  // namespace microsoft
 

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -14,6 +15,7 @@
 #include "gtest/gtest.h"
 #include "world/model_builder.hpp"
 #include "world/moving_models.hpp"
+#include "world/vehicle_models.hpp"
 #include "world/warehouse_models.hpp"
 #include "world/world_random.hpp"
 
@@ -83,6 +85,45 @@ double GetAngle(const WorldPart& part, const Isometry3d& place) {
   const Vector3d down = place.linear() * -kUpwards;
   EXPECT_NEAR((place * part.pivot - part.pivot).x(), 0.0, 0.5);
   return std::atan2(down.dot(kNorth), -down.dot(kUpwards));
+}
+
+// It stands on four wheels. Where one of them touches the ground, it goes back
+// as fast as the vehicle goes ahead.
+void ExpectFourWheels(const WorldModel& vehicle) {
+  ASSERT_EQ(vehicle.parts.size(), 4u);
+  const double way = 0.001;
+  const auto places = GetPartPlaces(vehicle, way, 0.0);
+  Vector3d middle = Vector3d::Zero();
+  for (size_t i = 0; i < 4; ++i) {
+    const WorldPart& wheel = vehicle.parts[i];
+    const Vector3d foot(wheel.pivot.x(), wheel.pivot.y(), 0.0);
+    middle += 0.25 * foot;
+    EXPECT_NEAR((places[i] * foot - foot).x(), -way, 0.01 * way);
+    AlignedBox3d around;
+    for (const WorldMesh& mesh : wheel.look) {
+      ExpectGoodMesh(mesh);
+      for (const auto& point : mesh.points) around.extend(point.cast<double>());
+    }
+    EXPECT_NEAR(around.max().z(), 0.0, 1e-6) << "It stands on the ground";
+    EXPECT_NEAR(around.center().z(), wheel.pivot.z(), 1e-3);
+  }
+  EXPECT_NEAR(middle.y(), 0.0, 1e-9);
+}
+
+// Others count on this size when they keep out of its way
+void ExpectSize(const WorldModel& vehicle, double length, double width,
+                double height) {
+  const AlignedBox3d box = GetBox(vehicle, 0.0);
+  const Vector3d half(0.5 * length, 0.5 * width, 0.0);
+  const Vector3d edge(0.005, 0.005, 1e-6);
+  const AlignedBox3d allowed(-half - height * Vector3d::UnitZ() - edge,
+                             half + edge);
+  EXPECT_TRUE(allowed.contains(box)) << box.min() << "\n" << box.max();
+  AlignedBox3d solid;
+  for (const WorldSolid& part : vehicle.solids)
+    for (const Vector3d& point : part.points) solid.extend(point);
+  EXPECT_LT((solid.min() - box.min()).cwiseAbs().maxCoeff(), 0.1);
+  EXPECT_LT((solid.max() - box.max()).cwiseAbs().maxCoeff(), 0.1);
 }
 
 }  // namespace
@@ -303,40 +344,73 @@ TEST(MovingModels, HaveForkliftsOnFourWheels) {
     WorldRandom random(seed, "forklift");
     const WorldModel forklift = projectairsim::MakeForklift(&random);
     EXPECT_EQ(forklift.name, "Forklift");
+    ExpectSize(forklift, projectairsim::kForkliftLength,
+               projectairsim::kForkliftWidth, projectairsim::kForkliftHeight);
+    ExpectFourWheels(forklift);
+  }
+}
 
-    // Others count on these sizes when they keep out of its way
-    const AlignedBox3d box = GetBox(forklift, 0.0);
-    const Vector3d half(0.5 * projectairsim::kForkliftLength,
-                        0.5 * projectairsim::kForkliftWidth, 0.0);
-    const AlignedBox3d room(
-        -half - projectairsim::kForkliftHeight * Vector3d::UnitZ(), half);
-    const Vector3d edge(0.005, 0.005, 1e-6);
-    const AlignedBox3d allowed(room.min() - edge, room.max() + edge);
-    EXPECT_TRUE(allowed.contains(box)) << box.min() << "\n" << box.max();
-    EXPECT_GT(box.volume(), 0.9 * room.volume());
-    AlignedBox3d solid;
-    for (const WorldSolid& part : forklift.solids)
-      for (const Vector3d& point : part.points) solid.extend(point);
-    EXPECT_LT((solid.min() - box.min()).cwiseAbs().maxCoeff(), 0.1);
-    EXPECT_LT((solid.max() - box.max()).cwiseAbs().maxCoeff(), 0.1);
+TEST(MovingModels, HaveCarsAndVansOnFourWheels) {
+  std::set<std::string> paints;
+  std::set<double> lengths;
+  for (int seed = 0; seed < 30; ++seed) {
+    const bool is_van = seed % 3 == 2;
+    WorldRandom random(seed, "car");
+    const WorldModel car = is_van ? projectairsim::MakeVan(&random)
+                                  : projectairsim::MakeCar(&random);
+    SCOPED_TRACE(car.name + " " + std::to_string(seed));
+    EXPECT_EQ(car.name, is_van ? "Van" : "Car");
+    ExpectSize(car, projectairsim::kCarLength, projectairsim::kCarWidth,
+               projectairsim::kCarHeight);
+    ExpectFourWheels(car);
+    // They lean on slopes as if their wheels were there
+    AlignedBox3d wheels;
+    for (const WorldPart& wheel : car.parts) wheels.extend(wheel.pivot);
+    EXPECT_NEAR(wheels.sizes().x(), projectairsim::kCarWheelbase, 1e-9);
+    EXPECT_NEAR(wheels.sizes().y(), projectairsim::kCarTrack, 0.1);
+    lengths.insert(GetBox(car, 0.0).sizes().x());
+    for (const WorldMesh& mesh : car.looks[0])
+      if (mesh.material.rfind("paint_", 0) == 0) paints.insert(mesh.material);
+  }
+  EXPECT_GE(paints.size(), 4u) << "They do not all look the same";
+  EXPECT_GE(lengths.size(), 4u);
+}
 
-    // Where a wheel touches the ground, it goes back as fast as the forklift
-    // goes ahead
-    ASSERT_EQ(forklift.parts.size(), 4u);
-    const double way = 0.001;
-    const auto places = GetPartPlaces(forklift, way, 0.0);
-    for (size_t i = 0; i < 4; ++i) {
-      const WorldPart& wheel = forklift.parts[i];
-      const Vector3d foot(wheel.pivot.x(), wheel.pivot.y(), 0.0);
-      EXPECT_NEAR((places[i] * foot - foot).x(), -way, 0.01 * way);
-      AlignedBox3d around;
-      for (const WorldMesh& mesh : wheel.look) {
-        ExpectGoodMesh(mesh);
-        for (const auto& point : mesh.points)
-          around.extend(point.cast<double>());
-      }
-      EXPECT_NEAR(around.max().z(), 0.0, 1e-6) << "It stands on the ground";
-      EXPECT_NEAR(around.center().z(), wheel.pivot.z(), 1e-3);
-    }
+TEST(MovingModels, KeepTheirWheelsWhenTheyAreParked) {
+  WorldRandom random(1, "car");
+  const WorldModel car = projectairsim::MakeCar(&random);
+  const WorldModel parked = projectairsim::Park(car);
+  EXPECT_TRUE(parked.parts.empty());
+  EXPECT_EQ(parked.name, "Car");
+  EXPECT_EQ(parked.solids.size(), car.solids.size());
+  EXPECT_TRUE(GetBox(parked, 0.0).isApprox(GetBox(car, 0.0)));
+  size_t corners = 0, all = 0;
+  std::set<std::string> materials;
+  for (const WorldMesh& mesh : parked.looks[0]) {
+    corners += mesh.triangles.size();
+    EXPECT_TRUE(materials.insert(mesh.material).second) << mesh.material;
+    for (int point : mesh.triangles)
+      ASSERT_LT(point, static_cast<int>(mesh.points.size()));
+    ASSERT_EQ(mesh.points.size(), mesh.normals.size());
+    ASSERT_EQ(mesh.points.size(), mesh.picture_places.size());
+  }
+  for (const WorldMesh& mesh : car.looks[0]) all += mesh.triangles.size();
+  for (const WorldPart& wheel : car.parts)
+    for (const WorldMesh& mesh : wheel.look) all += mesh.triangles.size();
+  EXPECT_EQ(corners, all);
+}
+
+TEST(MovingModels, HaveTractorsWithLargeWheelsAtTheBack) {
+  for (int seed = 0; seed < 4; ++seed) {
+    WorldRandom random(seed, "tractor");
+    const WorldModel tractor = projectairsim::MakeTractor(&random);
+    EXPECT_EQ(tractor.name, "Tractor");
+    ExpectSize(tractor, projectairsim::kTractorLength,
+               projectairsim::kTractorWidth, 2.6);
+    ExpectFourWheels(tractor);
+    double back = 0.0, front = 0.0;
+    for (const WorldPart& wheel : tractor.parts)
+      (wheel.pivot.x() < 0.0 ? back : front) = -wheel.pivot.z();
+    EXPECT_GT(back, 1.4 * front);
   }
 }

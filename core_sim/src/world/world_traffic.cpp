@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "moving_models.hpp"
+#include "vehicle_models.hpp"
 #include "warehouse_models.hpp"
 #include "world_paths.hpp"
 #include "world_random.hpp"
@@ -68,6 +69,27 @@ void AddForklifts(double most, double step, const RobotPlaces& robots,
   AddTravelers(forklift, count,
                AddModels(MakeForklift, count, "forklift", world), map, robots,
                world);
+}
+
+void AddVehicles(double most, const std::vector<Eigen::Vector2d>& road,
+                 const RobotPlaces& robots, WorldSettings* settings,
+                 GeneratedWorld* world) {
+  const int count = settings->GetCount("vehicles", 0.0, most, kMost);
+  Traveler vehicle;
+  vehicle.radius = 0.5 * kCarWidth;
+  vehicle.half_length = 0.5 * kCarLength;
+  vehicle.speed = settings->Get("vehicles-speed", 5.0, 12.0, 0.5, 30.0);
+  vehicle.acceleration = 2.5;
+  vehicle.keeps_right = 1.4;
+  vehicle.wheelbase = kCarWheelbase;
+  vehicle.track = kCarTrack;
+  if (count == 0) return;
+  std::vector<int> models = AddModels(MakeCar, count, "car", world);
+  for (int i = 1; i < count; i += 3) {  // every third one is a van
+    WorldRandom random(world->seed, "van " + std::to_string(i));
+    world->models[models[i]] = MakeVan(&random);
+  }
+  AddTraffic(vehicle, count, models, road, robots, world);
 }
 
 void AddOtherDrones(double most, double height, const WorldMap& map,

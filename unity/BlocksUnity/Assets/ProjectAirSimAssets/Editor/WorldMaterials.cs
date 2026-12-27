@@ -39,6 +39,8 @@ namespace UnityProjectAirSim.Editor
             var sheet = new Vector2(2.0f, 2.0f);
             MakeMaterial("sheet_white", 0.4f, new Color(0.88f, 0.88f, 0.86f), "metal_sheet", sheet);
             MakeMaterial("sheet_gray", 0.4f, new Color(0.55f, 0.57f, 0.60f), "metal_sheet", sheet);
+            MakeMaterial("sheet_red", 0.4f, new Color(0.48f, 0.12f, 0.10f), "metal_sheet", sheet);
+            MakeMaterial("sheet_green", 0.4f, new Color(0.17f, 0.30f, 0.22f), "metal_sheet", sheet);
             MakeMaterial("wood", 0.4f, picture: "wood", size: new Vector2(1.8f, 1.8f));
             MakeMaterial("wood_dark", 0.4f, picture: "wood_dark", size: new Vector2(2.0f, 2.0f));
             MakeMaterial("wood_cut", 0.1f, new Color(1.0f, 0.95f, 0.8f), "wood",
@@ -48,6 +50,13 @@ namespace UnityProjectAirSim.Editor
             MakeGround("moss", 0.05f, new Vector2(2.0f, 2.0f), new Color(0.76f, 0.88f, 0.74f));
             MakeGround("soil", 0.05f, new Vector2(2.1f, 2.1f));
             MakeGround("grass", 0.1f, new Vector2(2.0f, 2.0f), new Color(0.80f, 0.96f, 0.82f));
+            MakeGround("crop", 0.1f, new Vector2(1.2f, 1.2f), new Color(1.12f, 1.09f, 0.93f),
+                       "grass");
+            MakeGround("asphalt", 0.2f, new Vector2(2.1f, 2.1f), new Color(1.2f, 1.2f, 1.2f));
+            MakeMaterial("straw", 0.05f, new Color(1.27f, 1.24f, 1.10f), "grass",
+                         new Vector2(0.8f, 0.8f));
+            MakeMaterial("roof_tiles", 0.2f, picture: "roof_tiles",
+                         size: new Vector2(2.5f, 2.5f));
 
             // Cloth with one colour, with the weave of a picture
             var weave = new Vector2(0.27f, 0.27f);
@@ -74,6 +83,10 @@ namespace UnityProjectAirSim.Editor
             MakeMaterial("paint_orange", 0.5f, new Color(0.85f, 0.36f, 0.08f));
             MakeMaterial("paint_yellow", 0.5f, new Color(0.92f, 0.70f, 0.08f));
             MakeMaterial("paint_gray", 0.5f, new Color(0.55f, 0.57f, 0.60f));
+            MakeMaterial("paint_red", 0.6f, new Color(0.60f, 0.07f, 0.06f));
+            MakeMaterial("paint_white", 0.6f, new Color(0.88f, 0.88f, 0.86f));
+            MakeMaterial("paint_green", 0.6f, new Color(0.08f, 0.27f, 0.13f));
+            MakeMaterial("window", 0.9f, new Color(0.10f, 0.12f, 0.14f));  // dark behind it
             MakeMaterial("leather", 0.5f, new Color(0.30f, 0.18f, 0.10f));
             MakeMaterial("skin_light", 0.35f, new Color(0.87f, 0.68f, 0.57f));
             MakeMaterial("skin_tan", 0.35f, new Color(0.70f, 0.50f, 0.37f));
@@ -118,13 +131,14 @@ namespace UnityProjectAirSim.Editor
 
         // For the terrain, and as a material for what lies beyond its edge
         private static void MakeGround(string name, float smoothness, Vector2 size,
-                                       Color? colour = null)
+                                       Color? colour = null, string picture = null)
         {
-            MakeMaterial(name, smoothness, colour, name, size);
+            picture ??= name;
+            MakeMaterial(name, smoothness, colour, picture, size);
             Save(new TerrainLayer
             {
-                diffuseTexture = GetPicture(name + ".jpg"),
-                normalMapTexture = GetPicture(name + "_normal.jpg", isNormal: true),
+                diffuseTexture = GetPicture(picture + ".jpg"),
+                normalMapTexture = GetPicture(picture + "_normal.jpg", isNormal: true),
                 diffuseRemapMax = (colour ?? Color.white).linear,
                 tileSize = size,
                 smoothness = smoothness

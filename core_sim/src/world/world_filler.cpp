@@ -19,6 +19,19 @@ int WorldFiller::AddModel(WorldModel model) {
   return static_cast<int>(world_->models.size()) - 1;
 }
 
+std::vector<int> WorldFiller::AddModels(int count, const std::string& name,
+                                        uint64_t seed,
+                                        WorldModel (*make)(const std::string&,
+                                                           WorldRandom*),
+                                        const std::string& part) {
+  std::vector<int> models;
+  for (int i = 0; i < count; ++i) {
+    WorldRandom random(seed, part + " " + std::to_string(i));
+    models.push_back(AddModel(make(name, &random)));
+  }
+  return models;
+}
+
 void WorldFiller::Add(int model, const Vector3d& place, double heading,
                       double size) {
   Add(model, place,

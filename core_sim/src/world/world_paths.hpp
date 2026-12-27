@@ -25,6 +25,8 @@ struct Traveler {
   double acceleration = 1.5;  // m/s², at most
   double keeps_right = 0.0;   // m, from the middle of the way, if there is room
   double reach = 8.0;         // m, how far it goes away from the route
+  // m, between its wheels. Whoever has some leans like the ground below them.
+  double wheelbase = 0.0, track = 0.0;
 };
 
 // Sends so many of them on their way. Each one goes around on its own path,
@@ -35,6 +37,15 @@ struct Traveler {
 void AddTravelers(const Traveler& traveler, int count,
                   const std::vector<int>& models, const WorldMap& map,
                   const RobotPlaces& robots, GeneratedWorld* world);
+
+// Sends so many vehicles around on a closed road, which is given by places in
+// its middle. They keep to the right and drive to both sides, those to the same
+// side as far apart as possible. Each one is called like its model. They do not
+// use a side that comes close to a robot.
+void AddTraffic(const Traveler& traveler, int count,
+                const std::vector<int>& models,
+                const std::vector<Eigen::Vector2d>& road,
+                const RobotPlaces& robots, GeneratedWorld* world);
 
 }  // namespace projectairsim
 }  // namespace microsoft

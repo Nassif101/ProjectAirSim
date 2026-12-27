@@ -35,23 +35,30 @@ double WorldGround::GetDepth(double north, double east) const {
   return first + in_y * (corner - first) + in_x * (last_one - corner);
 }
 
+Eigen::AlignedBox2d GetGroundBox(const Eigen::AlignedBox2d& area, double margin,
+                                 int count) {
+  const double size = area.sizes().maxCoeff() + 2.0 * margin;
+  const double step = std::ceil(20.0 * size / (count - 1)) / 20.0;
+  const Eigen::Vector2d middle = area.center();
+  const double half = 0.5 * (count - 1) * step;
+  // The origin is one of the heights, so it is exactly as high as it should be
+  const Eigen::Vector2d corner(-step * std::round((half - middle.x()) / step),
+                               -step * std::round((half - middle.y()) / step));
+  return Eigen::AlignedBox2d(
+      corner, corner + Eigen::Vector2d::Constant((count - 1) * step));
+}
+
 WorldGround MakeGround(
     const Eigen::AlignedBox2d& area, double margin, int count,
     const std::function<double(double north, double east)>& get_height,
     const std::vector<std::string>& materials,
     const std::function<std::vector<double>(double north, double east)>&
         get_shares) {
+  const Eigen::AlignedBox2d box = GetGroundBox(area, margin, count);
   WorldGround ground;
   ground.count = count;
-  const double size = area.sizes().maxCoeff() + 2.0 * margin;
-  ground.step = std::ceil(20.0 * size / (count - 1)) / 20.0;
-  const Eigen::Vector2d middle = area.center();
-  const double half = 0.5 * (count - 1) * ground.step;
-  // The origin is one of the heights, so it is exactly as high as it should be
-  ground.place.x() =
-      -ground.step * std::round((half - middle.x()) / ground.step);
-  ground.place.y() =
-      -ground.step * std::round((half - middle.y()) / ground.step);
+  ground.step = box.sizes().x() / (count - 1);
+  ground.place = box.min();
   ground.materials = materials;
   ground.depths.reserve(static_cast<size_t>(count) * count);
   ground.shares.reserve(ground.depths.capacity() * materials.size());

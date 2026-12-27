@@ -27,18 +27,6 @@ using Eigen::Vector3d;
 constexpr double kFlightHeight = 1.8;  // m, of the route
 constexpr double kFlatStart = 4.0;     // m around the start
 
-// Some models of the same kind, so that not all things look the same
-std::vector<int> AddModels(int count, const std::string& name, uint64_t seed,
-                           WorldModel (*make)(const std::string&, WorldRandom*),
-                           const std::string& part, WorldFiller* filler) {
-  std::vector<int> models;
-  for (int i = 0; i < count; ++i) {
-    WorldRandom random(seed, part + " " + std::to_string(i));
-    models.push_back(filler->AddModel(make(name, &random)));
-  }
-  return models;
-}
-
 WorldGround MakeHills(uint64_t seed, double height, const AlignedBox2d& area,
                       double margin) {
   const WorldNoise hills(seed, "hills"), moss(seed, "moss"), soil(seed, "soil");
@@ -93,14 +81,13 @@ void MakeForest(const RobotPlaces& robots, WorldSettings* settings,
     for (const Vector3d& robot : robots) filler.KeepFree(robot.head<2>(), 2.0);
 
     const auto conifers =
-        AddModels(5, "Tree", seed, MakeConifer, "conifer", &filler);
+        filler.AddModels(5, "Tree", seed, MakeConifer, "conifer");
     const auto broadleaves =
-        AddModels(3, "Tree", seed, MakeBroadleaf, "broadleaf", &filler);
-    const auto bushes = AddModels(4, "Bush", seed, MakeBush, "bush", &filler);
-    const auto rocks = AddModels(4, "Rock", seed, MakeRock, "rock", &filler);
-    const auto logs = AddModels(2, "Log", seed, MakeLog, "log", &filler);
-    const auto stumps =
-        AddModels(2, "Stump", seed, MakeStump, "stump", &filler);
+        filler.AddModels(3, "Tree", seed, MakeBroadleaf, "broadleaf");
+    const auto bushes = filler.AddModels(4, "Bush", seed, MakeBush, "bush");
+    const auto rocks = filler.AddModels(4, "Rock", seed, MakeRock, "rock");
+    const auto logs = filler.AddModels(2, "Log", seed, MakeLog, "log");
+    const auto stumps = filler.AddModels(2, "Stump", seed, MakeStump, "stump");
 
     const std::string again = attempt > 0 ? " " + std::to_string(attempt) : "";
     const WorldNoise mixture(seed, "mixture");

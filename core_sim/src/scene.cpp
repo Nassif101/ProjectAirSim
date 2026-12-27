@@ -1711,12 +1711,17 @@ void Scene::Loader::AddMover(const WorldMover& mover) {
     for (int axis = 0; axis < 3; ++axis)
       speeds[axis].push_back(static_cast<float>(speed[axis]));
   }
-  const std::vector<float> level(times.size(), 0.0f);
-  impl_.AddNEDTrajectory(mover.name, times, x, y, z, level, level, yaw,
+  const auto get_angles = [&](const std::vector<double>& angles) {
+    return angles.empty() ? std::vector<float>(times.size(), 0.0f)
+                          : std::vector<float>(angles.begin(), angles.end());
+  };
+  const auto roll = get_angles(mover.rolls), pitch = get_angles(mover.pitches);
+  impl_.AddNEDTrajectory(mover.name, times, x, y, z, roll, pitch, yaw,
                          speeds[0], speeds[1], speeds[2]);
 
-  const Transform start(Vector3(x[0], y[0], z[0]),
-                        TransformUtils::ToQuaternion(0.0f, 0.0f, yaw[0]));
+  const Transform start(
+      Vector3(x[0], y[0], z[0]),
+      TransformUtils::ToQuaternion(roll[0], pitch[0], yaw[0]));
   std::unique_ptr<EnvActor> actor(
       new EnvActor(mover.name, start, impl_.logger_, impl_.topic_manager_,
                    impl_.topic_path_ + "/env_actors", impl_.service_manager_,

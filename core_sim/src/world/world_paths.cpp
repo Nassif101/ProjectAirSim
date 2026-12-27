@@ -165,6 +165,29 @@ Path FindPath(const Traveler& traveler, const WorldMap& map,
   return path;
 }
 
+// Puts a vehicle on its wheels at this place
+void AddStand(const Vector2d& place, double heading, const Traveler& traveler,
+              const GeneratedWorld& world, WorldMover* mover) {
+  const Vector2d ahead =
+      0.5 * traveler.wheelbase * GetHeading(heading).head<2>();
+  const Vector2d right =
+      0.5 * traveler.track * GetHeading(heading + 0.5 * M_PI).head<2>();
+  const auto get_depth = [&](const Vector2d& wheel) {
+    return world.GetFloor(place.x() + wheel.x(), place.y() + wheel.y());
+  };
+  const double front_right = get_depth(ahead + right);
+  const double front_left = get_depth(ahead - right);
+  const double back_right = get_depth(right - ahead);
+  const double back_left = get_depth(-ahead - right);
+  const double front = 0.5 * (front_right + front_left);
+  const double back = 0.5 * (back_right + back_left);
+  mover->places.emplace_back(place.x(), place.y(), 0.5 * (front + back));
+  mover->pitches.push_back(std::atan2(back - front, traveler.wheelbase));
+  mover->rolls.push_back(
+      std::atan2(0.5 * (front_right + back_right - front_left - back_left),
+                 traveler.track));
+}
+
 // Goes around on this path as fast as it can
 WorldMover Travel(const Path& path, const Traveler& traveler,
                   const GeneratedWorld& world) {
@@ -174,14 +197,18 @@ WorldMover Travel(const Path& path, const Traveler& traveler,
   mover.half_width = traveler.radius;
   for (int i = 0; i <= count; ++i) {
     const Vector2d& place = path[i % count];
-    const double depth = world.GetFloor(place.x(), place.y());
-    mover.places.emplace_back(place.x(), place.y(), depth - traveler.height);
     const Vector2d ahead =
         path[(i + 1) % count] - path[(i + count - 1) % count];
     const double heading = std::atan2(ahead.y(), ahead.x());
     const double before = i > 0 ? mover.headings.back() : heading;
     mover.headings.push_back(before +
                              std::remainder(heading - before, 2.0 * M_PI));
+    if (traveler.wheelbase > 0.0) {
+      AddStand(place, heading, traveler, world, &mover);
+    } else {
+      const double depth = world.GetFloor(place.x(), place.y());
+      mover.places.emplace_back(place.x(), place.y(), depth - traveler.height);
+    }
   }
 
   std::vector<double> ways, speeds(count, traveler.speed);
@@ -315,6 +342,53 @@ void AddTravelers(const Traveler& traveler, int count,
       if (has_path) movers.push_back(std::move(mover));
     }
     if (!has_path) return;
+  }
+}
+
+void AddTraffic(const Traveler& traveler, int count,
+                const std::vector<int>& models,
+                const std::vector<Vector2d>& road, const RobotPlaces& robots,
+                GeneratedWorld* world) {
+  WorldRandom random(world->seed, "traffic");
+  const int first = random.GetInt(0, 1);
+  int number = 0;
+  for (int side : {first, 1 - first}) {
+    // A half of them, or one more
+    const int many = side == first ? (count + 1) / 2 : count / 2;
+    Path middle = road;
+    if (side == 1) std::reverse(middle.begin(), middle.end());
+    Path lane;
+    for (size_t i = 0; i < middle.size(); ++i) {
+      const Vector2d ahead = middle[(i + 1) % middle.size()] -
+                             middle[(i + middle.size() - 1) % middle.size()];
+      const Vector2d right = Vector2d(-ahead.y(), ahead.x()).normalized();
+      lane.push_back(middle[i] + traveler.keeps_right * right);
+    }
+    const bool is_free =
+        std::none_of(robots.begin(), robots.end(), [&](const Vector3d& robot) {
+          return std::any_of(lane.begin(), lane.end(),
+                             [&](const Vector2d& place) {
+                               return (robot.head<2>() - place).norm() <
+                                      kFromRobots + traveler.radius;
+                             });
+        });
+    if (!is_free) continue;
+
+    // All need the same time for one round, so they never meet
+    const std::vector<double> times = Travel(lane, traveler, *world).times;
+    const double start = random.Get(0.0, 1.0);
+    for (int i = 0; i < many; ++i) {
+      const double time =
+          std::fmod(start + double(i) / many, 1.0) * times.back();
+      Path path = lane;
+      const auto place = std::upper_bound(times.begin(), times.end() - 1, time);
+      std::rotate(path.begin(), path.begin() + (place - times.begin() - 1),
+                  path.end());
+      WorldMover mover = Travel(path, traveler, *world);
+      mover.model = models[number % models.size()];
+      mover.name = world->models[mover.model].name + std::to_string(++number);
+      world->movers.push_back(std::move(mover));
+    }
   }
 }
 

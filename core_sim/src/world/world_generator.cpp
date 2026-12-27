@@ -26,7 +26,8 @@ struct WorldType {
 constexpr WorldType kTypes[] = {{"forest", MakeForest},
                                 {"gap", MakeGaps},
                                 {"rooms", MakeRooms},
-                                {"warehouse", MakeWarehouse}};
+                                {"warehouse", MakeWarehouse},
+                                {"field", MakeField}};
 
 // To the millimetre
 
