@@ -67,6 +67,16 @@ class EnvActor : public Actor {
 
   const Kinematics& GetKinematics() const;
 
+  // Its path starts at this time (seconds) and not at 0
+  void StartPathAt(double time);
+
+  struct State {
+    double time = 0.0;  // s, when it was there
+    projectairsim::Pose pose;
+    double way_length = 0.0;  // m, how far it has gone so far, without jumps
+  };
+  State GetState() const;
+
   // Where it was before the last step and where it is now. Both are the same if
   // it was put there, such as onto the start of its path.
   struct Way {

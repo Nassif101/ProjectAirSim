@@ -136,6 +136,12 @@ TEST_P(EveryWorld, IsTheSameForTheSameSeed) {
   EXPECT_EQ(a.Describe(), b.Describe());
   EXPECT_EQ(a.ground.depths, b.ground.depths);
   EXPECT_EQ(a.ground.shares, b.ground.shares);
+  ASSERT_EQ(a.movers.size(), b.movers.size());
+  for (size_t i = 0; i < a.movers.size(); ++i) {
+    EXPECT_EQ(a.movers[i].times, b.movers[i].times);
+    EXPECT_EQ(a.movers[i].places, b.movers[i].places);
+    EXPECT_EQ(a.movers[i].headings, b.movers[i].headings);
+  }
   ASSERT_EQ(a.models.size(), b.models.size());
   for (size_t i = 0; i < a.models.size(); ++i) {
     ASSERT_EQ(a.models[i].looks.size(), b.models[i].looks.size());
@@ -199,13 +205,21 @@ TEST_P(EveryWorld, GivesEverythingItsOwnName) {
     ASSERT_LT(thing.model, static_cast<int>(world.models.size()));
   }
   EXPECT_GT(names.size(), 20u);
+  EXPECT_FALSE(world.movers.empty());
+  for (const auto& mover : world.movers) {
+    EXPECT_TRUE(names.insert(mover.name).second) << mover.name;
+    ASSERT_GE(mover.model, 0);
+    ASSERT_LT(mover.model, static_cast<int>(world.models.size()));
+  }
 }
 
 TEST_P(EveryWorld, HasOnlyMeshesThatCanBeShown) {
   const GeneratedWorld world = Make({{"type", GetParam()}, {"seed", 4}});
   for (const auto& model : world.models) {
     ASSERT_FALSE(model.looks.empty()) << model.name;
-    for (const auto& look : model.looks) {
+    auto looks = model.looks;
+    for (const auto& part : model.parts) looks.push_back(part.look);
+    for (const auto& look : looks) {
       EXPECT_FALSE(look.empty()) << model.name;
       for (const WorldMesh& mesh : look) {
         EXPECT_FALSE(mesh.material.empty());
@@ -223,6 +237,72 @@ TEST_P(EveryWorld, HasOnlyMeshesThatCanBeShown) {
           ASSERT_TRUE(mesh.picture_places[i].allFinite()) << model.name;
         }
       }
+    }
+  }
+}
+
+TEST_P(EveryWorld, HasPeopleAndOtherDronesIfItIsHarder) {
+  const auto count = [](const GeneratedWorld& world, const std::string& name) {
+    return std::count_if(world.movers.begin(), world.movers.end(),
+                         [&](const auto& mover) {
+                           return mover.name.compare(0, name.size(), name) == 0;
+                         });
+  };
+  for (const int seed : {1, 2, 3}) {
+    SCOPED_TRACE(seed);
+    json settings = {{"type", GetParam()}, {"seed", seed}, {"difficulty", 0}};
+    const GeneratedWorld easy = Make(settings);
+    EXPECT_TRUE(easy.movers.empty());
+    EXPECT_EQ(easy.settings["people"], 0);
+    EXPECT_EQ(easy.settings["other-drones"], 0);
+
+    settings["people"] = 3;
+    settings["people-speed"] = 1.2;
+    settings["other-drones"] = 1;
+    settings["other-drones-speed"] = 2.5;
+    const GeneratedWorld world = Make(settings);
+    EXPECT_EQ(count(world, "Person"), 3);
+    EXPECT_EQ(count(world, "OtherDrone"), 1);
+    EXPECT_EQ(world.things.size(), easy.things.size());
+    EXPECT_EQ(world.route, easy.route) << "Nothing else changes";
+    EXPECT_NE(world.movers[0].model, world.movers[1].model)
+        << "Everybody looks different";
+    for (const auto& mover : world.movers) {
+      const bool is_drone = mover.name[0] == 'O';
+      double fastest = 0.0;
+      for (size_t i = 1; i < mover.times.size(); ++i) {
+        fastest =
+            std::max(fastest, (mover.places[i] - mover.places[i - 1]).norm() /
+                                  (mover.times[i] - mover.times[i - 1]));
+        const Vector3d& place = mover.places[i];
+        const double height =
+            world.ground.GetDepth(place.x(), place.y()) - place.z();
+        EXPECT_NEAR(height, is_drone ? -world.route[0].z() : 0.0, 1e-6);
+      }
+      EXPECT_LT(fastest, (is_drone ? 2.5 : 1.2) + 1e-6);
+      EXPECT_GT(fastest, (is_drone ? 1.5 : 1.0));
+      EXPECT_EQ(world.models[mover.model].name,
+                mover.name.substr(0, mover.name.size() - 1));
+      for (const auto& solid : world.models[mover.model].solids)
+        for (const Vector3d& point : solid.points)
+          EXPECT_LE(point.head<2>().norm() + solid.radius, mover.radius);
+    }
+
+    const json movers = world.Describe()["movers"];
+    ASSERT_EQ(movers.size(), 4u);
+    const json& person = movers[0];
+    EXPECT_EQ(person["name"], "Person1");
+    EXPECT_NEAR(person["position"][0], world.movers[0].places[0].x(), 1e-3);
+    EXPECT_NEAR(person["duration"], world.movers[0].times.back(), 1e-3);
+    EXPECT_NEAR(person["radius"], world.movers[0].radius, 1e-3);
+    EXPECT_NEAR(person["speed"], 1.2, 0.2);
+    EXPECT_GT(person["path-length"], 5.0);
+    EXPECT_LT(person["min"][2], -1.4) << "As high as it is";
+    Eigen::AlignedBox3d path;
+    for (const Vector3d& place : world.movers[0].places) path.extend(place);
+    for (int i : {0, 1}) {
+      EXPECT_NEAR(person["min"][i], path.min()[i] - 0.3, 2e-3);
+      EXPECT_NEAR(person["max"][i], path.max()[i] + 0.3, 2e-3);
     }
   }
 }
@@ -283,6 +363,7 @@ TEST(WorldGenerator, HasNoTwoNamesWithTheSameLabel) {
       const auto world =
           Make({{"type", type}, {"seed", seed}, {"difficulty", 1}});
       for (const auto& thing : world.things) add(thing.name);
+      for (const auto& mover : world.movers) add(mover.name);
     }
   }
   EXPECT_GT(names.size(), 15u);
@@ -341,6 +422,22 @@ TEST(RoomsWorld, HasDoorsForEveryRoomAndLampsInTheLightOnes) {
   const GeneratedWorld dark =
       Make({{"type", "rooms"}, {"seed", 6}, {"dark-rooms", 1.0}});
   EXPECT_LT(dark.lamps.size(), world.lamps.size());
+}
+
+TEST(RoomsWorld, HasPeopleWhoGetAround) {
+  double length = 0.0;
+  int count = 0;
+  for (int seed = 1; seed <= 8; ++seed) {
+    const GeneratedWorld world =
+        Make({{"type", "rooms"}, {"seed", seed}, {"difficulty", 1.0}});
+    for (const auto& mover : world.movers) {
+      ++count;
+      for (size_t i = 1; i < mover.places.size(); ++i)
+        length += (mover.places[i] - mover.places[i - 1]).norm();
+    }
+  }
+  EXPECT_EQ(count, 8 * 5);
+  EXPECT_GT(length / count, 17.0) << "They do not stay in one room";
 }
 
 // Whatever stands in the building, the doors are the narrowest places

@@ -37,13 +37,33 @@ struct WorldSolid {
   double radius = 0.0;
 };
 
+// A part of a model that turns while the model moves, like a leg or a rotor
+struct WorldPart {
+  int parent = -1;  // the part that it hangs on, which comes before it, or -1
+  std::vector<WorldMesh> look;  // where it is as long as nothing has turned
+  Eigen::Vector3d pivot = Eigen::Vector3d::Zero();  // turns around this place
+  Eigen::Vector3d axis = Eigen::Vector3d::UnitZ();  // clockwise along this
+  double turns_per_m = 0.0;                         // that the model has gone
+  double turns_per_s = 0.0;
+  double start = 0.0;  // turns, at the beginning
+  // rad. A part with angles does not go around. It is once per turn at each of
+  // them, one after the other in equal times, and moves smoothly in between.
+  std::vector<double> angles;
+};
+
 struct WorldModel {
   std::string name;
   // How it looks. The first one has the most details, the others are for things
   // that are farther away.
   std::vector<std::vector<WorldMesh>> looks;
   std::vector<WorldSolid> solids;
+  std::vector<WorldPart> parts;
 };
+
+// How far each part of a model has turned and moved after a way in m and a time
+// in s, for points from the origin of the model
+std::vector<Eigen::Isometry3d> GetPartPlaces(const WorldModel& model,
+                                             double way, double time);
 
 // Something that stays where it is
 struct WorldThing {
@@ -62,6 +82,7 @@ struct WorldMover {
   std::vector<double> times;
   std::vector<Eigen::Vector3d> places;
   std::vector<double> headings;  // rad, clockwise from north, without jumps
+  double radius = 0.0;           // m, nothing of it is farther from its middle
 };
 
 // Heights on a square grid. Physics and pictures cut each cell into the same

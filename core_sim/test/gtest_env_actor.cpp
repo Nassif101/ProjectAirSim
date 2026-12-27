@@ -394,6 +394,46 @@ TEST(EnvActor, TellsItsLastWay) {
   expect_way(0.5f, 1.0f);
 }
 
+TEST(EnvActor, StartsItsPathWhenItIsTold) {
+  // A clock can count from when the computer was started
+  auto config = GetWayAndBack(true);
+  auto actor = projectairsim::Scene::MakeEnvActor("a");
+  projectairsim::Scene::LoadEnvActor(actor, config);
+  actor.StartPathAt(432000.123);
+  actor.UpdateKinematics(432000.123 + 0.7);
+  EXPECT_NEAR(actor.GetKinematics().pose.position.x(), 3.5, 1e-4);
+}
+
+TEST(EnvActor, AddsUpTheWayThatItGoes) {
+  for (bool is_closed : {true, false}) {
+    auto config = GetWayAndBack(is_closed);
+    auto actor = projectairsim::Scene::MakeEnvActor("a");
+    projectairsim::Scene::LoadEnvActor(actor, config);
+    EXPECT_EQ(actor.GetState().way_length, 0.0);
+    actor.UpdateKinematics(0.0);
+    EXPECT_EQ(actor.GetState().way_length, 0.0);
+    for (int step = 1; step <= 5000; ++step)
+      actor.UpdateKinematics(0.003 * step);
+    // It always goes at 5 m/s. The steps in which it jumps do not count.
+    EXPECT_NEAR(actor.GetState().way_length, 75.0, 0.06);
+  }
+}
+
+TEST(EnvActor, TellsWhereItIsAndWhen) {
+  auto config = GetWayAndBack(true);
+  auto actor = projectairsim::Scene::MakeEnvActor("a");
+  actor.UpdateKinematics(0.5);  // its links may turn even if it has no path
+  EXPECT_EQ(actor.GetState().time, 0.5);
+  projectairsim::Scene::LoadEnvActor(actor, config);
+  for (double time : {1.0, 1.25}) {
+    actor.UpdateKinematics(time);
+    const auto state = actor.GetState();
+    EXPECT_EQ(state.time, time);
+    EXPECT_EQ(state.pose.position, actor.GetKinematics().pose.position);
+    EXPECT_NEAR(state.pose.position.x(), 5.0 * time, 1e-4);
+  }
+}
+
 TEST(EnvActor, HasNoWayWhereItJumps) {
   auto config = GetWayAndBack(false);
   auto actor = projectairsim::Scene::MakeEnvActor("a");

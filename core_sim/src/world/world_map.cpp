@@ -285,42 +285,52 @@ std::vector<Vector2d> WorldMap::FindWay(const Vector2d& from,
       *narrowest = std::min(*narrowest, MeasureGap(GetPlace(node)));
   }
   if (!std::isfinite(*narrowest)) *narrowest = 2.0 * widths[goal];
+  return FindShortWay(from, to, std::min(widths[goal], 1.0f));
+}
 
-  // Then takes the shortest way, on which 1 m close to an obstacle counts like
-  // several others
-  const double least = std::min(widths[goal], 1.0f);
+std::vector<Vector2d> WorldMap::FindShortWay(const Vector2d& from,
+                                             const Vector2d& to,
+                                             double least_room) const {
+  const int start = GetNode(from), goal = GetNode(to);
+  // 1 m close to an obstacle counts like several others
   const auto get_cost = [&](int node) {
     const double room = rooms_[node];
     return 1.0 + 3.0 * std::max(0.0, 1.0 - room / 1.5);
   };
+  // What the rest of the way costs at least, so that this looks into the
+  // direction of the goal first
+  const auto get_rest = [&](int node) {
+    return static_cast<float>((GetPlace(node) - GetPlace(goal)).norm());
+  };
   std::vector<float> costs(rooms_.size(),
                            std::numeric_limits<float>::infinity());
-  std::fill(before.begin(), before.end(), -1);
+  std::vector<int> before(rooms_.size(), -1);
   using Step = std::pair<float, int>;
   std::priority_queue<Step, std::vector<Step>, std::greater<Step>> shortest;
   costs[start] = 0.0f;
-  shortest.emplace(0.0f, start);
+  shortest.emplace(get_rest(start), start);
   while (!shortest.empty()) {
-    const auto [cost, node] = shortest.top();
+    const auto [whole, node] = shortest.top();
     shortest.pop();
     if (node == goal) break;
-    if (cost > costs[node]) continue;
+    const float cost = costs[node];
+    if (whole > cost + get_rest(node)) continue;
     ForNeighbors(node, [&](int neighbor, double length) {
-      if (rooms_[neighbor] < least && neighbor != goal) return;
+      if (rooms_[neighbor] < least_room && neighbor != goal) return;
       const auto next = static_cast<float>(
           cost + 0.5 * length * (get_cost(node) + get_cost(neighbor)));
       if (next >= costs[neighbor]) return;
       costs[neighbor] = next;
       before[neighbor] = node;
-      shortest.emplace(next, neighbor);
+      shortest.emplace(next + get_rest(neighbor), neighbor);
     });
   }
   if (before[goal] < 0 && goal != start) return {};
   std::vector<Vector2d> places;
   for (int node = goal; node >= 0; node = before[node]) {
     const Vector2d place = GetPlace(node);
-    places.push_back(rooms_[node] < least + step_ ? MoveToMiddle(place)
-                                                  : place);
+    places.push_back(rooms_[node] < least_room + step_ ? MoveToMiddle(place)
+                                                       : place);
   }
   std::reverse(places.begin(), places.end());
   places.front() = from;
@@ -343,21 +353,33 @@ std::vector<Vector2d> WorldMap::FindWay(const Vector2d& from,
   return way;
 }
 
+std::vector<int> WorldMap::FindRegions(double least_room) const {
+  std::vector<int> regions(rooms_.size(), -1);
+  std::vector<int> next;
+  int count = 0;
+  const auto visit = [&](int node, double) {
+    if (regions[node] >= 0 || rooms_[node] < least_room) return;
+    regions[node] = count;
+    next.push_back(node);
+  };
+  for (size_t first = 0; first < rooms_.size(); ++first) {
+    visit(static_cast<int>(first), 0.0);
+    if (next.empty()) continue;
+    while (!next.empty()) {
+      const int node = next.back();
+      next.pop_back();
+      ForNeighbors(node, visit);
+    }
+    ++count;
+  }
+  return regions;
+}
+
 double WorldMap::GetFreeDistance(double size, const Vector2d& start) const {
   // Nodes that are closer than one step to an obstacle are left out, so that
   // nothing gets through a pane of glass between two nodes
-  std::vector<bool> is_reached(rooms_.size(), false);
-  std::vector<int> next{GetNode(start)};
-  is_reached[next.back()] = true;
-  while (!next.empty()) {
-    const int node = next.back();
-    next.pop_back();
-    ForNeighbors(node, [&](int neighbor, double) {
-      if (is_reached[neighbor] || rooms_[neighbor] < step_) return;
-      is_reached[neighbor] = true;
-      next.push_back(neighbor);
-    });
-  }
+  const std::vector<int> regions = FindRegions(step_);
+  const int region = regions[GetNode(start)];
 
   constexpr int kDirections = 16;
   constexpr int kPlaces = 24;  // in each direction
@@ -368,7 +390,7 @@ double WorldMap::GetFreeDistance(double size, const Vector2d& start) const {
     const Vector2d part((i / kPlaces + 0.5) / kPlaces,
                         (i % kPlaces + 0.5) / kPlaces);
     const Vector2d from = area_.min() + part.cwiseProduct(area_.sizes());
-    if (!is_reached[GetNode(from)] || GetRoom(from) <= radius) continue;
+    if (regions[GetNode(from)] != region || GetRoom(from) <= radius) continue;
     for (int j = 0; j < kDirections; ++j) {
       const double angle = 2.0 * M_PI * j / kDirections;
       const Vector2d along(std::cos(angle), std::sin(angle));

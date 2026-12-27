@@ -17,6 +17,7 @@
 #include "world_filler.hpp"
 #include "world_ground.hpp"
 #include "world_random.hpp"
+#include "world_traffic.hpp"
 #include "world_types.hpp"
 
 namespace microsoft {
@@ -551,6 +552,8 @@ void MakeRooms(const RobotPlaces& robots, WorldSettings* settings,
   if (!filler.FindRoute(map, kFlightHeight))
     throw Error("The drone cannot get to the goal of this building.");
   for (Vector3d& place : world->route) place.z() = -kFlightHeight;
+  AddPeople(4.0, 0.1, robots, settings, world);
+  AddOtherDrones(1.0, kFlightHeight, map, robots, settings, world);
 }
 
 }  // namespace projectairsim

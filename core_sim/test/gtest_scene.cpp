@@ -10,6 +10,7 @@
 #include <memory>
 #include <thread>
 
+#include "core_sim/actor/env_actor.hpp"
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/clock.hpp"
 #include "core_sim/config_json.hpp"
@@ -451,6 +452,102 @@ TEST(Scene, MakesTheWorldForItsRobots) {
     EXPECT_GT((thing.place - Eigen::Vector3d(12, -7, 0)).head<2>().norm(), 2.0);
     EXPECT_GT((thing.place - Eigen::Vector3d(25, 6, 0)).head<2>().norm(), 2.0);
   }
+}
+
+TEST(Scene, MovesThoseWhoBelongToItsWorld) {
+  json config = {
+      {"id", "a"},
+      {"world",
+       {{"type", "gap"}, {"seed", 3}, {"people", 2}, {"other-drones", 1}}}};
+  auto scene = projectairsim::Simulator::MakeScene();
+  projectairsim::Simulator::LoadScene(scene, config);
+  const auto& movers = scene.GetWorld()->movers;
+  ASSERT_EQ(movers.size(), 3u);
+  const auto& actors = scene.GetEnvActors();
+  ASSERT_EQ(actors.size(), 3u);
+  for (size_t i = 0; i < movers.size(); ++i) {
+    SCOPED_TRACE(movers[i].name);
+    ASSERT_EQ(actors[i].get().GetType(), projectairsim::ActorType::kEnvActor);
+    auto& actor = static_cast<projectairsim::EnvActor&>(actors[i].get());
+    EXPECT_EQ(actor.GetID(), movers[i].name);
+    // Where it goes straight on
+    size_t place = 1;
+    const auto& headings = movers[i].headings;
+    while (std::abs(headings[place + 1] - headings[place - 1]) > 0.01) ++place;
+    const double time = movers[i].times[place];
+    // It goes around again and again
+    for (double round : {0.0, 1.0, 7.0}) {
+      actor.UpdateKinematics(time + round * movers[i].times.back());
+      const auto& kinematics = actor.GetKinematics();
+      EXPECT_LT(
+          (kinematics.pose.position.cast<double>() - movers[i].places[place])
+              .norm(),
+          1e-3);
+      const Eigen::Vector3d ahead =
+          kinematics.pose.orientation.cast<double>() * Eigen::Vector3d::UnitX();
+      EXPECT_NEAR(ahead.x(), std::cos(movers[i].headings[place]), 1e-3);
+      EXPECT_NEAR(ahead.y(), std::sin(movers[i].headings[place]), 1e-3);
+      const Eigen::Vector3d way =
+          movers[i].places[place + 1] - movers[i].places[place];
+      const double speed = way.norm() / (movers[i].times[place + 1] - time);
+      EXPECT_LT(
+          (kinematics.twist.linear.cast<double>() - speed * way.normalized())
+              .norm(),
+          0.03 * speed);
+    }
+  }
+
+  // At its start, everybody comes from the end of the path
+  for (size_t i = 0; i < movers.size(); ++i) {
+    auto& actor = static_cast<projectairsim::EnvActor&>(actors[i].get());
+    actor.UpdateKinematics(0.0);
+    const auto speed = actor.GetKinematics().twist.linear.cast<double>();
+    const Eigen::Vector3d way = movers[i].places[1] - movers[i].places[0];
+    EXPECT_LT((speed - way / movers[i].times[1]).norm(), 0.3) << movers[i].name;
+  }
+
+  // They need their names for themselves
+  config["environment-actors"] = json::array(
+      {{{"type", "env_actor"},
+        {"name", "Person2"},
+        {"origin", {{"xyz", "0 0 0"}, {"rpy-deg", "0 0 0"}}},
+        {"env-actor-config", {{"links", json::array({{{"name", "Body"}}})}}}}});
+  auto other = projectairsim::Simulator::MakeScene();
+  try {
+    projectairsim::Simulator::LoadScene(other, config);
+    FAIL() << "Two actors have the same name";
+  } catch (const projectairsim::Error& error) {
+    EXPECT_NE(std::string(error.what()).find("Person2"), std::string::npos)
+        << error.what();
+  }
+}
+
+TEST(Scene, StartsThePathsOfItsActorsWithItself) {
+  // The clock of a computer counts from when that was started
+  const json config = R"({
+    "id": "a",
+    "clock": {"type": "real-time", "real-time-update-rate": 3000000},
+    "world": {"type": "gap", "seed": 3, "people": 1, "other-drones": 0}
+  })"_json;
+  auto scene = projectairsim::Simulator::MakeScene();
+  projectairsim::Simulator::LoadScene(scene, config);
+  scene.SetCallbackPhysicsStep([](TimeNano) {});
+  scene.SetCallbackPhysicsSetWrenches([]() {});
+  const auto start = projectairsim::SimClock::Get()->NowSimNanos();
+  EXPECT_GT(start, 1000000000);
+  projectairsim::Simulator::StartScene(scene);
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  projectairsim::Simulator::StopScene(scene);
+
+  const double seconds =
+      1e-9 * (projectairsim::SimClock::Get()->NowSimNanos() - start);
+  const auto& actor = static_cast<const projectairsim::EnvActor&>(
+      scene.GetEnvActors()[0].get());
+  EXPECT_GT(actor.GetState().way_length, 0.0);
+  EXPECT_LT((actor.GetKinematics().pose.position.cast<double>() -
+             scene.GetWorld()->movers[0].places[0])
+                .norm(),
+            1.5 * seconds);
 }
 
 TEST(Scene, RejectInvalidWorld) {

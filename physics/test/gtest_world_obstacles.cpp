@@ -139,7 +139,14 @@ TEST_P(ObstaclesOfWorld, AreWhereSomethingIsToBeSeen) {
 // And there must be nothing that a camera does not show
 TEST_P(ObstaclesOfWorld, AreNotWhereNothingIsToBeSeen) {
   const GeneratedWorld world = Make(GetParam(), 2, 1.0);
-  for (const WorldModel& model : world.models) {
+  for (size_t i = 0; i < world.models.size(); ++i) {
+    // Those of people and other drones are simpler than what is to be seen
+    if (std::any_of(world.movers.begin(), world.movers.end(),
+                    [&](const auto& mover) {
+                      return mover.model == static_cast<int>(i);
+                    }))
+      continue;
+    const WorldModel& model = world.models[i];
     double farthest = 0.0;
     for (const auto& solid : model.solids) {
       const auto shape =

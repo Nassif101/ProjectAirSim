@@ -12,6 +12,7 @@
 #include "world_filler.hpp"
 #include "world_ground.hpp"
 #include "world_random.hpp"
+#include "world_traffic.hpp"
 #include "world_types.hpp"
 
 namespace microsoft {
@@ -163,6 +164,8 @@ void MakeGaps(const RobotPlaces& robots, WorldSettings* settings,
                      4.0);
   measures.free_distance =
       map.GetFreeDistance(measures.drone_size, world->start.head<2>());
+  AddPeople(2.0, 0.2, robots, settings, world);
+  AddOtherDrones(2.0, kFlightHeight, map, robots, settings, world);
 }
 
 }  // namespace projectairsim

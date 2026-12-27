@@ -64,6 +64,9 @@ class Scene::Loader {
 
   void LoadWorld(const json& json);
 
+  // Makes an actor out of somebody who belongs to the world
+  void AddMover(const WorldMover& mover);
+
   void LoadSegmentationSettings(const json& json);
 
   void LoadGISSettings(const json& json);
@@ -264,7 +267,7 @@ class Scene::Impl : public ComponentWithTopicsAndServiceMethods {
   std::function<void()> physics_stop_callback_;
   std::function<void(TimeNano)> step_finished_callback_;
   ScheduledExecutor executor_;
-  TimeNano sim_time_;
+  TimeNano sim_time_ = 0;
   // Sim time of the last step whose motion, sensors and controls are all done.
   // The clock is ahead of it while a step is being worked out.
   std::atomic<TimeNano> finished_time_{0};
@@ -686,6 +689,10 @@ void Scene::Impl::StartSceneTick() {
 
   sim_time_ = SimClock::Get()->NowSimNanos();
   finished_time_ = sim_time_;
+  for (auto& actor : env_actors_) {
+    if (actor->GetType() == ActorType::kEnvActor)
+      static_cast<EnvActor&>(*actor).StartPathAt(1e-9 * sim_time_);
+  }
 
   // Engine-driven and external-clock modes run SceneTick() from a host loop.
   if (clock_settings_.type == ClockType::kEngineDriven ||
@@ -1672,6 +1679,52 @@ void Scene::Loader::LoadWorld(const json& json) {
         "[%s] The drone is %.2f m wide, so it cannot get to the goal.",
         impl_.id_.c_str(), measures.drone_size);
   }
+
+  for (const WorldMover& mover : impl_.world_->movers) AddMover(mover);
+  impl_.env_actors_ref_ = ToRefs(impl_.env_actors_);
+}
+
+void Scene::Loader::AddMover(const WorldMover& mover) {
+  if (impl_.actor_index_by_id_.count(mover.name) > 0 ||
+      impl_.env_actor_index_by_id_.count(mover.name) > 0) {
+    throw Error("The scene has an actor with the name '" + mover.name +
+                "', but somebody in its world has the same name.");
+  }
+
+  std::vector<float> times, x, y, z, yaw, speeds[3];
+  const size_t last = mover.places.size() - 1;
+  for (size_t i = 0; i <= last; ++i) {
+    // From the place before this one to the next one. The path goes on at its
+    // start.
+    const bool is_end = i == 0 || i == last;
+    const size_t before = is_end ? last - 1 : i - 1;
+    const size_t after = is_end ? 1 : i + 1;
+    const double time = mover.times[after] - mover.times[before] +
+                        (is_end ? mover.times[last] : 0.0);
+    const Eigen::Vector3d speed =
+        (mover.places[after] - mover.places[before]) / time;
+    times.push_back(static_cast<float>(mover.times[i]));
+    x.push_back(static_cast<float>(mover.places[i].x()));
+    y.push_back(static_cast<float>(mover.places[i].y()));
+    z.push_back(static_cast<float>(mover.places[i].z()));
+    yaw.push_back(static_cast<float>(mover.headings[i]));
+    for (int axis = 0; axis < 3; ++axis)
+      speeds[axis].push_back(static_cast<float>(speed[axis]));
+  }
+  const std::vector<float> level(times.size(), 0.0f);
+  impl_.AddNEDTrajectory(mover.name, times, x, y, z, level, level, yaw,
+                         speeds[0], speeds[1], speeds[2]);
+
+  const Transform start(Vector3(x[0], y[0], z[0]),
+                        TransformUtils::ToQuaternion(0.0f, 0.0f, yaw[0]));
+  std::unique_ptr<EnvActor> actor(
+      new EnvActor(mover.name, start, impl_.logger_, impl_.topic_manager_,
+                   impl_.topic_path_ + "/env_actors", impl_.service_manager_,
+                   impl_.state_manager_));
+  actor->SetTrajectory(impl_.trajectories_.back(), true);
+  impl_.env_actor_index_by_id_.emplace(
+      mover.name, static_cast<int>(impl_.env_actors_.size()));
+  impl_.env_actors_.push_back(std::move(actor));
 }
 
 void Scene::Loader::LoadHomeGeoPoint(const json& json) {

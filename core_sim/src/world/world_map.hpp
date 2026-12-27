@@ -20,6 +20,8 @@ class WorldMap {
   WorldMap(const GeneratedWorld& world, double lowest, double highest,
            double step, double farthest);
 
+  double GetStep() const { return step_; }
+
   // How far it is from there to the next obstacle, 0 in one, in m
   double GetRoom(const Eigen::Vector2d& place) const;
 
@@ -30,6 +32,24 @@ class WorldMap {
   std::vector<Eigen::Vector2d> FindWay(const Eigen::Vector2d& from,
                                        const Eigen::Vector2d& to,
                                        double* narrowest) const;
+
+  // The same for somebody who needs this much room on each side. It takes the
+  // first way that is wide enough.
+  std::vector<Eigen::Vector2d> FindShortWay(const Eigen::Vector2d& from,
+                                            const Eigen::Vector2d& to,
+                                            double least_room) const;
+
+  // Somebody who needs this much room on each side gets from one place to
+  // another if the numbers of their nodes here are the same. It is -1 where
+  // there is not enough room.
+  std::vector<int> FindRegions(double least_room) const;
+
+  // The number of the closest node
+  int GetNode(const Eigen::Vector2d& place) const;
+
+  // Is the whole straight line at least this far from everything?
+  bool IsFree(const Eigen::Vector2d& from, const Eigen::Vector2d& to,
+              double room) const;
 
   // How far something of this size gets on average if it starts anywhere and
   // goes straight on in any direction. Only places that somebody can reach from
@@ -59,11 +79,7 @@ class WorldMap {
   // The place up to one step away that is the farthest from everything
   Eigen::Vector2d MoveToMiddle(const Eigen::Vector2d& place) const;
 
-  int GetNode(const Eigen::Vector2d& place) const;
   Eigen::Vector2d GetPlace(int node) const;
-  // Is the whole straight line at least this far from everything?
-  bool IsFree(const Eigen::Vector2d& from, const Eigen::Vector2d& to,
-              double room) const;
 
   Eigen::AlignedBox2d area_;
   double step_, farthest_;

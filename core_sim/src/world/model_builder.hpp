@@ -35,6 +35,10 @@ class ModelBuilder {
   // Which look the shapes from now on belong to. 0 has the most details.
   void SetLook(int look);
 
+  // The shapes from now on belong to this part, until the next one. Returns its
+  // number.
+  int AddPart(const WorldPart& part);
+
   // From now on, sides with four corners are divided into pieces that are not
   // larger than this in m, because light can only change from point to point
   void SetLargestPiece(double size) { largest_piece_ = size; }
@@ -61,6 +65,15 @@ class ModelBuilder {
   void AddTube(const std::vector<Eigen::Vector3d>& centers,
                const std::vector<double>& radii, int sides,
                const std::string& material, const std::string& ends = "");
+
+  // A closed round body through some rings, like a limb. Each ring goes around
+  // its center, as far away as these two vectors at its sides and in front of
+  // it. It can only be seen.
+  struct Ring {
+    Eigen::Vector3d center, side, front;
+  };
+  void AddBody(const std::vector<Ring>& rings, int sides,
+               const std::string& material);
 
   // A straight one that also stops vehicles
   void AddPost(const Eigen::Vector3d& from, const Eigen::Vector3d& to,
@@ -109,6 +122,7 @@ class ModelBuilder {
   WorldModel model_;
   Eigen::Affine3d place_ = Eigen::Affine3d::Identity();
   int look_ = 0;
+  int part_ = -1;
   double largest_piece_ = std::numeric_limits<double>::infinity();
 };
 

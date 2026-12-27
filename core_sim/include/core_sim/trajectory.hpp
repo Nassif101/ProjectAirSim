@@ -19,7 +19,7 @@ class Logger;
 class TopicManager;
 
 struct TrajectoryParams {
-  float time_offset = 0;
+  double time_offset = 0.0;
   float x_offset = 0;
   float y_offset = 0;
   float z_offset = 0;

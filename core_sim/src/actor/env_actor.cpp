@@ -89,6 +89,8 @@ class EnvActor::Impl : public ActorImpl {
   const Kinematics& GetKinematics() const;
 
   Way GetLastWay() const;
+  void StartPathAt(double time);
+  State GetState() const;
 
   const std::unordered_map<std::string, AngleAxis>& GetLinkRotationAngles()
       const;
@@ -127,6 +129,8 @@ class EnvActor::Impl : public ActorImpl {
 
   TrajectoryKinematics traj_kinematics_;
   projectairsim::Pose last_pose_;  // before the last step
+  double time_ = 0.0;              // s, of the last step
+  double way_length_ = 0.0;        // m
   bool is_on_way_ = false;         // or else it waits for its trajectory
 
   // A client may ask for another trajectory in the middle of a step
@@ -211,6 +215,14 @@ bool EnvActor::SetLinkRotationRate(const std::string& link_name,
 
 const Kinematics& EnvActor::GetKinematics() const {
   return static_cast<EnvActor::Impl*>(pimpl_.get())->GetKinematics();
+}
+
+void EnvActor::StartPathAt(double time) {
+  static_cast<EnvActor::Impl*>(pimpl_.get())->StartPathAt(time);
+}
+
+EnvActor::State EnvActor::GetState() const {
+  return static_cast<EnvActor::Impl*>(pimpl_.get())->GetState();
 }
 
 EnvActor::Way EnvActor::GetLastWay() const {
@@ -415,6 +427,16 @@ void EnvActor::Impl::UpdateLinkRotationRates() {
   }
 }
 
+void EnvActor::Impl::StartPathAt(double time) {
+  std::lock_guard<std::mutex> lock(trajectory_lock_);
+  traj_kinematics_.traj_params.time_offset = time;
+}
+
+EnvActor::State EnvActor::Impl::GetState() const {
+  std::lock_guard<std::mutex> lock(trajectory_lock_);
+  return {time_, traj_kinematics_.kinematics.pose, way_length_};
+}
+
 EnvActor::Way EnvActor::Impl::GetLastWay() const {
   std::lock_guard<std::mutex> lock(trajectory_lock_);
   return {last_pose_, traj_kinematics_.kinematics.pose};
@@ -424,6 +446,7 @@ void EnvActor::Impl::UpdateKinematics(double curr_time) {
   Kinematics kinematics;
   {
     std::lock_guard<std::mutex> lock(trajectory_lock_);
+    time_ = curr_time;
     if (!traj_ptr_) return;
 
     const auto& pose = traj_kinematics_.kinematics.pose;
@@ -434,6 +457,7 @@ void EnvActor::Impl::UpdateKinematics(double curr_time) {
     is_on_way_ = traj_ptr_->KinematicsUpdate(curr_time, traj_kinematics_);
     const bool starts_again = rounds != last_rounds && !traj_ptr_->IsClosed();
     if (!was_on_way || starts_again) last_pose_ = pose;  // it was put there
+    way_length_ += (pose.position - last_pose_.position).norm();
     kinematics = traj_kinematics_.kinematics;
   }
 

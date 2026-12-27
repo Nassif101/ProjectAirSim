@@ -1,0 +1,276 @@
+// Copyright (C) 2026 IAMAI CONSULTING CORP
+// MIT License. All rights reserved.
+// Tests for the paths of those who move through a world
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "gtest/gtest.h"
+#include "world/model_builder.hpp"
+#include "world/world_map.hpp"
+#include "world/world_paths.hpp"
+#include "world/world_random.hpp"
+
+namespace projectairsim = microsoft::projectairsim;
+
+using Eigen::Vector2d;
+using Eigen::Vector3d;
+using projectairsim::GeneratedWorld;
+using projectairsim::ModelBuilder;
+using projectairsim::Traveler;
+using projectairsim::WorldMap;
+using projectairsim::WorldMover;
+using projectairsim::WorldRandom;
+
+namespace {
+
+// A flat place of 40 x 20 m with a wall across, which has a door of 1.2 m in
+// its middle. The route goes straight through it.
+GeneratedWorld MakePlace() {
+  GeneratedWorld world;
+  world.seed = 1;
+  world.area.min() << -5.0, -10.0, -5.0;
+  world.area.max() << 35.0, 10.0, 0.0;
+  ModelBuilder builder("Wall");
+  builder.AddSolidBox(Vector3d(15.0, -5.3, -1.5), Vector3d(0.3, 9.4, 3.0));
+  builder.AddSolidBox(Vector3d(15.0, 5.3, -1.5), Vector3d(0.3, 9.4, 3.0));
+  world.models.push_back(builder.Take());
+  world.things.emplace_back();
+  world.goal = Vector3d(30.0, 0.0, -1.5);
+  world.route = {Vector3d(0.0, 0.0, -1.5), world.goal};
+  return world;
+}
+
+Traveler MakeWalker() {
+  Traveler walker;
+  walker.name = "Person";
+  walker.radius = 0.35;
+  walker.speed = 1.4;
+  walker.turn_rate = 3.0;
+  walker.acceleration = 1.5;
+  walker.keeps_right = 0.4;
+  return walker;
+}
+
+std::vector<WorldMover> Send(const Traveler& traveler, int count,
+                             uint64_t seed = 1) {
+  GeneratedWorld world = MakePlace();
+  world.seed = seed;
+  const WorldMap map(world, 0.1, 1.9, 0.1, 3.0);
+  AddTravelers(traveler, count, {0}, map, {Vector3d::Zero()}, &world);
+  return world.movers;
+}
+
+}  // namespace
+
+TEST(WorldPaths, AreClosedAndHaveOneSpeed) {
+  const auto movers = Send(MakeWalker(), 5);
+  ASSERT_EQ(movers.size(), 5u);
+  for (size_t number = 0; number < movers.size(); ++number) {
+    SCOPED_TRACE(number);
+    const WorldMover& mover = movers[number];
+    EXPECT_EQ(mover.name, "Person" + std::to_string(number + 1));
+    ASSERT_GT(mover.times.size(), 10u);
+    ASSERT_EQ(mover.places.size(), mover.times.size());
+    ASSERT_EQ(mover.headings.size(), mover.times.size());
+    EXPECT_EQ(mover.times.front(), 0.0);
+    EXPECT_LT((mover.places.front() - mover.places.back()).norm(), 1e-6);
+    const double turns =
+        (mover.headings.back() - mover.headings.front()) / (2.0 * M_PI);
+    EXPECT_NEAR(turns, std::round(turns), 1e-6);
+
+    double fastest = 0.0, before = 0.0;
+    for (size_t i = 1; i < mover.times.size(); ++i) {
+      const double time = mover.times[i] - mover.times[i - 1];
+      const Vector3d way = mover.places[i] - mover.places[i - 1];
+      ASSERT_GT(time, 0.0);
+      const double speed = way.norm() / time;
+      const double turn = mover.headings[i] - mover.headings[i - 1];
+      EXPECT_LT(speed, 1.41);
+      EXPECT_LT(std::abs(turn), 3.3 * time) << "It does not turn faster";
+      if (i > 1) EXPECT_LT(std::abs(speed - before), 1.8 * time + 0.05);
+      fastest = std::max(fastest, speed);
+      before = speed;
+      if (speed < 0.5) continue;  // it can turn around where it stands
+      const Vector3d ahead(std::cos(mover.headings[i]),
+                           std::sin(mover.headings[i]), 0.0);
+      EXPECT_GT(ahead.dot(way.normalized()), 0.8) << "It looks where it goes";
+    }
+    EXPECT_GT(fastest, 1.35);
+  }
+}
+
+TEST(WorldPaths, KeepAwayFromWallsAndRobots) {
+  int through_door = 0;
+  for (uint64_t seed = 1; seed < 15; ++seed) {
+    for (const WorldMover& mover : Send(MakeWalker(), 3, seed)) {
+      bool was_in_front = false, was_behind = false;
+      for (const Vector3d& place : mover.places) {
+        EXPECT_EQ(place.z(), 0.0) << "On the ground";
+        EXPECT_GT(place.head<2>().norm(), 2.5) << "Away from the robot";
+        const Eigen::AlignedBox2d area(Vector2d(-5, -10), Vector2d(35, 10));
+        EXPECT_TRUE(area.contains(place.head<2>()));
+        const Eigen::AlignedBox2d left(Vector2d(14.85, -10),
+                                       Vector2d(15.15, -0.6));
+        const Eigen::AlignedBox2d right(Vector2d(14.85, 0.6),
+                                        Vector2d(15.15, 10));
+        EXPECT_GE(left.exteriorDistance(place.head<2>()), 0.35 - 1e-6);
+        EXPECT_GE(right.exteriorDistance(place.head<2>()), 0.35 - 1e-6);
+        (place.x() < 15 ? was_in_front : was_behind) = true;
+      }
+      through_door += was_in_front && was_behind;
+    }
+  }
+  EXPECT_GT(through_door, 5);
+}
+
+TEST(WorldPaths, LeadAroundPosts) {
+  // With many posts, there are places that are only just wide enough
+  GeneratedWorld place = MakePlace();
+  WorldRandom random(1, "posts");
+  std::vector<Eigen::AlignedBox2d> posts;
+  ModelBuilder builder("Posts");
+  for (int i = 0; i < 250; ++i) {
+    const double x = random.Get(4.0, 34.0);
+    const double y = random.Get(-9.0, 9.0);
+    if (std::abs(y) < 0.6) continue;
+    const Vector2d center(x, y), half(0.1, 0.1);
+    posts.emplace_back(center - half, center + half);
+    builder.AddSolidBox(Vector3d(x, y, -1.5), Vector3d(0.2, 0.2, 3.0));
+  }
+  place.models[0] = builder.Take();
+  const WorldMap map(place, 0.1, 1.9, 0.1, 3.0);
+  int close = 0;
+  for (place.seed = 1; place.seed < 30; ++place.seed) {
+    place.movers.clear();
+    AddTravelers(MakeWalker(), 3, {0}, map, {Vector3d::Zero()}, &place);
+    EXPECT_EQ(place.movers.size(), 3u);
+    for (const WorldMover& mover : place.movers) {
+      for (size_t i = 1; i < mover.places.size(); ++i) {
+        const Vector3d way = mover.places[i] - mover.places[i - 1];
+        for (double part : {0.0, 0.25, 0.5, 0.75}) {
+          const Vector3d at = mover.places[i - 1] + part * way;
+          double room = 100.0;
+          for (const auto& post : posts)
+            room = std::min(room, post.exteriorDistance(at.head<2>()));
+          EXPECT_GE(room, 0.35 - 1e-6) << "seed " << place.seed;
+          close += room < 0.4;
+        }
+      }
+    }
+  }
+  EXPECT_GT(close, 100) << "They squeeze through";
+}
+
+TEST(WorldPaths, CrossTheRoute) {
+  for (uint64_t seed = 1; seed < 10; ++seed) {
+    const auto movers = Send(MakeWalker(), 4, seed);
+    EXPECT_EQ(movers.size(), 4u);
+    for (const WorldMover& mover : movers) {
+      double nearest = 100.0;
+      for (const Vector3d& place : mover.places)
+        nearest = std::min(nearest, std::abs(place.y()));
+      EXPECT_LT(nearest, 0.6) << "It gets in the way of the drone";
+    }
+  }
+}
+
+TEST(WorldPaths, StartAnywhere) {
+  int close = 0, all = 0;
+  for (uint64_t seed = 1; seed < 10; ++seed) {
+    for (const WorldMover& mover : Send(MakeWalker(), 4, seed)) {
+      close += std::abs(mover.places[0].y()) < 0.6;
+      ++all;
+    }
+  }
+  EXPECT_GT(close, 0);
+  EXPECT_LT(close, all / 2) << "Not all of them start on the route";
+}
+
+TEST(WorldPaths, DoNotChangeIfOthersJoin) {
+  const auto few = Send(MakeWalker(), 2), many = Send(MakeWalker(), 6);
+  ASSERT_EQ(few.size(), 2u);
+  ASSERT_EQ(many.size(), 6u);
+  for (size_t i = 0; i < few.size(); ++i) {
+    EXPECT_EQ(few[i].places, many[i].places);
+    EXPECT_EQ(few[i].times, many[i].times);
+  }
+  EXPECT_NE(many[0].places, many[1].places);
+  EXPECT_NE(Send(MakeWalker(), 1, 2)[0].places, few[0].places);
+}
+
+TEST(WorldPaths, KeepRight) {
+  // In a corridor of 2 m
+  GeneratedWorld world = MakePlace();
+  ModelBuilder builder("Wall");
+  builder.AddSolidBox(Vector3d(15.0, -5.5, -1.5), Vector3d(40.0, 9.0, 3.0));
+  builder.AddSolidBox(Vector3d(15.0, 5.5, -1.5), Vector3d(40.0, 9.0, 3.0));
+  world.models[0] = builder.Take();
+  const WorldMap map(world, 0.1, 1.9, 0.1, 3.0);
+  AddTravelers(MakeWalker(), 3, {0}, map, {Vector3d::Zero()}, &world);
+  ASSERT_EQ(world.movers.size(), 3u);
+  int straight_on = 0, right = 0;
+  for (const WorldMover& mover : world.movers) {
+    for (size_t i = 0; i < mover.places.size(); ++i) {
+      if (std::abs(std::sin(mover.headings[i])) > 0.05) continue;
+      const bool to_north = std::cos(mover.headings[i]) > 0.0;
+      right += (to_north ? 1.0 : -1.0) * mover.places[i].y() > 0.1;
+      ++straight_on;
+    }
+  }
+  EXPECT_GT(straight_on, 200);
+  EXPECT_GT(right, 0.95 * straight_on) << "All but those who turn around";
+}
+
+TEST(WorldPaths, KeepEveryoneApartForTwoMinutes) {
+  for (uint64_t seed = 1; seed < 6; ++seed) {
+    const auto movers = Send(MakeWalker(), 5, seed);
+    const auto get_place = [&](int number, double time) -> Vector3d {
+      const WorldMover& mover = movers[number];
+      time = std::fmod(time, mover.times.back());
+      size_t next = 1;
+      while (mover.times[next] < time) ++next;
+      const double part = (time - mover.times[next - 1]) /
+                          (mover.times[next] - mover.times[next - 1]);
+      return mover.places[next - 1] +
+             part * (mover.places[next] - mover.places[next - 1]);
+    };
+    double least = 100.0;
+    for (double time = 0.0; time < 120.0; time += 0.05)
+      for (int i = 0; i < 5; ++i)
+        for (int j = 0; j < i; ++j)
+          least =
+              std::min(least, (get_place(i, time) - get_place(j, time)).norm());
+    EXPECT_GT(least, 0.65);
+  }
+}
+
+TEST(WorldPaths, FollowTheGroundAtTheirHeight) {
+  Traveler drone = MakeWalker();
+  drone.name = "OtherDrone";
+  drone.height = 1.5;
+  drone.keeps_right = 0.0;
+  GeneratedWorld world = MakePlace();
+  world.ground.place << -20.0, -20.0;
+  world.ground.step = 15.0;
+  world.ground.count = 5;
+  for (int row = 0; row < 5; ++row)
+    for (int column = 0; column < 5; ++column)
+      world.ground.depths.push_back(-0.5f * static_cast<float>(row));
+  const WorldMap map(world, 1.2, 1.8, 0.1, 3.0);
+  AddTravelers(drone, 2, {0}, map, {}, &world);
+  ASSERT_EQ(world.movers.size(), 2u);
+  for (const WorldMover& mover : world.movers) {
+    for (const Vector3d& place : mover.places) {
+      EXPECT_NEAR(place.z(), world.ground.GetDepth(place.x(), place.y()) - 1.5,
+                  1e-6);
+    }
+  }
+}
+
+TEST(WorldPaths, AreFewerWhereThereIsNoRoom) {
+  Traveler giant = MakeWalker();
+  giant.radius = 12.0;
+  EXPECT_TRUE(Send(giant, 3).empty());
+}

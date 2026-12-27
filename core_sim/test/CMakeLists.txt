@@ -44,9 +44,11 @@ add_executable(
     gtest_airspeed.cpp
     gtest_time_of_day.cpp
     gtest_wind.cpp
+    gtest_moving_models.cpp
     gtest_world_generator.cpp
     gtest_world_light.cpp
     gtest_world_parts.cpp
+    gtest_world_paths.cpp
     gtest_barometer.cpp
     gtest_magnetometer.cpp
     gtest_earth_utils.cpp

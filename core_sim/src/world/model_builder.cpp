@@ -66,8 +66,14 @@ void ModelBuilder::SetLook(int look) {
     model_.looks.resize(look + 1);
 }
 
+int ModelBuilder::AddPart(const WorldPart& part) {
+  model_.parts.push_back(part);
+  part_ = static_cast<int>(model_.parts.size()) - 1;
+  return part_;
+}
+
 WorldMesh& ModelBuilder::GetMesh(const std::string& material) {
-  auto& meshes = model_.looks[look_];
+  auto& meshes = part_ < 0 ? model_.looks[look_] : model_.parts[part_].look;
   const auto found = std::find_if(
       meshes.begin(), meshes.end(),
       [&](const WorldMesh& mesh) { return mesh.material == material; });
@@ -234,6 +240,47 @@ void ModelBuilder::AddTube(const std::vector<Vector3d>& centers,
   std::reverse(first.begin(), first.end());
   AddSide(first, ends);
   AddSide({points.end() - sides - 1, points.end() - 1}, ends);
+}
+
+void ModelBuilder::AddBody(const std::vector<Ring>& rings, int sides,
+                           const std::string& material) {
+  const int count = static_cast<int>(rings.size());
+  const Ring& middle = rings[count / 2];
+  const Vector3d along = rings.back().center - rings.front().center;
+  const bool is_right = middle.side.cross(middle.front).dot(along) > 0.0;
+  const auto get_point = [&](int ring, int side) -> Vector3d {
+    const double angle = (is_right ? 2.0 : -2.0) * M_PI * side / sides;
+    const Ring& at = rings[ring];
+    return at.center + std::cos(angle) * at.side + std::sin(angle) * at.front;
+  };
+
+  std::vector<Vector3d> points, normals;
+  std::vector<Vector2d> picture_places;
+  std::vector<int> triangles;
+  const double around = M_PI * (middle.side.norm() + middle.front.norm());
+  double length = 0.0;
+  for (int ring = 0; ring < count; ++ring) {
+    if (ring > 0)
+      length += (rings[ring].center - rings[ring - 1].center).norm();
+    const int before = std::max(ring - 1, 0);
+    const int after = std::min(ring + 1, count - 1);
+    for (int side = 0; side <= sides; ++side) {
+      points.push_back(get_point(ring, side));
+      const Vector3d beside =
+          get_point(ring, side + 1) - get_point(ring, side - 1);
+      const Vector3d ahead = get_point(after, side) - get_point(before, side);
+      normals.push_back(beside.cross(ahead).normalized());
+      picture_places.emplace_back(around * side / sides, length);
+      if (ring == 0 || side == 0) continue;
+      const int here = static_cast<int>(points.size()) - 1;
+      const int below = here - sides - 1;
+      triangles.insert(triangles.end(),
+                       {below - 1, below, here, below - 1, here, here - 1});
+    }
+  }
+  AddTriangles(points, normals, picture_places, triangles, material);
+  AddSide({points.rend() - sides, points.rend()}, material);
+  AddSide({points.end() - sides - 1, points.end() - 1}, material);
 }
 
 void ModelBuilder::AddPost(const Vector3d& from, const Vector3d& to,

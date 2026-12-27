@@ -12,6 +12,7 @@
 #include "world_filler.hpp"
 #include "world_ground.hpp"
 #include "world_random.hpp"
+#include "world_traffic.hpp"
 #include "world_types.hpp"
 
 namespace microsoft {
@@ -156,7 +157,10 @@ void MakeForest(const RobotPlaces& robots, WorldSettings* settings,
 
     const WorldMap map(*world, kFlightHeight - 0.4, kFlightHeight + 0.4, 0.2,
                        4.0);
-    if (filler.FindRoute(map, kFlightHeight)) return;
+    if (!filler.FindRoute(map, kFlightHeight)) continue;
+    AddPeople(3.0, 0.2, robots, settings, world);
+    AddOtherDrones(3.0, kFlightHeight, map, robots, settings, world);
+    return;
   }
   throw Error(
       "There is no way through this forest. Give it more tree-spacing.");
