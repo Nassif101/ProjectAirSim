@@ -24,6 +24,7 @@ namespace UnityProjectAirSim
     public class UnityScene : MonoBehaviour
     {
         private static List<GameObject> Robots = new List<GameObject>();
+        private static readonly List<GameObject> EnvActors = new List<GameObject>();
         GISRenderer GISRendererComponent;
         private Camera _mainCamera;
 
@@ -102,6 +103,23 @@ namespace UnityProjectAirSim
                 }
             }
 
+            foreach (var config in sceneConfig.EnvActors ?? new EnvActorConfig[0])
+            {
+                if (config.Type != "env_actor")
+                {
+                    Debug.LogWarning($"Unity cannot show {config.Name}, which is an {config.Type}");
+                    continue;
+                }
+                try
+                {
+                    EnvActors.Add(UnityEnvActor.Create(config));
+                }
+                catch (Exception e)  // everything else still counts
+                {
+                    Debug.LogException(e);
+                }
+            }
+
             Obstacles.SendAll();
             TurnOffUnseenCameras();
 
@@ -129,6 +147,8 @@ namespace UnityProjectAirSim
                 Destroy(robot);
             }
             Robots.Clear();
+            EnvActors.ForEach(Destroy);
+            EnvActors.Clear();
             _mainCamera.enabled = true;
 
             if (GISRendererComponent != null)
@@ -138,11 +158,6 @@ namespace UnityProjectAirSim
         }
 
         void OnDestroy() { }
-
-        private void LoadUnityEnvActor()
-        {
-            // TODO
-        }
 
         // The window shows only the camera that is drawn last. Without a window nobody would
         // see any of them. The images for the clients come from other cameras.

@@ -2,6 +2,8 @@
 // MIT License. All rights reserved.
 
 using System;
+using System.Linq;
+using UnityProjectAirSim.Config;
 using UnityProjectAirSim.Sensors;
 using UnityProjectAirSim.World;
 using UnityEngine;
@@ -16,6 +18,37 @@ namespace UnityProjectAirSim.Robot
         private int _index;
         private Transform[] _parts;
         private Vector3 _centre;
+
+        /// <summary>Makes one that a scene file describes.</summary>
+        public static GameObject Create(EnvActorConfig config)
+        {
+            var shown = new GameObject(config.Name);
+            var links = (config.Model?.Links ?? new LinkConfig[0]).Select((link, i) =>
+            {
+                var part = UnityUtils.CreateAsChildObject<UnityRobotLink>(link.Name, shown);
+                part.GetComponent<UnityRobotLink>().Initialize(link, IsRoot: i == 0);
+                return part.transform;
+            }).ToArray();
+            var actor = shown.AddComponent<UnityEnvActor>();
+            actor.Initialize(config.Name, links, Vector3.zero);
+            actor.SendBody();
+            return shown;
+        }
+
+        // Robots can hit the solid around its first link
+        private void SendBody()
+        {
+            var body = GetComponentInChildren<MeshCollider>();
+            if (body == null || !body.enabled ||
+                !MeshReader.Read(body.sharedMesh, out var corners, out _))
+            {
+                return;
+            }
+            var toActor = transform.worldToLocalMatrix * body.transform.localToWorldMatrix;
+            var points = Array.ConvertAll(corners, corner => UnityTransform.UnityEUNToNED(
+                                                       toActor.MultiplyPoint3x4(corner)));
+            PInvokeWrapper.SetEnvActorBody(_index, points, points.Length);
+        }
 
         /// <param name="parts">What moves in relation to the rest, such as its legs.</param>
         /// <param name="centre">Where it gets its light, in relation to it.</param>

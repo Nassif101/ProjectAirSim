@@ -416,32 +416,37 @@ bool GetWorldLightAt(const float* place, float* light) {
   return true;
 }
 
-bool GetEnvActorPlaces(int env_actor_index, UnityInterop::InteropPose* places,
-                       int count) {
-  if (simserver == nullptr || places == nullptr) return false;
-  const auto* actor =
-      GetItem(simserver->GetScene().GetEnvActors(), env_actor_index);
+// Returns null if there is none with this number
+static const projectairsim::EnvActor* GetEnvActor(int index) {
+  if (simserver == nullptr) return nullptr;
+  const auto* actor = GetItem(simserver->GetScene().GetEnvActors(), index);
   if (actor == nullptr ||
       actor->get().GetType() != projectairsim::ActorType::kEnvActor) {
-    return false;
+    return nullptr;
   }
-  const auto& moving =
-      static_cast<const projectairsim::EnvActor&>(actor->get());
-  const auto state = moving.GetState();
-  std::vector<Eigen::Isometry3d> parts;
+  return &static_cast<const projectairsim::EnvActor&>(actor->get());
+}
+
+bool GetEnvActorPlaces(int env_actor_index, UnityInterop::InteropPose* places,
+                       int count) {
+  const auto* actor = GetEnvActor(env_actor_index);
+  if (actor == nullptr || places == nullptr) return false;
+  const auto state = actor->GetState();
+  auto parts = state.links;
   if (const auto* world = GetWorld()) {
-    for (const auto& mover : world->movers)
-      if (mover.name == moving.GetID())
-        parts = GetPartPlaces(world->models[mover.model], state.way_length,
-                              state.time);
+    for (const auto& mover : world->movers) {
+      if (mover.name != actor->GetID()) continue;
+      for (const auto& part : GetPartPlaces(world->models[mover.model],
+                                            state.way_length, state.time)) {
+        parts.emplace_back(
+            part.translation().cast<float>(),
+            projectairsim::Quaternion(part.linear().cast<float>()));
+      }
+    }
   }
   if (count != 1 + static_cast<int>(parts.size())) return false;
   *places = UnityInterop::InteropPose(state.pose);
-  for (const auto& part : parts) {
-    *++places = UnityInterop::InteropPose(
-        part.translation().cast<float>().eval(),
-        projectairsim::Quaternion(part.linear().cast<float>()));
-  }
+  for (const auto& part : parts) *++places = UnityInterop::InteropPose(part);
   return true;
 }
 
@@ -516,6 +521,15 @@ bool SetRobotBody(int actor_index, const UnityInterop::InteropVector3* points,
   return GetRobotByActorIndex(actor_index, robot) &&
          simserver->GetPhysicsWorld()->SetRobotBody(
              robot.GetID(), ToVectors(points, point_count));
+}
+
+bool SetEnvActorBody(int env_actor_index,
+                     const UnityInterop::InteropVector3* points,
+                     int point_count) {
+  const auto* actor = GetEnvActor(env_actor_index);
+  return actor != nullptr &&
+         simserver->GetPhysicsWorld()->SetActorBody(
+             actor->GetID(), {ToVectors(points, point_count)});
 }
 
 bool GetCameraByIndex(int actor_index, int sensor_index,

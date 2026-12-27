@@ -92,6 +92,9 @@ class EnvActor::Impl : public ActorImpl {
   void StartPathAt(double time);
   State GetState() const;
 
+  // Finds out from the joints how the links are attached to each other
+  void AttachLinks();
+
   const std::unordered_map<std::string, AngleAxis>& GetLinkRotationAngles()
       const;
 
@@ -133,8 +136,24 @@ class EnvActor::Impl : public ActorImpl {
   double way_length_ = 0.0;        // m
   bool is_on_way_ = false;         // or else it waits for its trajectory
 
-  // A client may ask for another trajectory in the middle of a step
+  // A client may ask for another trajectory or turn links in the middle of a
+  // step
   mutable std::mutex trajectory_lock_;
+
+  // How a link is attached
+  struct Attachment {
+    int parent = -1;  // the link that it moves with, or else the actor itself
+    Eigen::Isometry3d place = Eigen::Isometry3d::Identity();  // on that
+    std::string turns_like;  // a link that it does not hang on but turns with
+  };
+  // Whether a link moves with another one, or is the same
+  bool HangsOn(int link, int other) const;
+  Eigen::Isometry3d GetLookPlace(int link) const;
+  Eigen::Quaterniond GetTurn(const std::string& link) const;
+  Eigen::Isometry3d GetLinkPlace(int link) const;
+  std::vector<projectairsim::Pose> GetLinkPlaces() const;
+  std::vector<Attachment> attachments_;                 // of each link
+  std::unordered_map<std::string, double> link_turns_;  // rad, by their rates
 
   std::unordered_map<std::string, AngleAxis> link_rotation_angles_;
   std::unordered_map<std::string, AngleAxis> link_rotation_rates_;
@@ -347,7 +366,10 @@ bool EnvActor::Impl::SetLinkRotationAngle(const std::string& link_name,
         link_name.c_str());
     return false;
   }
-  link_rotation_angles_.at(link_name).angle() = MathUtils::deg2Rad(angle_deg);
+  {
+    std::lock_guard<std::mutex> lock(trajectory_lock_);
+    link_rotation_angles_.at(link_name).angle() = MathUtils::deg2Rad(angle_deg);
+  }
   UpdateLinkRotationAngles();
   return true;
 }
@@ -361,8 +383,11 @@ bool EnvActor::Impl::SetLinkRotationRate(const std::string& link_name,
         link_name.c_str());
     return false;
   }
-  link_rotation_rates_.at(link_name).angle() =
-      MathUtils::deg2Rad(rotation_deg_per_sec);
+  {
+    std::lock_guard<std::mutex> lock(trajectory_lock_);
+    link_rotation_rates_.at(link_name).angle() =
+        MathUtils::deg2Rad(rotation_deg_per_sec);
+  }
   UpdateLinkRotationRates();
   return true;
 }
@@ -430,11 +455,88 @@ void EnvActor::Impl::UpdateLinkRotationRates() {
 void EnvActor::Impl::StartPathAt(double time) {
   std::lock_guard<std::mutex> lock(trajectory_lock_);
   traj_kinematics_.traj_params.time_offset = time;
+  time_ = time;
 }
 
 EnvActor::State EnvActor::Impl::GetState() const {
   std::lock_guard<std::mutex> lock(trajectory_lock_);
-  return {time_, traj_kinematics_.kinematics.pose, way_length_};
+  return {time_, traj_kinematics_.kinematics.pose, way_length_,
+          GetLinkPlaces()};
+}
+
+bool EnvActor::Impl::HangsOn(int link, int other) const {
+  while (link >= 0 && link != other) link = attachments_[link].parent;
+  return link == other;
+}
+
+void EnvActor::Impl::AttachLinks() {
+  std::unordered_map<std::string, int> numbers;
+  attachments_.assign(links_.size(), {});
+  for (int i = 0; i < static_cast<int>(links_.size()); ++i) {
+    numbers.emplace(links_[i].GetID(), i);
+    attachments_[i].place = GetLookPlace(i);
+  }
+  for (const Joint& joint : joints_) {
+    const auto parent = numbers.find(joint.GetParentLink());
+    const auto child = numbers.find(joint.GetChildLink());
+    if (parent == numbers.end() || child == numbers.end() ||
+        HangsOn(parent->second, child->second)) {
+      logger_.LogWarning(name_, "[%s] Joint '%s' does not fit to the links.",
+                         id_.c_str(), joint.GetID().c_str());
+      continue;
+    }
+    const Transform& origin = joint.GetOrigin();
+    attachments_[child->second].parent = parent->second;
+    attachments_[child->second].place =
+        Eigen::Translation3d(origin.translation_.cast<double>()) *
+        origin.rotation_.cast<double>() * GetLookPlace(child->second);
+  }
+  for (const auto& [name, children] : link_children_map_) {
+    const auto parent = numbers.find(name);
+    if (parent == numbers.end()) continue;
+    for (const std::string& child_name : children) {
+      const int child = numbers.at(child_name);
+      if (!HangsOn(child, parent->second))
+        attachments_[child].turns_like = name;
+    }
+  }
+}
+
+Eigen::Isometry3d EnvActor::Impl::GetLookPlace(int link) const {
+  const Transform& origin = links_[link].GetVisual().GetOrigin();
+  return Eigen::Isometry3d(
+      Eigen::Translation3d(origin.translation_.cast<double>()));
+}
+
+Eigen::Quaterniond EnvActor::Impl::GetTurn(const std::string& link) const {
+  const auto angle = link_rotation_angles_.find(link);
+  const auto rate = link_rotation_rates_.find(link);
+  if (angle != link_rotation_angles_.end())
+    return Eigen::Quaterniond(angle->second.cast<double>());
+  if (rate == link_rotation_rates_.end() || link_turns_.count(link) == 0)
+    return Eigen::Quaterniond::Identity();
+  return Eigen::Quaterniond(Eigen::AngleAxisd(
+      link_turns_.at(link), rate->second.axis().cast<double>()));
+}
+
+Eigen::Isometry3d EnvActor::Impl::GetLinkPlace(int link) const {
+  const Attachment& attachment = attachments_[link];
+  const auto place = attachment.parent < 0
+                         ? attachment.place
+                         : GetLinkPlace(attachment.parent) * attachment.place;
+  return place * GetTurn(attachment.turns_like) * GetTurn(links_[link].GetID());
+}
+
+std::vector<projectairsim::Pose> EnvActor::Impl::GetLinkPlaces() const {
+  std::vector<projectairsim::Pose> places;
+  for (int i = 0; i < static_cast<int>(attachments_.size()); ++i) {
+    // What hangs on a link does not turn with its look
+    const Eigen::Isometry3d place = GetLinkPlace(i);
+    places.emplace_back(place.translation().cast<float>(),
+                        Quaternion(place.linear().cast<float>()) *
+                            links_[i].GetVisual().GetOrigin().rotation_);
+  }
+  return places;
 }
 
 EnvActor::Way EnvActor::Impl::GetLastWay() const {
@@ -446,6 +548,11 @@ void EnvActor::Impl::UpdateKinematics(double curr_time) {
   Kinematics kinematics;
   {
     std::lock_guard<std::mutex> lock(trajectory_lock_);
+    for (const auto& [name, rate] : link_rotation_rates_) {
+      double& turn = link_turns_[name];
+      turn =
+          std::remainder(turn + rate.angle() * (curr_time - time_), 2.0 * M_PI);
+    }
     time_ = curr_time;
     if (!traj_ptr_) return;
 
@@ -492,6 +599,7 @@ void EnvActor::Loader::Load(const json& json) {
   LoadLinks(json);
   LoadJoints(json);
   LoadEnvActorScript(json);
+  impl_.AttachLinks();
 
   impl_.is_loaded_ = true;
 }

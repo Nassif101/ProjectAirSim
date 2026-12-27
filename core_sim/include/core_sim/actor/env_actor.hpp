@@ -74,6 +74,7 @@ class EnvActor : public Actor {
     double time = 0.0;  // s, when it was there
     projectairsim::Pose pose;
     double way_length = 0.0;  // m, how far it has gone so far, without jumps
+    std::vector<projectairsim::Pose> links;  // in relation to it
   };
   State GetState() const;
 

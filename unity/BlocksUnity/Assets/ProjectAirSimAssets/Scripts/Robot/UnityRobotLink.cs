@@ -47,6 +47,10 @@ namespace UnityProjectAirSim.Robot
                                    : linkConfig.Visual.Geometry.Name;
             var meshFilter = gameObject.AddComponent<MeshFilter>();
             meshFilter.mesh = Resources.Load<Mesh>(assetPath);
+            if (meshFilter.sharedMesh == null)
+            {
+                Debug.LogWarning($"{name} cannot be seen, there is no model '{assetPath}'");
+            }
 
             // Load all of the mesh's materials into MeshRenderer
             var meshRenderer = gameObject.AddComponent<MeshRenderer>();

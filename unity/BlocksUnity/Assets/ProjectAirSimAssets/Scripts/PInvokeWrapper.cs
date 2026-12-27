@@ -128,6 +128,12 @@ namespace UnityProjectAirSim
                                                Int32 pointCount);
 
         [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool SetEnvActorBody(Int32 envActorIndex,
+                                                  InteropVector3[] points,
+                                                  Int32 pointCount);
+
+        [DllImport(DLL_NAME)]
         public static extern void SetRobotKinematicsCallback(
             Int32 actorIndex, IntPtr setUnityRobotKinematicsPtr);
 

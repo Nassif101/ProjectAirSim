@@ -31,6 +31,13 @@ namespace UnityProjectAirSim.Config
             set;
         }
 
+        [JsonProperty(PropertyName = "environment-actors")]
+        public EnvActorConfig[] EnvActors
+        {
+            get;
+            set;
+        }
+
         [JsonProperty(PropertyName = "clock")]
         public ClockConfig Clock
         {
@@ -101,6 +108,43 @@ namespace UnityProjectAirSim.Config
 
         [JsonProperty(PropertyName = "robot-config")]
         public RobotConfig RobotConfig
+        {
+            get;
+            set;
+        }
+    }
+
+    // The core reads its path and how it is put together
+    [JsonObject(MemberSerialization.OptOut)]
+    public class EnvActorConfig
+    {
+        [JsonProperty(PropertyName = "type")]
+        public string Type
+        {
+            get;
+            set;
+        }
+
+        [JsonProperty(PropertyName = "name")]
+        public string Name
+        {
+            get;
+            set;
+        }
+
+        [JsonProperty(PropertyName = "env-actor-config")]
+        public EnvActorModelConfig Model
+        {
+            get;
+            set;
+        }
+    }
+
+    [JsonObject(MemberSerialization.OptOut)]
+    public class EnvActorModelConfig
+    {
+        [JsonProperty(PropertyName = "links")]
+        public LinkConfig[] Links
         {
             get;
             set;

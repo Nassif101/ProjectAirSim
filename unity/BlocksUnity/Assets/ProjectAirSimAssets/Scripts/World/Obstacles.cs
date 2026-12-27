@@ -246,12 +246,13 @@ namespace UnityProjectAirSim.World
             entry.Number = Send(entry);
         }
 
-        // Something can also be hung on a robot or dropped by it
+        // Something can also be hung on a robot or dropped by it. The core moves the actors.
         private static bool CanBeHit(Entry entry)
         {
             return !entry.IsLeaving && !entry.Collider.isTrigger &&
                    IsForRobots(entry.Collider, entry.Object.layer) &&
-                   entry.Collider.GetComponentInParent<UnityRobot>(true) == null;
+                   entry.Collider.GetComponentInParent<UnityRobot>(true) == null &&
+                   entry.Collider.GetComponentInParent<UnityEnvActor>(true) == null;
         }
 
         // A collider and its body can make exceptions from what the project says about

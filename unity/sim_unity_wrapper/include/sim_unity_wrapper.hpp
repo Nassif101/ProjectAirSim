@@ -103,8 +103,8 @@ extern "C" EXPORT bool GetWorldLight(int thing, int look, int number_count,
 extern "C" EXPORT bool GetWorldLightAt(const float* place, float* light);
 
 // Tells where an environment actor was after the last step, and then where each
-// part of its model was in relation to it. Returns false if these are not as
-// many places as `count`.
+// link, or each part of its model if it belongs to a world, was in relation to
+// it. Returns false if these are not as many places as `count`.
 extern "C" EXPORT bool GetEnvActorPlaces(int env_actor_index,
                                          UnityInterop::InteropPose* places,
                                          int count);
@@ -159,6 +159,12 @@ extern "C" EXPORT void RemoveObstacle(int number);
 extern "C" EXPORT bool SetRobotBody(int actor_index,
                                     const UnityInterop::InteropVector3* points,
                                     int point_count);
+
+// The same for an environment actor of a scene file. Without this, robots move
+// through it.
+extern "C" EXPORT bool SetEnvActorBody(
+    int env_actor_index, const UnityInterop::InteropVector3* points,
+    int point_count);
 
 // `request_count` tells how many requests CameraGetImageRequestCount() had
 // counted before somebody noted where everything is

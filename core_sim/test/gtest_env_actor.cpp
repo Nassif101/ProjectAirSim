@@ -456,5 +456,105 @@ TEST(EnvActor, HasNoWayWhereItJumps) {
   EXPECT_NEAR(actor.GetLastWay().start.position.x(), 1.01, 1e-4);
 }
 
+// A mast with an arm that can be tilted. One rotor hangs on the arm and one on
+// the mast, but the second is told to turn with the arm.
+static json GetMast() {
+  return R"({
+    "links": [
+      {"name": "RotorA", "axis": "0 0 1", "revolutions-per-sec": 0.5,
+       "parent-link": "Arm"},
+      {"name": "Mast", "visual": {
+        "origin": {"xyz": "0 0 0.5", "rpy-deg": "0 0 0"},
+        "geometry": {"type": "unreal_mesh", "name": "Mast"}}},
+      {"name": "Arm", "axis": "0 1 0", "initial-angle": 0, "visual": {
+        "origin": {"xyz": "1 0 0", "rpy-deg": "0 0 90"},
+        "geometry": {"type": "unreal_mesh", "name": "Arm"}}},
+      {"name": "RotorB", "axis": "0 0 1", "revolutions-per-sec": -1,
+       "parent-link": "Arm"}
+    ],
+    "joints": [
+      {"id": "a", "type": "fixed", "parent-link": "Arm", "axis": "0 0 1",
+       "child-link": "RotorA", "origin": {"xyz": "0 0 -1", "rpy-deg": "0 0 0"}},
+      {"id": "b", "type": "fixed", "parent-link": "Mast", "axis": "0 0 1",
+       "child-link": "RotorB", "origin": {"xyz": "0 3 0", "rpy-deg": "0 0 0"}},
+      {"id": "c", "type": "fixed", "parent-link": "Mast", "axis": "0 0 1",
+       "child-link": "Arm", "origin": {"xyz": "0 0 -2", "rpy-deg": "0 0 0"}}
+    ]})"_json;
+}
+
+static void ExpectPlace(const Pose& place, const Vector3& position,
+                        const Quaternion& orientation) {
+  EXPECT_LT((place.position - position).norm(), 1e-5)
+      << place.position.transpose() << " instead of " << position.transpose();
+  EXPECT_LT(place.orientation.angularDistance(orientation), 1e-3)
+      << place.orientation.coeffs().transpose() << " instead of "
+      << orientation.coeffs().transpose();
+}
+
+static Quaternion Turn(double degrees, const Vector3& axis) {
+  return Quaternion(AngleAxis(MathUtils::deg2Rad(degrees), axis));
+}
+
+TEST(EnvActor, TellsWhereItsLinksAre) {
+  const Vector3 east = Vector3::UnitY(), down = Vector3::UnitZ();
+  auto actor = projectairsim::Scene::MakeEnvActor("a");
+  auto config = GetMast();
+  projectairsim::Scene::LoadEnvActor(actor, config);
+  auto links = actor.GetState().links;
+  ASSERT_EQ(links.size(), 4);
+  ExpectPlace(links[1], {0, 0, 0.5}, Quaternion::Identity());
+  // Hangs on the mast and is itself 1 m to the side. Its look is turned, but
+  // not what hangs on it.
+  ExpectPlace(links[2], {1, 0, -1.5}, Turn(90, down));
+  ExpectPlace(links[0], {1, 0, -2.5}, Quaternion::Identity());
+  ExpectPlace(links[3], {0, 3, 0.5}, Quaternion::Identity());
+
+  // Rotors turn even without a path, from when the scene starts
+  actor.StartPathAt(1000.3);
+  for (double time : {1000.4, 1000.65, 1000.8}) actor.UpdateKinematics(time);
+  links = actor.GetState().links;
+  ExpectPlace(links[0], {1, 0, -2.5}, Turn(90, down));
+  ExpectPlace(links[3], {0, 3, 0.5}, Turn(-180, down));
+
+  // Everything on the arm goes with it
+  EXPECT_TRUE(actor.SetLinkRotationAngle("Arm", 90));
+  links = actor.GetState().links;
+  ExpectPlace(links[1], {0, 0, 0.5}, Quaternion::Identity());
+  ExpectPlace(links[2], {1, 0, -1.5}, Turn(90, east) * Turn(90, down));
+  ExpectPlace(links[0], {0, 0, -1.5}, Turn(90, east) * Turn(90, down));
+  ExpectPlace(links[3], {0, 3, 0.5}, Turn(90, east) * Turn(-180, down));
+
+  // Rotors go on from where they are when they become faster or slower
+  EXPECT_TRUE(actor.SetLinkRotationRate("RotorB", 45));
+  actor.UpdateKinematics(1001.8);
+  links = actor.GetState().links;
+  ExpectPlace(links[3], {0, 3, 0.5}, Turn(90, east) * Turn(-135, down));
+}
+
+TEST(EnvActor, LeavesOutJointsThatMakeNoSense) {
+  auto config = GetMast();
+  auto& joints = config["joints"];
+  joints[0]["parent-link"] = "RotorA";  // hangs on itself
+  joints[1]["parent-link"] = "Nobody";
+  auto actor = projectairsim::Scene::MakeEnvActor("a");
+  projectairsim::Scene::LoadEnvActor(actor, config);
+  const auto links = actor.GetState().links;
+  ASSERT_EQ(links.size(), 4);
+  ExpectPlace(links[0], {0, 0, 0}, Quaternion::Identity());
+  ExpectPlace(links[2], {1, 0, -1.5}, Turn(90, Vector3::UnitZ()));
+  ExpectPlace(links[3], {0, 0, 0}, Quaternion::Identity());
+
+  // In a circle
+  config = GetMast();
+  config["joints"].push_back({{"id", "d"},
+                              {"type", "fixed"},
+                              {"axis", "0 0 1"},
+                              {"parent-link", "RotorA"},
+                              {"child-link", "Mast"}});
+  actor = projectairsim::Scene::MakeEnvActor("a");
+  projectairsim::Scene::LoadEnvActor(actor, config);
+  EXPECT_EQ(actor.GetState().links.size(), 4);
+}
+
 }  // namespace projectairsim
 }  // namespace microsoft
