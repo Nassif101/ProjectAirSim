@@ -7,6 +7,7 @@
 #include "UnrealDistanceSensor.h"
 
 #include <cmath>
+#include <limits>
 
 #include "DrawDebugHelpers.h"
 #include "Engine/CollisionProfile.h"
@@ -62,8 +63,9 @@ void UUnrealDistanceSensor::TickComponent(
         DistanceSensorTransformStamped.translation_,
         DistanceSensorTransformStamped.rotation_);
 
-    projectairsim::DistanceSensorMessage DistanceSensorMsg(CurSimTime, Distance,
-                                                           DistanceSensorPose);
+    projectairsim::DistanceSensorMessage DistanceSensorMsg(
+        CurSimTime, Distance, DistanceSensorPose, Settings.min_distance,
+        Settings.max_distance);
     DistanceSensor.PublishDistanceSensorMsg(DistanceSensorMsg);
 
     // Save report time, adjusting for the difference between actual and target
@@ -158,11 +160,16 @@ void UUnrealDistanceSensor::Simulate() {
   const FHitResult HitInfo =
       GetSensedPoint(DistanceSensorBodyLoc, DistanceSensorBodyRot);
 
-  Distance = HitInfo.Distance;
+  // In m, infinite if nothing is there, and 0 if something is too close
+  Distance = std::numeric_limits<float>::infinity();
+  if (HitInfo.bBlockingHit) {
+    Distance = projectairsim::TransformUtils::ToMeters(HitInfo.Distance);
+    if (Distance < Settings.min_distance) Distance = 0.0f;
+  }
 
   // Draw debug point, if enabled
 
-  if (Settings.draw_debug_points && UnrealWorld) {
+  if (Settings.draw_debug_points && UnrealWorld && HitInfo.bBlockingHit) {
     DrawDebugPoint(UnrealWorld, HitInfo.ImpactPoint,
                    10,                 // size
                    FColor(0, 0, 255),  // RGB
