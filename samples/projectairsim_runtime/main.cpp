@@ -159,6 +159,7 @@ int main(int argc, char* argv[]) {
 
     projectairsim::SimServer simserver(LoggingCallback,
                                        projectairsim::LogLevel::kVerbose);
+    simserver.LetSensorsLookAround(true);
     projectairsim::GroundCollisionHost collision_host(
         {options.ground_height_m, options.ground_clearance_m});
 

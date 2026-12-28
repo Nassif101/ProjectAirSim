@@ -24,11 +24,14 @@ class LidarMessage : public Message {
                std::vector<float> azimuth_elevation_range_cloud_val,
                std::vector<int> segmentation_cloud_val,
                std::vector<float> intensity_cloud_val,
-               std::vector<int> laser_index_cloud_val, Pose pose_val);
+               std::vector<int> laser_index_cloud_val, Pose pose_val,
+               std::vector<float> time_cloud_val = {});
 
   LidarMessage();
 
   ~LidarMessage() override;
+
+  TimeNano GetTimeStamp() const;
 
   const std::vector<float> GetPointCloud() const;
 
@@ -41,6 +44,9 @@ class LidarMessage : public Message {
   const std::vector<int> GetLaserIndexCloud() const;
 
   const Pose GetPose() const;
+
+  // When each point was measured, in s from the time stamp on
+  const std::vector<float> GetTimeCloud() const;
 
   std::string Serialize() const override;
 

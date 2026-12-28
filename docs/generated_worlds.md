@@ -91,7 +91,7 @@ Walls with a gap that a drone has to fly through.
 
 ### `rooms`
 
-Furnished rooms on both sides of a corridor that turns. There is no light of the sky, only lamps, and `set_time_of_day` changes nothing. Drones and lasers hit window panes. Cameras look through them, also in pictures of distances and labels.
+Furnished rooms on both sides of a corridor that turns. There is no light of the sky, only lamps, and `set_time_of_day` changes nothing. Drones hit window panes. Cameras and lasers look through them, also in pictures of distances and labels.
 
 ![A corridor with a person, beside a dark room](images/worlds/rooms.jpg)
 

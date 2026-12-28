@@ -363,6 +363,7 @@ class Constant {
         "vertical-fov-lower-deg";
     static constexpr const char* disable_self_hits = "disable-self-hits";
     static constexpr const char* draw_debug_points = "draw-debug-points";
+    static constexpr const char* radial_scaling = "radial-scaling";
     static constexpr const char* no_return_point_value =
         "no-return-point-value";
     static constexpr const char* distance_between_lasers =
@@ -382,6 +383,14 @@ class Constant {
     static constexpr const char* livox_avia = "livox_avia";
     static constexpr const char* livox_mid70 = "livox_mid70";
     static constexpr const char* report_point_cloud = "report-point-cloud";
+    static constexpr const char* report_point_times = "report-point-times";
+    static constexpr const char* range_at_10_percent = "range-at-10-percent";
+    static constexpr const char* min_range = "min-range";
+    static constexpr const char* range_noise_sigma = "range-noise-sigma";
+    static constexpr const char* range_noise_sigma_max =
+        "range-noise-sigma-max";
+    static constexpr const char* angle_noise_sigma_deg =
+        "angle-noise-sigma-deg";
     static constexpr const char* report_azimuth_elevation_range =
         "report-azimuth-elevation-range";
     // Distance sensor related config parameters

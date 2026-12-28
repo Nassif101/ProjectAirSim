@@ -43,6 +43,7 @@ class Logger;
 class TopicManager;
 class ServiceManager;
 class StateManager;
+class Surroundings;
 
 class Robot : public Actor {
  public:
@@ -188,6 +189,9 @@ class Robot : public Actor {
   // Pass the time since the last update to move the gusts on.
   void UpdateEnvironment(const TimeNano sim_dt_nanos = 0);
   void UpdateSensors(const TimeNano sim_time, const TimeNano sim_dt_nanos);
+
+  // Lets its laser scanners look around here by themselves
+  void LetSensorsLookAt(Surroundings* surroundings);
 
   std::vector<Wheel*> GetWheels() const;
   bool HasWheels() const;

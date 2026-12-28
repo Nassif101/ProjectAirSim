@@ -55,6 +55,7 @@ NLOHMANN_JSON_SERIALIZE_ENUM(SceneType, {{kUnrealNative, "UnrealNative"},
                                          {kBlackShark, "BlackShark"}})
 
 struct GeneratedWorld;
+class Surroundings;
 
 class Scene {
  public:
@@ -78,6 +79,12 @@ class Scene {
   // The world that the simulator has made because the configuration has a
   // "world", or nullptr if the program that shows the scene brings its own
   std::shared_ptr<const GeneratedWorld> GetWorld() const;
+
+  // From now on the laser scanners of the robots look around by themselves.
+  // Without this, the program that shows the scene has to do it for them. Has
+  // to be called before the scene starts. Returns what there is to see, which
+  // is only the world of GetWorld() so far, or nullptr if no sensor needs it.
+  Surroundings* LetSensorsLookAround();
 
   void SetCallbackPhysicsStart(const std::function<void()>& callback);
 

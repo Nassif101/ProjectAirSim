@@ -119,6 +119,7 @@ add_library(
     sensors/imu.cpp
     sensors/barometer.cpp
     sensors/magnetometer.cpp
+    sensors/laser_scanner.cpp
     sensors/lidar.cpp
     sensors/gps.cpp
     sensors/radar.cpp

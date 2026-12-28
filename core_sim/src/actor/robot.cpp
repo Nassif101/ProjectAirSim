@@ -24,8 +24,10 @@
 #include "core_sim/message/collision_info_message.hpp"
 #include "core_sim/message/kinematics_message.hpp"
 #include "core_sim/message/rotor_message.hpp"
+#include "core_sim/rays/moving_place.hpp"
 #include "core_sim/runtime_components.hpp"
 #include "core_sim/sensors/camera.hpp"
+#include "core_sim/sensors/lidar.hpp"
 #include "core_sim/sensors/sensor.hpp"
 #include "json.hpp"
 #include "sensors/sensor_impl.hpp"
@@ -203,6 +205,8 @@ class Robot::Impl : public ActorImpl {
                                  uint64_t* version);
   void UpdateEnvironment(const TimeNano sim_dt_nanos = 0);
   void UpdateSensors(const TimeNano sim_time, const TimeNano sim_dt_nanos);
+
+  void LetSensorsLookAt(Surroundings* surroundings);
   void UpdateCameraPose(Camera* camera);
   void SetHomeGeoPoint(const HomeGeoPoint& home_geo_point);
 
@@ -662,6 +666,10 @@ void Robot::UpdateSensors(const TimeNano sim_time,
                           const TimeNano sim_dt_nanos) {
   static_cast<Robot::Impl*>(pimpl_.get())
       ->UpdateSensors(sim_time, sim_dt_nanos);
+}
+
+void Robot::LetSensorsLookAt(Surroundings* surroundings) {
+  static_cast<Robot::Impl*>(pimpl_.get())->LetSensorsLookAt(surroundings);
 }
 
 std::vector<Wheel*> Robot::GetWheels() const {
@@ -1800,9 +1808,23 @@ void Robot::Impl::UpdateSensors(const TimeNano sim_time,
           }
           static_cast<Imu&>(*sensor).SetMotorSpeeds(motor_speeds);
         }
+        if (sensor->GetType() == SensorType::kLidar) {
+          const Way way = GetLastWay();
+          static_cast<Lidar&>(*sensor).SetRobotWay(
+              MovingPlace(way.start, way.end));
+        }
         // Maybe we need to make this Update method more generalized?
         sensor->Update(sim_time, sim_dt_nanos);
       }
+    }
+  }
+}
+
+void Robot::Impl::LetSensorsLookAt(Surroundings* surroundings) {
+  std::lock_guard<std::mutex> lock(update_lock_);
+  for (auto& sensor : sensors_) {
+    if (sensor->GetType() == SensorType::kLidar) {
+      static_cast<Lidar&>(*sensor).LookAt(surroundings, id_);
     }
   }
 }

@@ -5,10 +5,14 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <memory>
+#include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include "core_sim/actor/env_actor.hpp"
 #include "core_sim/actor/robot.hpp"
@@ -17,8 +21,10 @@
 #include "core_sim/environment.hpp"
 #include "core_sim/error.hpp"
 #include "core_sim/logger.hpp"
+#include "core_sim/message/lidar_message.hpp"
 #include "core_sim/message/request_message.hpp"
 #include "core_sim/message/response_success_message.hpp"
+#include "core_sim/rays/surroundings.hpp"
 #include "core_sim/runtime_components.hpp"
 #include "core_sim/scene.hpp"
 #include "core_sim/service_manager.hpp"
@@ -999,4 +1005,208 @@ TEST(Scene, EndsTheRunningRequestsWhenItStops) {
   if (reply != nullptr) nng_free(reply, size);
   nng_close(socket);
   services.Stop();
+}
+
+namespace {
+
+// A scene with a robot that hangs in the air and has these sensors. Somebody
+// listens to all of them, or nobody to any of them.
+projectairsim::Scene LoadSceneWithSensors(const json& sensors,
+                                          bool is_heard = true) {
+  json config = R"({
+    "id": "a",
+    "clock": {"type": "engine-driven", "step-ns": 3000000},
+    "enable-sim-topic-callback": true,
+    "segmentation": {"initialize-ids": true},
+    "world": {"type": "gap", "seed": 3, "people": 1, "other-drones": 0},
+    "actors": [{
+      "type": "robot",
+      "name": "Drone1",
+      "origin": {"xyz": "0 0 -2", "rpy-deg": "0 0 20"},
+      "robot-config": {
+        "physics-type": "non-physics",
+        "links": [{"name": "Frame"}]
+      }
+    }]
+  })"_json;
+  config["actors"][0]["robot-config"]["sensors"] = sensors;
+  config["enable-sim-topic-callback"] = is_heard;
+  auto scene = projectairsim::Simulator::MakeScene();
+  projectairsim::Simulator::LoadScene(scene, config);
+  return scene;
+}
+
+// Sees everything below it, from the horizon to straight down
+json MakeScanner() {
+  return R"({
+    "id": "Lidar1",
+    "type": "lidar",
+    "enabled": true,
+    "parent-link": "Frame",
+    "lidar-type": "generic_cylindrical",
+    "number-of-channels": 19,
+    "range": 50,
+    "points-per-second": 190000,
+    "report-frequency": 10,
+    "horizontal-rotation-frequency": 10,
+    "vertical-fov-upper-deg": 0,
+    "vertical-fov-lower-deg": -90,
+    "report-no-return-points": false,
+    "origin": {"xyz": "0 0 0", "rpy-deg": "0 0 0"}
+  })"_json;
+}
+
+// Lets a scene run for some steps and gathers what its scanners tell
+std::vector<projectairsim::LidarMessage> GetScans(
+    projectairsim::Scene* scene, int steps, size_t expected,
+    const std::function<void(TimeNano)>& physics_step = [](TimeNano) {}) {
+  std::mutex mutex;
+  std::vector<projectairsim::LidarMessage> scans;
+  scene->SetCallbackTopicPublished([&](const std::string& topic,
+                                       const projectairsim::MessageType&,
+                                       const std::string& body) {
+    if (topic.find("/sensors/Lidar1/lidar") == std::string::npos) return;
+    projectairsim::LidarMessage scan;
+    scan.Deserialize(body);
+    std::lock_guard<std::mutex> lock(mutex);
+    scans.push_back(scan);
+  });
+  scene->SetCallbackPhysicsStep(physics_step);
+  scene->SetCallbackPhysicsSetWrenches([]() {});
+  projectairsim::Simulator::StartScene(*scene);
+  for (int i = 0; i < steps; ++i) scene->ExternalTick(3000000);
+  // Messages are sent by another thread
+  for (int i = 0; i < 100; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    std::lock_guard<std::mutex> lock(mutex);
+    if (scans.size() >= expected && i >= 5) break;
+  }
+  projectairsim::Simulator::StopScene(*scene);
+  scene->SetCallbackTopicPublished(nullptr);
+  return scans;
+}
+
+}  // namespace
+
+TEST(Scene, LetsItsScannersLookAround) {
+  auto scene = LoadSceneWithSensors(json::array({MakeScanner()}));
+  auto* surroundings = scene.LetSensorsLookAround();
+  ASSERT_NE(surroundings, nullptr);
+  const auto scans = GetScans(&scene, 334, 10);  // a bit more than 1 s
+
+  ASSERT_EQ(scans.size(), 10u);
+  const auto& world = *scene.GetWorld();
+  ASSERT_EQ(world.movers.size(), 1u);
+  auto& person =
+      static_cast<projectairsim::EnvActor&>(scene.GetEnvActors()[0].get());
+  int of_person = 0, of_ground = 0;
+  for (const auto& scan : scans) {
+    const auto pose = scan.GetPose();
+    EXPECT_NEAR(pose.position.z(), -2.0f, 1e-6f);
+    const auto points = scan.GetPointCloud();
+    const auto labels = scan.GetSegmentationCloud();
+    const auto channels = scan.GetLaserIndexCloud();
+    ASSERT_GT(labels.size(), 5000u);
+    person.UpdateKinematics(1e-9 * scan.GetTimeStamp());
+    const auto place = person.GetKinematics().pose.position;
+    const int label_of_person = surroundings->GetThings().GetLabel(
+        surroundings->GetThings().Add(world.movers[0].name));
+    for (size_t i = 0; i < labels.size(); ++i) {
+      const projectairsim::Vector3 point =
+          pose.position +
+          pose.orientation * projectairsim::Vector3(points[3 * i],
+                                                    points[3 * i + 1],
+                                                    points[3 * i + 2]);
+      if (labels[i] == label_of_person) {
+        ++of_person;
+        // They walk on during the scan
+        EXPECT_LT((point - place).head<2>().norm(),
+                  world.movers[0].radius + 0.3);
+      }
+      if (channels[i] == 18) {  // straight down
+        ++of_ground;
+        EXPECT_NEAR(point.z(), world.GetFloor(point.x(), point.y()), 1e-4);
+      }
+    }
+  }
+  EXPECT_GT(of_person, 20);
+  EXPECT_EQ(of_ground, 10000);
+}
+
+namespace {
+
+// Asks where a robot is before the rays are followed, as the physics world
+// does, and checks that all of them start on its way
+class AsksForTheWay : public projectairsim::RayTarget {
+ public:
+  explicit AsksForTheWay(const projectairsim::Robot& robot) : robot_(robot) {}
+
+  void Prepare(const Eigen::AlignedBox3d&) override {
+    way_ = robot_.GetLastWay();
+    places_.push_back(way_.end.position.x());
+  }
+  void Find(const projectairsim::Ray& ray, const projectairsim::HiddenThings&,
+            projectairsim::RayHit*) const override {
+    const projectairsim::Vector3 place =
+        way_.end.position + static_cast<float>(ray.still_to_come) *
+                                (way_.start.position - way_.end.position);
+    if ((ray.from.cast<float>() - place).norm() < 1e-5f) ++ray_count_;
+  }
+
+  // Where it was after each step in which it was asked for
+  const std::vector<float>& GetPlaces() const { return places_; }
+  int CountRaysFromThere() const { return ray_count_; }
+
+ private:
+  const projectairsim::Robot& robot_;
+  projectairsim::Robot::Way way_;
+  std::vector<float> places_;
+  mutable std::atomic<int> ray_count_ = 0;
+};
+
+}  // namespace
+
+// Hangs if a robot can't be asked where it is while it updates its sensors
+TEST(Scene, LetsScannersAskWhereTheirOwnRobotIs) {
+  auto scene = LoadSceneWithSensors(json::array({MakeScanner()}));
+  auto* surroundings = scene.LetSensorsLookAround();
+  ASSERT_NE(surroundings, nullptr);
+  auto& robot = static_cast<projectairsim::Robot&>(scene.GetActors()[0].get());
+  auto asker = std::make_shared<AsksForTheWay>(robot);
+  surroundings->Add(asker);
+
+  // It flies 3 cm to the north in each step, which are 10 m/s
+  std::vector<float> places;
+  uint64_t version = 0;
+  const auto fly = [&](TimeNano) {
+    auto kinematics = robot.GetKinematicsForStep(&version);
+    kinematics.pose.position.x() += 0.03f;
+    places.push_back(kinematics.pose.position.x());
+    robot.UpdateKinematicsAfterStep(kinematics, 0, &version);
+  };
+  EXPECT_EQ(GetScans(&scene, 34, 1, fly).size(), 1u);
+  EXPECT_EQ(places.size(), 34u);
+  EXPECT_EQ(asker->GetPlaces(), places);
+  EXPECT_EQ(asker->CountRaysFromThere(), 19380);  // 190,000 per second
+}
+
+TEST(Scene, LooksAroundOnlyWhileSomebodyListens) {
+  auto scene = LoadSceneWithSensors(json::array({MakeScanner()}), false);
+  auto* surroundings = scene.LetSensorsLookAround();
+  ASSERT_NE(surroundings, nullptr);
+  auto asker = std::make_shared<AsksForTheWay>(
+      static_cast<projectairsim::Robot&>(scene.GetActors()[0].get()));
+  surroundings->Add(asker);
+  EXPECT_TRUE(GetScans(&scene, 34, 0).empty());
+  EXPECT_TRUE(asker->GetPlaces().empty());
+}
+
+TEST(Scene, LeavesTheLookingToOthersUnlessItIsTold) {
+  auto scene = LoadSceneWithSensors(json::array({MakeScanner()}));
+  EXPECT_TRUE(GetScans(&scene, 100, 0).empty());
+}
+
+TEST(Scene, LooksAroundOnlyIfASensorNeedsIt) {
+  auto scene = LoadSceneWithSensors(json::array());
+  EXPECT_EQ(scene.LetSensorsLookAround(), nullptr);
 }

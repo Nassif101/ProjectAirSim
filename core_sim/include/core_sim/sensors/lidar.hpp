@@ -6,6 +6,7 @@
 #ifndef CORE_SIM_INCLUDE_CORE_SIM_SENSORS_LIDAR_HPP_
 #define CORE_SIM_INCLUDE_CORE_SIM_SENSORS_LIDAR_HPP_
 
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <limits>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "core_sim/message/lidar_message.hpp"
+#include "core_sim/rays/moving_place.hpp"
 #include "core_sim/sensors/sensor.hpp"
 #include "core_sim/transforms/transform.hpp"
 
@@ -24,6 +26,7 @@ namespace projectairsim {
 class ConfigJson;
 class Logger;
 class SensorImpl;
+class Surroundings;
 class TopicManager;
 class ServiceManager;
 class StateManager;
@@ -94,6 +97,19 @@ struct LidarSettings {
   bool report_azimuth_elevation_range =
       false;  // if true, lidar output messages will contain azimuth, elevation,
               // and range
+  bool report_point_times = false;  // if true, lidar output messages will
+                                    // contain the time of each point
+
+  // The errors of a real scanner. `range` is how far it sees surfaces that give
+  // back 80 % of its light, as in most data sheets.
+  float range_at_10_percent = 0.0f;    // m, for surfaces that give back 10 % (0
+                                       // means that dark ones don't matter)
+  float min_range = 0.0f;              // m, closer than this it sees nothing
+  float range_noise_sigma = 0.0f;      // m, close to the scanner
+  float range_noise_sigma_max = 0.0f;  // m, where it just sees dark surfaces
+  float angle_noise_sigma_deg = 0.0f;  // between where a laser should point and
+                                       // where it does
+  uint32_t noise_seed = 0;
 
   // Default values to generic cylindrical scan with values similar to Velodyne
   // Puck
@@ -142,7 +158,7 @@ struct LidarSettings {
         draw_debug_points(draw_debug_points_in),
         distance_between_lasers(distance_between_lasers_in),
         angle_between_lasers_pitch_max(angle_between_lasers_pitch_max_in),
-        angle_between_lasers_pitch_min(angle_between_lasers_pitch_max_in),
+        angle_between_lasers_pitch_min(angle_between_lasers_pitch_min_in),
         angle_between_lasers_yaw_max(angle_between_lasers_yaw_max_in),
         angle_between_lasers_yaw_min(angle_between_lasers_yaw_min_in),
         report_point_cloud(report_point_cloud_in),
@@ -156,6 +172,14 @@ class Lidar : public Sensor {
   Lidar();
 
   const LidarSettings& GetLidarSettings() const;
+
+  // From now on it looks around here by itself. Without this, the program that
+  // shows the scene has to do it and publish what it finds. `robot` is the name
+  // of its robot.
+  void LookAt(Surroundings* surroundings, const std::string& robot);
+
+  // Where its robot was before the last step and where it is now
+  void SetRobotWay(const MovingPlace& way);
 
   void BeginUpdate();
 

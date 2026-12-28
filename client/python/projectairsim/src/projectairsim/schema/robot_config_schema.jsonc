@@ -224,6 +224,26 @@
             "minimum": 1
           },
           "range": { "type": "number" },
+          "min-range": {
+            "type": "number",
+            "minimum": 0.0
+          },
+          "range-at-10-percent": {
+            "type": "number",
+            "minimum": 0.0
+          },
+          "range-noise-sigma": {
+            "type": "number",
+            "minimum": 0.0
+          },
+          "range-noise-sigma-max": {
+            "type": "number",
+            "minimum": 0.0
+          },
+          "angle-noise-sigma-deg": {
+            "type": "number",
+            "minimum": 0.0
+          },
           "points-per-second": { "type": "integer" },
           "report-frequency": {
             "type": "number",
@@ -251,7 +271,12 @@
             "minimum": -90.0,
             "maximum": 90.0
           },
+          "radial-scaling": { "type": "number" },
+          "scan-rpy": { "type": "string" },
           "disable-self-hits": { "type": "boolean" },
+          "report-point-cloud": { "type": "boolean" },
+          "report-azimuth-elevation-range": { "type": "boolean" },
+          "report-point-times": { "type": "boolean" },
           "report-no-return-points": { "type": "boolean" },
           "no-return-point-value": { "type": "string" },
           "draw-debug-points": { "type": "boolean" },

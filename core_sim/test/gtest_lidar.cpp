@@ -197,3 +197,69 @@ TEST(Lidar, LidarSetting) {
   EXPECT_FLOAT_EQ(lidar_settings.vertical_fov_lower_deg, -90);
   EXPECT_EQ(lidar_settings.draw_debug_points, false);
 }
+
+namespace {
+
+projectairsim::LidarSettings LoadSettings(const json& changes) {
+  json config = projectairsim::Robot::GetBasiclidarConfig();
+  config.update(changes);
+  auto lidar = projectairsim::Robot::MakeLidar("Lidar1", true, "Frame");
+  projectairsim::Robot::LoadLidar(lidar, config);
+  return lidar.GetLidarSettings();
+}
+
+}  // namespace
+
+TEST(Lidar, HasNoErrorsUnlessTheyAreSet) {
+  const auto settings = LoadSettings({{"lidar-type", "generic_cylindrical"}});
+  EXPECT_EQ(settings.range_at_10_percent, 0.0f);
+  EXPECT_EQ(settings.min_range, 0.0f);
+  EXPECT_EQ(settings.range_noise_sigma, 0.0f);
+  EXPECT_EQ(settings.range_noise_sigma_max, 0.0f);
+  EXPECT_EQ(settings.angle_noise_sigma_deg, 0.0f);
+  EXPECT_EQ(settings.noise_seed, 0u);
+  EXPECT_FALSE(settings.report_point_times);
+}
+
+TEST(Lidar, LoadsItsErrors) {
+  const auto settings = LoadSettings({{"range", 70},
+                                      {"range-at-10-percent", 40},
+                                      {"min-range", 0.1},
+                                      {"range-noise-sigma", 0.02},
+                                      {"range-noise-sigma-max", 0.03},
+                                      {"angle-noise-sigma-deg", 0.15},
+                                      {"noise-seed", 7},
+                                      {"report-point-times", true}});
+  EXPECT_FLOAT_EQ(settings.range, 70.0f);
+  EXPECT_FLOAT_EQ(settings.range_at_10_percent, 40.0f);
+  EXPECT_FLOAT_EQ(settings.min_range, 0.1f);
+  EXPECT_FLOAT_EQ(settings.range_noise_sigma, 0.02f);
+  EXPECT_FLOAT_EQ(settings.range_noise_sigma_max, 0.03f);
+  EXPECT_FLOAT_EQ(settings.angle_noise_sigma_deg, 0.15f);
+  EXPECT_EQ(settings.noise_seed, 7u);
+  EXPECT_TRUE(settings.report_point_times);
+}
+
+TEST(Lidar, HasTheSameNoiseForAllEchoesIfThereIsOnlyOneNumber) {
+  const auto settings = LoadSettings({{"range-noise-sigma", 0.02}});
+  EXPECT_FLOAT_EQ(settings.range_noise_sigma, 0.02f);
+  EXPECT_FLOAT_EQ(settings.range_noise_sigma_max, 0.02f);
+}
+
+TEST(Lidar, SeesDarkSurfacesNoFartherThanBrightOnes) {
+  const auto settings =
+      LoadSettings({{"range", 70}, {"range-at-10-percent", 100}});
+  EXPECT_FLOAT_EQ(settings.range, 70.0f);
+  EXPECT_EQ(settings.range_at_10_percent, 0.0f);  // as if it wasn't there
+}
+
+TEST(Lidar, LoadsTheShapeOfARosette) {
+  EXPECT_FLOAT_EQ(
+      LoadSettings({{"lidar-type", "generic_rosette"}, {"radial-scaling", 0.5}})
+          .radial_scaling,
+      0.5f);
+  const auto avia = LoadSettings({{"lidar-type", "livox_avia"}});
+  EXPECT_FLOAT_EQ(avia.radial_scaling, 0.375f);
+  EXPECT_FLOAT_EQ(avia.angle_between_lasers_pitch_max, 0.15f);
+  EXPECT_FLOAT_EQ(avia.angle_between_lasers_pitch_min, 0.01f);
+}

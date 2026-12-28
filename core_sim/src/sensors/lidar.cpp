@@ -4,6 +4,7 @@
 
 #include "core_sim/sensors/lidar.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <map>
 #include <memory>
@@ -13,6 +14,8 @@
 #include "constant.hpp"
 #include "core_sim/json_utils.hpp"
 #include "core_sim/logger.hpp"
+#include "core_sim/rays/surroundings.hpp"
+#include "laser_scanner.hpp"
 #include "sensor_impl.hpp"
 
 namespace microsoft {
@@ -31,6 +34,7 @@ class Lidar::Loader {
   void LoadLidarSettings(const nlohmann::json& json);
   void LoadLidarKindSetting(const nlohmann::json& json);
   void LoadOriginSetting(const nlohmann::json& json);
+  void LoadErrorSettings(const nlohmann::json& json);
 
   Lidar::Impl& impl;
 };
@@ -55,6 +59,10 @@ class Lidar::Impl : public SensorImpl {
 
   const Transform& GetOrigin() const;
 
+  void LookAt(Surroundings* surroundings, const std::string& robot);
+
+  void SetRobotWay(const MovingPlace& way) { robot_way_ = way; }
+
   void OnBeginUpdate() override;
 
   void PublishLidarMsg(const LidarMessage& lidar_msg);
@@ -69,6 +77,10 @@ class Lidar::Impl : public SensorImpl {
   Lidar::Loader loader;
 
   LidarSettings lidar_settings;
+
+  Surroundings* surroundings_ = nullptr;
+  std::unique_ptr<LaserScanner> scanner_;
+  MovingPlace robot_way_;  // during the last step
 
   Topic lidar_topic;
   std::atomic<bool> is_subscribed_ = false;
@@ -278,6 +290,14 @@ const LidarSettings& Lidar::GetLidarSettings() const {
   return static_cast<Lidar::Impl*>(pimpl.get())->GetLidarSetting();
 }
 
+void Lidar::LookAt(Surroundings* surroundings, const std::string& robot) {
+  static_cast<Lidar::Impl*>(pimpl.get())->LookAt(surroundings, robot);
+}
+
+void Lidar::SetRobotWay(const MovingPlace& way) {
+  static_cast<Lidar::Impl*>(pimpl.get())->SetRobotWay(way);
+}
+
 void Lidar::BeginUpdate() {
   static_cast<Lidar::Impl*>(pimpl.get())->BeginUpdate();
 }
@@ -320,9 +340,18 @@ void Lidar::Impl::Initialize(const Kinematics& kinematics,
 }
 
 void Lidar::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
-  //! Lidar updates on render ticks from the Rendering engine
-  //! (UE) and therefore does not execute any op specifically at scene/physics
-  //! ticks
+  if (scanner_ == nullptr) return;  // the program that shows the scene does it
+  if (!is_subscribed_ && !topic_manager_.IsTopicPublishedCallbackEnabled())
+    return;
+  for (const auto& scan : scanner_->Scan(sim_time - sim_dt_nanos, sim_time,
+                                         robot_way_, surroundings_)) {
+    PublishLidarMsg(scan);
+  }
+}
+
+void Lidar::Impl::LookAt(Surroundings* surroundings, const std::string& robot) {
+  surroundings_ = surroundings;
+  scanner_ = std::make_unique<LaserScanner>(lidar_settings, topic_path_, robot);
 }
 
 void Lidar::Impl::CreateTopics() {
@@ -413,6 +442,10 @@ void Lidar::Loader::LoadLidarSettings(const nlohmann::json& json) {
       json, Constant::Config::vertical_rotation_frequency,
       impl.lidar_settings.vertical_rotation_frequency);
 
+  impl.lidar_settings.radial_scaling =
+      JsonUtils::GetNumber<float>(json, Constant::Config::radial_scaling,
+                                  impl.lidar_settings.radial_scaling);
+
   impl.lidar_settings.vertical_fov_upper_deg = JsonUtils::GetNumber<float>(
       json, Constant::Config::vertical_fov_upper_deg,
       impl.lidar_settings.vertical_fov_upper_deg);
@@ -474,6 +507,42 @@ void Lidar::Loader::LoadLidarSettings(const nlohmann::json& json) {
   impl.lidar_settings.report_azimuth_elevation_range = JsonUtils::GetInteger(
       json, Constant::Config::report_azimuth_elevation_range,
       impl.lidar_settings.report_azimuth_elevation_range);
+
+  impl.lidar_settings.report_point_times =
+      JsonUtils::GetInteger(json, Constant::Config::report_point_times,
+                            impl.lidar_settings.report_point_times);
+
+  LoadErrorSettings(json);
+}
+
+void Lidar::Loader::LoadErrorSettings(const nlohmann::json& json) {
+  LidarSettings& settings = impl.lidar_settings;
+  settings.range_at_10_percent =
+      JsonUtils::GetNumber<float>(json, Constant::Config::range_at_10_percent,
+                                  settings.range_at_10_percent);
+  settings.min_range = JsonUtils::GetNumber<float>(
+      json, Constant::Config::min_range, settings.min_range);
+  settings.range_noise_sigma = JsonUtils::GetNumber<float>(
+      json, Constant::Config::range_noise_sigma, settings.range_noise_sigma);
+  // If there is only one number, it is the same for all echoes
+  settings.range_noise_sigma_max = JsonUtils::GetNumber<float>(
+      json, Constant::Config::range_noise_sigma_max,
+      std::max(settings.range_noise_sigma, settings.range_noise_sigma_max));
+  settings.angle_noise_sigma_deg =
+      JsonUtils::GetNumber<float>(json, Constant::Config::angle_noise_sigma_deg,
+                                  settings.angle_noise_sigma_deg);
+  settings.noise_seed = JsonUtils::GetNumber<uint32_t>(
+      json, Constant::Config::noise_seed, settings.noise_seed);
+
+  if (settings.range_at_10_percent > settings.range) {
+    impl.logger_.LogError(
+        impl.name_,
+        "[%s] 'range-at-10-percent' (%g m) is more than 'range' (%g m), which "
+        "is for bright surfaces. The scanner now sees dark surfaces as far as "
+        "bright ones.",
+        impl.id_.c_str(), settings.range_at_10_percent, settings.range);
+    settings.range_at_10_percent = 0.0f;
+  }
 }
 
 void Lidar::Loader::LoadLidarKindSetting(const nlohmann::json& json) {

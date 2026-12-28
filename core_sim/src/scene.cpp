@@ -24,10 +24,12 @@
 #include "core_sim/file_utils.hpp"
 #include "core_sim/geodetic_converter.hpp"
 #include "core_sim/message/clock_message.hpp"
+#include "core_sim/rays/surroundings.hpp"
 #include "core_sim/service_method.hpp"
 #include "core_sim/topic.hpp"
 #include "core_sim/viewport_camera.hpp"
 #include "core_sim/world/world_generator.hpp"
+#include "core_sim/world/world_surfaces.hpp"
 #include "json.hpp"
 #include "message/common_utils.hpp"
 
@@ -104,6 +106,8 @@ class Scene::Impl : public ComponentWithTopicsAndServiceMethods {
   const std::vector<std::reference_wrapper<Actor>>& GetEnvActors() const;
 
   std::shared_ptr<const GeneratedWorld> GetWorld() const { return world_; }
+
+  Surroundings* LetSensorsLookAround();
 
   int GetActorIndex(const std::string& actor_id);
 
@@ -292,6 +296,7 @@ class Scene::Impl : public ComponentWithTopicsAndServiceMethods {
   std::shared_ptr<ViewportCamera> viewport_camera_;
   std::shared_ptr<GeodeticConverter> geodetic_converter_;
   std::shared_ptr<const GeneratedWorld> world_;
+  std::unique_ptr<Surroundings> surroundings_;
 };
 
 // -----------------------------------------------------------------------------
@@ -336,6 +341,10 @@ int Scene::GetEnvActorIndex(const std::string& env_actor_name) {
 
 std::shared_ptr<const GeneratedWorld> Scene::GetWorld() const {
   return pimpl_->GetWorld();
+}
+
+Surroundings* Scene::LetSensorsLookAround() {
+  return pimpl_->LetSensorsLookAround();
 }
 
 std::shared_ptr<Trajectory> Scene::GetTrajectoryPtrByName(
@@ -1179,6 +1188,48 @@ void Scene::Impl::WaitForRequests() {
   }
 }
 
+Surroundings* Scene::Impl::LetSensorsLookAround() {
+  std::vector<Robot*> robots;
+  for (auto& actor : actors_) {
+    if (actor->GetType() != ActorType::kRobot) continue;
+    auto& robot = static_cast<Robot&>(*actor);
+    for (const Sensor& sensor : robot.GetSensors()) {
+      if (sensor.IsEnabled() && sensor.GetType() == SensorType::kLidar) {
+        robots.push_back(&robot);
+        break;
+      }
+    }
+  }
+  if (robots.empty()) return nullptr;
+
+  surroundings_ = std::make_unique<Surroundings>();
+  auto& things = surroundings_->GetThings();
+  things.UseLabels(segmentation_settings_.initialize_ids);
+  if (world_ != nullptr) {
+    std::vector<const EnvActor*> movers;
+    for (const auto& mover : world_->movers) {
+      const int index = env_actor_index_by_id_.at(mover.name);
+      movers.push_back(static_cast<const EnvActor*>(env_actors_[index].get()));
+    }
+    const auto get_step = [movers](int mover) {
+      const auto way = movers[mover]->GetLastWay();
+      const auto state = movers[mover]->GetState();
+      MoverStep step;
+      step.place = MovingPlace(way.start, way.end);
+      step.end_time = state.time;
+      step.start_time = state.time - way.duration;
+      step.end_way = state.way_length;
+      step.start_way =
+          state.way_length - (step.place.end - step.place.start).norm();
+      return step;
+    };
+    surroundings_->Add(
+        std::make_shared<WorldSurfaces>(world_, get_step, &things));
+  }
+  for (Robot* robot : robots) robot->LetSensorsLookAt(surroundings_.get());
+  return surroundings_.get();
+}
+
 // Main scene tick loop to move simulation robots over each sim clock time step
 bool Scene::Impl::SceneTick() {
   if (state_manager_.IsDistributed() && !state_manager_.IsConnected()) {
@@ -1516,6 +1567,7 @@ void Scene::Loader::UnloadScene() {
   impl_.env_actor_index_by_id_.clear();
   impl_.trajectories_.clear();
   impl_.world_ = nullptr;
+  impl_.surroundings_ = nullptr;
   impl_.is_loaded_ = false;
 }
 

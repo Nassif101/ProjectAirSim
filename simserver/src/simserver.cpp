@@ -93,6 +93,10 @@ void SimServer::LoadScene(const std::string& scene_json) {
   }
 }
 
+void SimServer::LetSensorsLookAround(bool is_on) {
+  sensors_look_around_ = is_on;
+}
+
 void SimServer::StartScene() {
   simulator_->GetLogger().LogVerbose("SimServer::StartScene",
                                      "Starting scene.");
@@ -301,6 +305,12 @@ void SimServer::LoadPhysicsWorld(Scene& scene) {
   }
 
   physics_world_->SetWorld(scene.GetWorld());
+
+  if (sensors_look_around_) {
+    if (auto* surroundings = scene.LetSensorsLookAround()) {
+      physics_world_->ShowTo(surroundings);
+    }
+  }
 
   // Connect callback between sim scene and physics world
   physics_world_->SetSceneTickCallbacks(scene);

@@ -44,6 +44,12 @@ class SimServer {
 
   void LoadScene(const std::string& scene_json = "");
 
+  // Lets laser scanners look around by themselves. What they see are the world
+  // of the scene, the robots and actors, and everything that the program that
+  // shows the scene adds to the obstacles of the physics world. Without this,
+  // that program has to do it for them. Call it before LoadScene().
+  void LetSensorsLookAround(bool is_on);
+
   void StartScene();
 
   void StopScene();
@@ -92,6 +98,7 @@ class SimServer {
   std::shared_ptr<Simulator> simulator_;
   std::shared_ptr<PhysicsWorld> physics_world_;
   std::shared_ptr<rendering::scene::TileManager> tile_manager_;
+  bool sensors_look_around_ = false;
 
   std::function<void()> load_external_scene_callback_;
   std::function<void(const std::string&)> validate_external_scene_callback_;
