@@ -70,6 +70,13 @@ struct Separation {
 bool FindSeparation(const ConvexShape& a, const ConvexShape& b,
                     const Eigen::Vector3d& guess, Separation* separation);
 
+// The place where a ray gets into a solid, if this is within `distance`, which
+// gets smaller then. It is in lengths of the direction. The normal is that of
+// the solid there. A ray that starts inside does not get in.
+bool FindEntry(const ConvexShape& shape, const Eigen::Vector3d& from,
+               const Eigen::Vector3d& direction, double* distance,
+               Eigen::Vector3d* normal);
+
 }  // namespace projectairsim
 }  // namespace microsoft
 

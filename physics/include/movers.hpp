@@ -14,6 +14,7 @@
 #include "core_sim/actor/env_actor.hpp"
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/clock.hpp"
+#include "core_sim/rays/moving_place.hpp"
 #include "momentum_exchange.hpp"
 #include "obstacles.hpp"
 #include "robot_contacts.hpp"
@@ -38,8 +39,10 @@ class Movers {
 
   // The same for somebody who goes on whatever is there, such as a person on
   // the way through the world. The shapes are seen from its place. Returns
-  // false if they are no solids.
-  bool AddActor(const EnvActor& actor, std::vector<ConvexShape> shapes);
+  // false if they are no solids. Sensors do not see it if something else shows
+  // it to them.
+  bool AddActor(const EnvActor& actor, std::vector<ConvexShape> shapes,
+                bool can_be_seen = true);
 
   void Clear();
 
@@ -54,6 +57,16 @@ class Movers {
   // To be called after the step of each one, so the others know where it is
   void FinishStepOf(const BasePhysicsBody& body);
 
+  // What sensors have to know about somebody
+  struct View {
+    std::string name;
+    std::vector<ConvexShape> shapes;  // seen from its place
+    MovingPlace place;                // during the last step
+    float reflectivity;
+  };
+  // All who get into this region during the last step
+  std::vector<View> GetViews(const Eigen::AlignedBox3d& region) const;
+
  private:
   struct MovingRobot {
     Robot robot;
@@ -67,6 +80,7 @@ class Movers {
   struct MovingActor {
     EnvActor actor;
     std::vector<ConvexShape> shapes;
+    bool can_be_seen;
     int number = -1;  // among the obstacles
   };
 

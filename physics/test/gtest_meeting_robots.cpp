@@ -15,6 +15,7 @@
 #include "convex_shape.hpp"
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/clock.hpp"
+#include "core_sim/rays/surroundings.hpp"
 #include "core_sim/simulator.hpp"
 #include "gtest/gtest.h"
 #include "json.hpp"
@@ -904,6 +905,71 @@ TEST_F(RobotsThatMeet, FlyThroughActorsWithoutABody) {
   EXPECT_NEAR(Speed(0).x(), -5.0, 1e-6);
 }
 
+// They are where they were when the ray started. That is so also for a robot
+// that nobody can meet.
+TEST_F(RobotsThatMeet, AreSeenBySensors) {
+  Load({1}, -1, -1, MakePerson({0, 1, 2}, {0, 4, 0}));
+  SetBodies({0.5, 0.5, 0.2});
+  ASSERT_TRUE(world_.SetActorBody("Person1", {Box({0.25, 0.25, 0.9})}));
+  GetEnvironment(0).env_info.gravity.setZero();
+  Put(0, {5, 3, -100}, {-10, 0, 0});
+  Fly(0.3);
+
+  projectairsim::Surroundings surroundings;
+  world_.ShowTo(&surroundings);
+  projectairsim::HiddenThings hidden;
+  projectairsim::Ray ray;
+  ray.farthest = 50.0;
+  const auto look = [&](const std::string& expected, double still_to_come) {
+    ray.still_to_come = still_to_come;
+    const auto hit = surroundings.Look({ray}, &hidden)[0];
+    EXPECT_EQ(surroundings.GetThings().GetName(hit.thing), expected);
+    if (hit.thing >= 0) EXPECT_GT(hit.reflectivity, 0.0f);
+    return hit.distance;
+  };
+  const Vector3d north = Vector3d::UnitX();
+  ray.from = {-10, 0, -100};
+  EXPECT_NEAR(look("Person1", 0.0), 10 + 1.2 - 0.25, 1e-4);
+  EXPECT_NEAR(look("Person1", 1.0), 10 + 1.2 - 0.25 - 4 * kStep, 1e-4);
+  EXPECT_NEAR(look("Person1", 0.5), 10 + 1.2 - 0.25 - 2 * kStep, 1e-4);
+
+  ray.from = {-10, 3, -100};
+  double to_robot = 50.0;
+  Vector3d normal;
+  ASSERT_TRUE(FindEntry(shapes_[0], ray.from - Vector3d(2, 3, -100), north,
+                        &to_robot, &normal));
+  EXPECT_NEAR(look("Drone1", 0.0), to_robot, 1e-4);
+  EXPECT_NEAR(look("Drone1", 1.0), to_robot + 10 * kStep, 1e-4);
+
+  // Somebody has just put it there, so it was never on the way
+  Put(0, {8, 3, -100});
+  EXPECT_NEAR(look("Drone1", 0.0), to_robot + 6, 1e-4);
+  EXPECT_NEAR(look("Drone1", 1.0), to_robot + 6, 1e-4);
+  hidden = projectairsim::HiddenThings({"Drone1"});
+  EXPECT_EQ(look("", 0.0), 50.0);
+
+  // From inside its body it does not see itself
+  hidden = projectairsim::HiddenThings();
+  ray.from = Place(0);
+  EXPECT_EQ(look("", 0.0), 50.0);
+
+  // So fast that it gets out of its old place within one step
+  const Vector3d start(5, 3, -100);
+  Put(0, start, {1000, 0, 0});
+  Fly(kStep);
+  const Vector3d end = Place(0);
+  ASSERT_GT(end.x(), start.x() + 2.0);
+  ray.direction = Vector3d::UnitZ();
+  for (const double aside : {-0.4, 0.4}) {
+    ray.from = start + Vector3d(aside, 0, -10);
+    look("Drone1", 1.0);
+    look("", 0.0);
+    ray.from = end + Vector3d(aside, 0, -10);
+    look("Drone1", 0.0);
+    look("", 1.0);
+  }
+}
+
 // The body of those who belong to a world is that of their model
 TEST_F(RobotsThatMeet, HitThePeopleOfAWorld) {
   Load({1}, -1, -1, MakePerson({0, 1}, {0, 0}));
@@ -925,4 +991,14 @@ TEST_F(RobotsThatMeet, HitThePeopleOfAWorld) {
     EXPECT_EQ(events[0]["object_name"], "Person1");
     world_.ClearObstacles();  // they stay
   }
+
+  // Sensors do not see this simple body, because the world shows its people
+  // with arms and legs
+  projectairsim::Surroundings surroundings;
+  world_.ShowTo(&surroundings);
+  projectairsim::HiddenThings hidden({"Drone1"});
+  projectairsim::Ray ray;
+  ray.from = {-10, 0, -100};
+  ray.farthest = 50.0;
+  EXPECT_EQ(surroundings.Look({ray}, &hidden)[0].thing, -1);
 }

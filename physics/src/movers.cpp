@@ -58,7 +58,8 @@ void Movers::Replace(MovingRobot robot) {
   robots_.push_back(std::move(robot));
 }
 
-bool Movers::AddActor(const EnvActor& actor, std::vector<ConvexShape> shapes) {
+bool Movers::AddActor(const EnvActor& actor, std::vector<ConvexShape> shapes,
+                      bool can_be_seen) {
   const int number = obstacles_->AddMoving(actor.GetID(), shapes);
   if (number < 0) return false;
   const auto known = std::find_if(actors_.begin(), actors_.end(),
@@ -69,8 +70,45 @@ bool Movers::AddActor(const EnvActor& actor, std::vector<ConvexShape> shapes) {
     obstacles_->Remove(known->number);
     actors_.erase(known);
   }
-  actors_.push_back({actor, std::move(shapes), number});
+  actors_.push_back({actor, std::move(shapes), can_be_seen, number});
   return true;
+}
+
+std::vector<Movers::View> Movers::GetViews(
+    const Eigen::AlignedBox3d& region) const {
+  constexpr float kRobot = 0.3f;  // many of them are black
+  std::vector<View> views;
+  const auto add = [&](const std::string& name, const MovingPlace& place,
+                       const std::vector<const ConvexShape*>& shapes,
+                       float reflectivity) {
+    double reach = 0.0;
+    for (const ConvexShape* shape : shapes)
+      reach = std::max(reach, shape->GetReach());
+    Eigen::AlignedBox3d box(place.start);
+    box.extend(place.end);
+    box.min().array() -= reach;
+    box.max().array() += reach;
+    if (!region.intersects(box)) return;
+    views.push_back({name, {}, place, reflectivity});
+    for (const ConvexShape* shape : shapes)
+      views.back().shapes.push_back(*shape);
+  };
+  for (const MovingRobot& robot : robots_) {
+    const Robot::Way way = robot.robot.GetLastWay();
+    const ConvexShape& shape =
+        robot.contacts != nullptr ? robot.contacts->GetShape() : robot.shape;
+    if (!shape.points.empty())
+      add(robot.robot.GetID(), {way.start, way.end}, {&shape}, kRobot);
+  }
+  for (const MovingActor& actor : actors_) {
+    if (!actor.can_be_seen) continue;
+    const EnvActor::Way way = actor.actor.GetLastWay();
+    std::vector<const ConvexShape*> shapes;
+    for (const ConvexShape& shape : actor.shapes) shapes.push_back(&shape);
+    add(actor.actor.GetID(), {way.start, way.end}, shapes,
+        Obstacles::kUsualReflectivity);
+  }
+  return views;
 }
 
 void Movers::Clear() {

@@ -135,6 +135,39 @@ class Obstacles {
 
   std::string GetName(int obstacle) const;
 
+  // How much of the light of a laser scanner an obstacle gives back, from 0 to
+  // 1. It is 0.5 if nobody says it. With 0, sensors do not see the obstacle at
+  // all. That is for those that something else shows them. Returns false if
+  // that makes no sense.
+  bool SetReflectivity(int obstacle, float reflectivity);
+  static constexpr float kUsualReflectivity = 0.5f;
+
+  // What sensors have to know about an obstacle that does not move
+  struct View {
+    int number;
+    std::string name;
+    float reflectivity;
+    // It is made of one of these. Shapes and meshes are seen from its place.
+    std::shared_ptr<const ConvexShape> shape;
+    std::shared_ptr<const HeightField> field;
+    int mesh;
+    double size;  // it is that many times as large as its shape
+    Eigen::Affine3d place;
+    Eigen::AlignedBox3d box;
+  };
+  struct Changes {
+    int version;
+    std::vector<View> views;   // of those that are new or have changed
+    std::vector<int> numbers;  // of all that there are
+  };
+  // What has changed after this version
+  Changes GetChanges(int version) const;
+
+  // The points of a mesh, and three numbers of points for each triangle.
+  // Returns false if there is no such mesh.
+  bool GetMesh(int mesh, std::vector<Eigen::Vector3d>* points,
+               std::vector<int>* triangles) const;
+
   // Is a different one after every change
   int GetVersion() const { return version_; }
 
@@ -165,6 +198,8 @@ class Obstacles {
     std::shared_ptr<const HeightField> field;  // if it has heights
     Eigen::Affine3d place = Eigen::Affine3d::Identity();
     bool is_ground = false;
+    float reflectivity = kUsualReflectivity;
+    int version = 0;  // of its last change
   };
 
   bool SetPlace(const Eigen::Affine3d& place, Obstacle* obstacle) const;

@@ -386,6 +386,7 @@ TEST(EnvActor, TellsItsLastWay) {
   expect_way(2.5f, 2.5f);  // it was put onto its path
   actor.UpdateKinematics(0.6);
   expect_way(2.5f, 3.0f);
+  EXPECT_NEAR(actor.GetLastWay().duration, 0.1, 1e-9);
   actor.UpdateKinematics(3.9);
   expect_way(3.0f, 0.5f);
   actor.UpdateKinematics(4.1);

@@ -176,6 +176,15 @@ class Robot : public Actor {
   bool UpdateKinematicsAfterStep(const Kinematics& kinematics,
                                  TimeNano external_time_stamp,
                                  uint64_t* version);
+
+  // Where it was before the last step and where it is now. Both are the same if
+  // somebody has put it there since then.
+  struct Way {
+    Pose start;
+    Pose end;
+  };
+  Way GetLastWay() const;
+
   // Pass the time since the last update to move the gusts on.
   void UpdateEnvironment(const TimeNano sim_dt_nanos = 0);
   void UpdateSensors(const TimeNano sim_time, const TimeNano sim_dt_nanos);

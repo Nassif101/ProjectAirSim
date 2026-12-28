@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "core_sim/actor/robot.hpp"
+#include "core_sim/rays/surroundings.hpp"
 #include "core_sim/scene.hpp"
 #include "core_sim/world/generated_world.hpp"
 #include "fast_physics.hpp"
@@ -79,6 +80,10 @@ class PhysicsWorld {
 
   // Also forgets the obstacles and the world
   void RemoveAllBodiesAndModels();
+
+  // Lets the rays of sensors get to everything that is an obstacle, and to the
+  // robots and actors. The world of SetWorld() has to show itself.
+  void ShowTo(Surroundings* surroundings);
 
   void SetSceneTickCallbacks(Scene& scene);
 

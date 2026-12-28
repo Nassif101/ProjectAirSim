@@ -751,6 +751,30 @@ TEST(Obstacles, TellWhetherSomethingIsNew) {
   EXPECT_FALSE(before[0] == find()[0]);
 }
 
+TEST(Obstacles, TellOnlyWhatHasChanged) {
+  Obstacles obstacles;
+  const int box = obstacles.Add("Box", BoxCorners({-1, -1, -1}, {1, 1, 1}));
+  const int post = obstacles.Add("Post", BoxCorners({5, 0, -2}, {6, 1, 0}));
+  auto changes = obstacles.GetChanges(0);
+  EXPECT_EQ(changes.version, obstacles.GetVersion());
+  EXPECT_EQ(changes.numbers, (std::vector<int>{box, post}));
+  EXPECT_EQ(changes.views.size(), 2u);
+  EXPECT_TRUE(obstacles.GetChanges(changes.version).views.empty());
+
+  EXPECT_TRUE(obstacles.Move(
+      post, Eigen::Affine3d(Eigen::Translation3d(3.0, 0.0, 0.0))));
+  changes = obstacles.GetChanges(changes.version);
+  EXPECT_EQ(changes.numbers, (std::vector<int>{box, post}));
+  ASSERT_EQ(changes.views.size(), 1u);
+  EXPECT_EQ(changes.views[0].number, post);
+  EXPECT_EQ(changes.views[0].name, "Post");
+
+  obstacles.Remove(box);
+  changes = obstacles.GetChanges(changes.version);
+  EXPECT_EQ(changes.numbers, std::vector<int>{post});
+  EXPECT_TRUE(changes.views.empty());
+}
+
 TEST(Obstacles, RefusesToMoveWhatMakesNoSense) {
   Obstacles obstacles;
   const int mesh =

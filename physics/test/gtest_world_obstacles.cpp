@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <set>
 #include <string>
 #include <tuple>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "convex_shape.hpp"
+#include "core_sim/rays/surroundings.hpp"
 #include "core_sim/world/world_generator.hpp"
 #include "gtest/gtest.h"
 #include "physics_world.hpp"
@@ -398,4 +400,31 @@ TEST(PhysicsWorld, KeepsItsOwnWorld) {
   EXPECT_TRUE(physics.GetObstacles().IsEmpty());
   physics.ClearObstacles();
   EXPECT_TRUE(physics.GetObstacles().IsEmpty());
+}
+
+// The world shows sensors more details than what vehicles hit
+TEST(PhysicsWorld, LeavesItToItsWorldToShowItself) {
+  projectairsim::PhysicsWorld physics;
+  physics.SetWorld(std::make_shared<GeneratedWorld>(
+      projectairsim::MakeWorld({{"type", "forest"}, {"seed", 2}}, {}, 1.0)));
+  projectairsim::Surroundings surroundings;
+  physics.ShowTo(&surroundings);
+  projectairsim::HiddenThings hidden;
+  const auto look = [&]() {
+    std::set<std::string> seen;
+    for (int i = 0; i < 360; ++i) {
+      projectairsim::Ray ray;
+      ray.from = {30, 0, -2};
+      ray.direction = {std::cos(i * M_PI / 180), std::sin(i * M_PI / 180), 0.1};
+      ray.farthest = 100.0;
+      seen.insert(surroundings.GetThings().GetName(
+          surroundings.Look({ray}, &hidden)[0].thing));
+    }
+    return seen;
+  };
+  EXPECT_EQ(look(), (std::set<std::string>{""}));
+  physics.GetObstacles().Add("Lamp", {{35, 0, -2}}, 1.0);
+  EXPECT_EQ(look(), (std::set<std::string>{"", "Lamp"}));
+  physics.ClearObstacles();
+  EXPECT_EQ(look(), (std::set<std::string>{""}));
 }

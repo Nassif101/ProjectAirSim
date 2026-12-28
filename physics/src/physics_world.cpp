@@ -13,6 +13,7 @@
 #include "core_sim/scene.hpp"
 #include "fast_physics.hpp"
 #include "jsbsim_physics.hpp"
+#include "obstacle_surfaces.hpp"
 #include "unreal_physics.hpp"
 #include "world_obstacles.hpp"
 
@@ -150,7 +151,7 @@ void PhysicsWorld::SetWorld(std::shared_ptr<const GeneratedWorld> world) {
   if (world_ == nullptr) return;
   for (const WorldMover& mover : world_->movers) {
     if (const EnvActor* actor = FindActor(mover.name))
-      movers_.AddActor(*actor, MakeShapes(world_->models[mover.model]));
+      movers_.AddActor(*actor, MakeShapes(world_->models[mover.model]), false);
   }
 }
 
@@ -168,6 +169,11 @@ void PhysicsWorld::RemoveAllBodiesAndModels() {
   physics_bodies_ref_.clear();
   physics_models_.clear();
   SetWorld(nullptr);
+}
+
+void PhysicsWorld::ShowTo(Surroundings* surroundings) {
+  surroundings->Add(std::make_shared<ObstacleSurfaces>(
+      obstacles_, movers_, &surroundings->GetThings()));
 }
 
 void PhysicsWorld::SetSceneTickCallbacks(Scene& scene) {

@@ -134,6 +134,7 @@ class EnvActor::Impl : public ActorImpl {
   TrajectoryKinematics traj_kinematics_;
   projectairsim::Pose last_pose_;  // before the last step
   double time_ = 0.0;              // s, of the last step
+  double last_time_ = 0.0;         // s, of the step before that
   double way_length_ = 0.0;        // m
   bool is_on_way_ = false;         // or else it waits for its trajectory
   bool has_new_path_ = false;      // since the last step
@@ -457,7 +458,7 @@ void EnvActor::Impl::UpdateLinkRotationRates() {
 void EnvActor::Impl::StartPathAt(double time) {
   std::lock_guard<std::mutex> lock(trajectory_lock_);
   traj_kinematics_.traj_params.time_offset = time;
-  time_ = time;
+  time_ = last_time_ = time;
 }
 
 EnvActor::State EnvActor::Impl::GetState() const {
@@ -543,7 +544,7 @@ std::vector<projectairsim::Pose> EnvActor::Impl::GetLinkPlaces() const {
 
 EnvActor::Way EnvActor::Impl::GetLastWay() const {
   std::lock_guard<std::mutex> lock(trajectory_lock_);
-  return {last_pose_, traj_kinematics_.kinematics.pose};
+  return {last_pose_, traj_kinematics_.kinematics.pose, time_ - last_time_};
 }
 
 void EnvActor::Impl::UpdateKinematics(double curr_time) {
@@ -555,7 +556,7 @@ void EnvActor::Impl::UpdateKinematics(double curr_time) {
       turn =
           std::remainder(turn + rate.angle() * (curr_time - time_), 2.0 * M_PI);
     }
-    time_ = curr_time;
+    last_time_ = std::exchange(time_, curr_time);
     if (!traj_ptr_) return;
 
     if (std::exchange(has_new_path_, false)) LoadKinematics();

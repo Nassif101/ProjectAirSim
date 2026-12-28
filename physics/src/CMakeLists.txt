@@ -33,6 +33,7 @@ add_library(
     jsbsim_ground_callback.cpp
     momentum_exchange.cpp
     movers.cpp
+    obstacle_surfaces.cpp
     obstacles.cpp
     robot_contacts.cpp
     vehicle_collision.cpp

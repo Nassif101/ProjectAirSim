@@ -4,6 +4,7 @@
 #include "convex_shape.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <queue>
@@ -465,6 +466,146 @@ bool FindSeparation(const ConvexShape& a, const ConvexShape& b,
   separation->gap =
       a.FindLowest(separation->normal) - b.FindHighest(separation->normal);
   return separation->gap > 0.0;
+}
+
+namespace {
+
+// Finds out where a ray gets into the parts of a solid first
+class RayEntry {
+ public:
+  RayEntry(const Vector3d& from, const Vector3d& direction, double farthest)
+      : from_(from), direction_(direction), distance_(farthest) {}
+
+  // Between all planes. That works only if the solid has an inside.
+  void TryPlanes(const ConvexShape& shape) {
+    double entry = -kInfinity, exit = distance_;
+    const Vector3d* side = nullptr;
+    for (const ConvexShape::Face& face : shape.faces) {
+      const Vector3d& corner = shape.points[shape.corners[face.first]];
+      const double depth = face.normal.dot(from_ - corner);  // above the side
+      const double speed = face.normal.dot(direction_);
+      if (speed == 0.0) {
+        if (depth > 0.0) return;
+        continue;
+      }
+      const double distance = -depth / speed;
+      if (speed > 0.0) {
+        exit = std::min(exit, distance);
+      } else if (distance > entry) {
+        entry = distance;
+        side = &face.normal;
+      }
+      if (entry >= exit) return;
+    }
+    if (side != nullptr) Try(entry, *side);
+  }
+
+  // A flat side, shifted outwards by the radius of the solid
+  void TrySide(const ConvexShape& shape, const ConvexShape::Face& face) {
+    const double speed = face.normal.dot(direction_);
+    if (speed >= 0.0) return;
+    const Vector3d start = from_ - shape.radius * face.normal;
+    const auto get_corner = [&](int i) -> const Vector3d& {
+      return shape.points[shape.corners[face.first + i % face.count]];
+    };
+    const double distance = face.normal.dot(get_corner(0) - start) / speed;
+    const Vector3d place = start + distance * direction_;
+    constexpr double kOverlap = 1e-9;  // m, for rounding errors
+    for (int i = 0; i < face.count; ++i) {
+      const Vector3d side = get_corner(i + 1) - get_corner(i);
+      if (side.cross(place - get_corner(i)).dot(face.normal) <
+          -kOverlap * side.norm())
+        return;
+    }
+    Try(distance, face.normal);
+  }
+
+  void TryBall(const Vector3d& middle, double radius) {
+    const Vector3d way = from_ - middle;
+    TryRound(way, direction_, radius);
+  }
+
+  // A pipe without ends
+  void TryPipe(const Vector3d& a, const Vector3d& b, double radius) {
+    const Vector3d axis = (b - a).normalized();
+    const Vector3d way = from_ - a;
+    const double along = axis.dot(way), speed = axis.dot(direction_);
+    const double before = distance_;
+    const Vector3d normal = normal_;
+    TryRound(way - along * axis, direction_ - speed * axis, radius);
+    const double place = along + distance_ * speed;
+    if (distance_ < before && (place < 0.0 || place > (b - a).norm())) {
+      distance_ = before;
+      normal_ = normal;
+    }
+  }
+
+  double GetDistance() const { return distance_; }
+  const Vector3d& GetNormal() const { return normal_; }
+
+ private:
+  // Where a ray that starts at `way` gets into a circle or a ball around 0
+  void TryRound(const Vector3d& way, const Vector3d& direction, double radius) {
+    const double square = direction.squaredNorm();
+    const double half = way.dot(direction);
+    const double rest =
+        half * half - square * (way.squaredNorm() - radius * radius);
+    if (rest < 0.0 || square == 0.0) return;
+    const double distance = (-half - std::sqrt(rest)) / square;
+    Try(distance, (way + distance * direction) / radius);
+  }
+
+  void Try(double distance, const Vector3d& normal) {
+    if (distance < 0.0 || distance >= distance_) return;
+    distance_ = distance;
+    normal_ = normal;
+  }
+
+  Vector3d from_, direction_;
+  double distance_;
+  Vector3d normal_ = Vector3d::Zero();
+};
+
+}  // namespace
+
+bool FindEntry(const ConvexShape& shape, const Vector3d& from,
+               const Vector3d& direction, double* distance, Vector3d* normal) {
+  RayEntry entry(from, direction, *distance);
+  if (shape.radius == 0.0 && shape.faces.size() > 2) {
+    entry.TryPlanes(shape);
+  } else {
+    // All that it is made of: sides, edges and corners
+    for (const ConvexShape::Face& face : shape.faces) {
+      entry.TrySide(shape, face);
+      if (shape.radius == 0.0) continue;
+      for (int i = 0; i < face.count; ++i) {
+        const int a = shape.corners[face.first + i];
+        const int b = shape.corners[face.first + (i + 1) % face.count];
+        if (a < b)  // the other side of this edge has them the other way round
+          entry.TryPipe(shape.points[a], shape.points[b], shape.radius);
+      }
+    }
+    if (shape.radius > 0.0) {
+      if (shape.faces.empty() && shape.points.size() == 2)
+        entry.TryPipe(shape.points[0], shape.points[1], shape.radius);
+      for (const Vector3d& point : shape.points)
+        entry.TryBall(point, shape.radius);
+    }
+  }
+  if (entry.GetDistance() >= *distance) return false;
+
+  if (shape.radius > 0.0) {
+    // From the inside of one part it could get into another one
+    ConvexShape start;
+    start.points = {from};
+    Separation separation;
+    if (!FindSeparation(start, shape, from - shape.points[0], &separation) ||
+        separation.gap < shape.radius)
+      return false;
+  }
+  *distance = entry.GetDistance();
+  *normal = entry.GetNormal();
+  return true;
 }
 
 }  // namespace projectairsim

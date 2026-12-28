@@ -7,8 +7,8 @@
 
 #include <atomic>
 #include <cmath>
-#include <limits>
 #include <exception>
+#include <limits>
 #include <memory>
 #include <thread>
 
@@ -196,6 +196,8 @@ class Robot::Impl : public ActorImpl {
   void UpdateKinematics(const Kinematics& kinematics,
                         TimeNano external_time_stamp = -1);
   Kinematics GetKinematicsForStep(uint64_t* version);
+  Way GetLastWay();
+  void SetLastWay(const Way& way);
   bool UpdateKinematicsAfterStep(const Kinematics& kinematics,
                                  TimeNano external_time_stamp,
                                  uint64_t* version);
@@ -231,6 +233,10 @@ class Robot::Impl : public ActorImpl {
 
   Kinematics kinematics_;
   uint64_t kinematics_version_ = 0;  // goes up with every change
+  // With a lock of its own, so that a sensor can ask for it while the robot
+  // updates its sensors
+  Way last_way_;
+  std::mutex last_way_lock_;
   Kinematics told_kinematics_;       // the last ones a client has asked for
   Environment environment_;
   CollisionInfo collision_info_;
@@ -637,6 +643,10 @@ Kinematics Robot::GetKinematicsForStep(uint64_t* version) const {
   return static_cast<Robot::Impl*>(pimpl_.get())->GetKinematicsForStep(version);
 }
 
+Robot::Way Robot::GetLastWay() const {
+  return static_cast<Robot::Impl*>(pimpl_.get())->GetLastWay();
+}
+
 bool Robot::UpdateKinematicsAfterStep(const Kinematics& kinematics,
                                       TimeNano external_time_stamp,
                                       uint64_t* version) {
@@ -695,6 +705,7 @@ void Robot::Impl::Load(ConfigJson config_json) {
   // Initialize kinematics from loaded origin
   kinematics_.pose.position = origin_.translation_;
   kinematics_.pose.orientation = origin_.rotation_;
+  SetLastWay({kinematics_.pose, kinematics_.pose});
 
   // Save home pose
   staticrefframe_home_.SetLocalPose(kinematics_.pose);
@@ -1663,6 +1674,17 @@ void Robot::Impl::UpdateKinematics(const Kinematics& kinematics,
   // It was hit where it was before, not where it is now
   collision_impulse_.reset();
   SetKinematics(kinematics, external_time_stamp);
+  SetLastWay({kinematics_.pose, kinematics_.pose});
+}
+
+Robot::Way Robot::Impl::GetLastWay() {
+  std::lock_guard<std::mutex> lock(last_way_lock_);
+  return last_way_;
+}
+
+void Robot::Impl::SetLastWay(const Way& way) {
+  std::lock_guard<std::mutex> lock(last_way_lock_);
+  last_way_ = way;
 }
 
 Kinematics Robot::Impl::GetKinematicsForStep(uint64_t* version) {
@@ -1676,7 +1698,9 @@ bool Robot::Impl::UpdateKinematicsAfterStep(const Kinematics& kinematics,
                                             uint64_t* version) {
   std::lock_guard<std::mutex> lock(update_lock_);
   if (*version != kinematics_version_) return false;
+  const Pose last_pose = kinematics_.pose;
   SetKinematics(kinematics, external_time_stamp);
+  SetLastWay({last_pose, kinematics_.pose});
   *version = kinematics_version_;
   return true;
 }

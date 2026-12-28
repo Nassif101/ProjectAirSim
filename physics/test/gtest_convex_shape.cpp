@@ -357,5 +357,92 @@ TEST(ConvexShape, FindsTheWidestGapBetweenRandomSolids) {
   EXPECT_GT(apart, 1000);
 }
 
+// Tries many rays. Where one gets in, the points of the solid are as far away
+// as its radius, and nothing before that is inside.
+TEST(ConvexShape, FindsWhereARayGetsIn) {
+  RandomShapes random;
+  int inside = 0, found = 0, beside = 0;
+  for (int i = 0; i < 3000; ++i) {
+    const double radius = i % 3 == 0 ? 0.0 : random.Number(0.01, 0.8);
+    const ConvexShape shape =
+        MakeConvexShape(random.Points(1 + i % 12, 1.0), radius);
+    const auto get_gap = [&](const Vector3d& place) {
+      Separation separation;
+      return FindSeparation(MakeConvexShape({place}), shape, place, &separation)
+                 ? separation.gap - radius
+                 : -radius;
+    };
+    const Vector3d from = random.Points(1, i % 5 == 0 ? 0.5 : 3.0)[0];
+    // Many of them go to a place in the solid. A longer direction only changes
+    // the unit of the distance.
+    const double length = random.Number(0.5, 2.0);
+    const Vector3d way = i % 4 == 0
+                             ? random.Direction()
+                             : (random.Points(1, 0.5)[0] - from).normalized();
+    double distance = 10.0 / length;
+    Vector3d normal;
+    const bool gets_in =
+        FindEntry(shape, from, length * way, &distance, &normal);
+    distance *= length;
+    if (radius > 0.0 && get_gap(from) < 0.0) {
+      EXPECT_FALSE(gets_in) << i;
+      ++inside;
+      continue;
+    }
+    if (gets_in) {
+      ++found;
+      const Vector3d place = from + distance * way;
+      EXPECT_NEAR(get_gap(place), 0.0, 1e-6) << i;
+      EXPECT_NEAR(normal.norm(), 1.0, 1e-9);
+      EXPECT_LE(normal.dot(way), 1e-9);
+      // Nothing of the solid is in front of this side, as far as sides are flat
+      EXPECT_LE(shape.FindHighest(normal), normal.dot(place) + 6e-4) << i;
+    } else {
+      ++beside;
+      EXPECT_DOUBLE_EQ(distance, 10.0);
+    }
+    // Flat ones without a radius have no inside
+    if (radius == 0.0) continue;
+    const int steps = 200;
+    for (int k = 1; k < steps; ++k)
+      ASSERT_GT(get_gap(from + distance * k / steps * way), -1e-6) << i;
+  }
+  EXPECT_GT(inside, 100);
+  EXPECT_GT(found, 500);
+  EXPECT_GT(beside, 300);
+}
+
+TEST(ConvexShape, LetsRaysIntoFlatOnesFromBothSides) {
+  const ConvexShape side =
+      MakeConvexShape({{0, 0, 0}, {2, 0, 0}, {2, 1, 0}, {0, 1, 0}});
+  const auto look = [&](const Vector3d& from, const Vector3d& way) {
+    double distance = 5.0;
+    Vector3d normal;
+    if (!FindEntry(side, from, way, &distance, &normal)) return -1.0;
+    EXPECT_NEAR(normal.dot(way), -1.0, 1e-12);
+    return distance;
+  };
+  EXPECT_NEAR(look({1.5, 0.5, -3}, {0, 0, 1}), 3.0, 1e-12);
+  EXPECT_NEAR(look({1.5, 0.5, 2}, {0, 0, -1}), 2.0, 1e-12);
+  EXPECT_NEAR(look({0, 0, 2}, {0, 0, -1}), 2.0, 1e-12);  // its corner
+  EXPECT_EQ(look({2.1, 0.5, -3}, {0, 0, 1}), -1.0);
+  EXPECT_EQ(look({1.5, 0.5, -3}, {0, 0, -1}), -1.0);
+  EXPECT_EQ(look({1.5, 0.5, -5.1}, {0, 0, 1}), -1.0);  // too far away
+}
+
+// The surface of a solid must not get lost or shifted because it is large
+TEST(ConvexShape, IsExactForRaysAlsoIfItIsHuge) {
+  const ConvexShape ground =
+      MakeConvexShape(BoxCorners({-1e6, -1e6, 0}, {1e6, 1e6, 1000}));
+  double distance = 100.0;
+  Vector3d normal;
+  EXPECT_TRUE(FindEntry(ground, {12345.6, -999.9, -1.25}, {0, 0, 1}, &distance,
+                        &normal));
+  EXPECT_NEAR(distance, 1.25, 1e-9);
+  // From the inside it cannot be seen
+  distance = 1e7;
+  EXPECT_FALSE(FindEntry(ground, {0, 0, 1}, {0, 0, -1}, &distance, &normal));
+}
+
 }  // namespace projectairsim
 }  // namespace microsoft

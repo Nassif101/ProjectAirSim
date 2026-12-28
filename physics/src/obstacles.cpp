@@ -213,7 +213,7 @@ bool Obstacles::Move(int obstacle, const Eigen::Affine3d& place) {
   if (found == obstacles_.end() || !SetPlace(place, &found->second))
     return false;
   outside_.insert(obstacle);
-  ++version_;
+  found->second.version = ++version_;
   return true;
 }
 
@@ -276,9 +276,9 @@ int Obstacles::AddHeightField(const std::string& name, HeightField field) {
 }
 
 int Obstacles::Insert(const Obstacle& obstacle) {
-  obstacles_.emplace(next_number_, obstacle);
+  const auto place = obstacles_.emplace(next_number_, obstacle).first;
   outside_.insert(next_number_);
-  ++version_;
+  place->second.version = ++version_;
   return next_number_++;
 }
 
@@ -379,6 +379,40 @@ std::string Obstacles::GetName(int obstacle) const {
   if (moving != moving_.end()) return moving->second.name;
   const auto found = obstacles_.find(obstacle);
   return found == obstacles_.end() ? "" : found->second.name;
+}
+
+bool Obstacles::SetReflectivity(int obstacle, float reflectivity) {
+  if (!(reflectivity >= 0.0f && reflectivity <= 1.0f)) return false;
+  std::lock_guard<std::mutex> lock(mutex_);
+  const auto found = obstacles_.find(obstacle);
+  if (found == obstacles_.end()) return false;
+  found->second.reflectivity = reflectivity;
+  found->second.version = ++version_;
+  return true;
+}
+
+Obstacles::Changes Obstacles::GetChanges(int version) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  Changes changes;
+  changes.version = version_;
+  for (const auto& [number, obstacle] : obstacles_) {
+    changes.numbers.push_back(number);
+    if (obstacle.version <= version) continue;
+    changes.views.push_back({number, obstacle.name, obstacle.reflectivity,
+                             obstacle.shape, obstacle.field, obstacle.mesh,
+                             obstacle.size, obstacle.place, obstacle.box});
+  }
+  return changes;
+}
+
+bool Obstacles::GetMesh(int mesh, std::vector<Vector3d>* points,
+                        std::vector<int>* triangles) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const auto found = meshes_.find(mesh);
+  if (found == meshes_.end()) return false;
+  *points = found->second.points;
+  *triangles = found->second.triangles;
+  return true;
 }
 
 // The numbers do not decide because they depend on when the world has added

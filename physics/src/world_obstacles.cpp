@@ -15,6 +15,11 @@ namespace {
 
 constexpr char kGroundName[] = "Ground";
 
+// Sensors see the world as it looks, which has more details
+void Hide(int obstacle, Obstacles* obstacles) {
+  obstacles->SetReflectivity(obstacle, 0.0f);
+}
+
 void AddGround(const WorldGround& ground, Obstacles* obstacles) {
   if (ground.depths.empty()) return;
   HeightField field;
@@ -22,7 +27,7 @@ void AddGround(const WorldGround& ground, Obstacles* obstacles) {
   field.step = Eigen::Vector2d::Constant(ground.step);
   field.count_x = field.count_y = ground.count;
   field.depths = ground.depths;
-  obstacles->AddHeightField(kGroundName, std::move(field));
+  Hide(obstacles->AddHeightField(kGroundName, std::move(field)), obstacles);
 
   // Whoever gets beyond its edge falls onto a plain that is nowhere above it
   constexpr double kFar = 1e6, kThickness = 1000.0;  // m
@@ -33,7 +38,7 @@ void AddGround(const WorldGround& ground, Obstacles* obstacles) {
     for (double east : {-kFar, kFar})
       for (double depth : {lowest, lowest + kThickness})
         corners.emplace_back(north, east, depth);
-  obstacles->Add(kGroundName, corners);
+  Hide(obstacles->Add(kGroundName, corners), obstacles);
 }
 
 }  // namespace
@@ -61,7 +66,7 @@ void AddWorld(const GeneratedWorld& world, Obstacles* obstacles) {
     const Eigen::Affine3d place =
         Eigen::Translation3d(thing.place) * thing.turn.normalized();
     for (const auto& shape : shapes[thing.model])
-      obstacles->Add(thing.name, shape, thing.size, place);
+      Hide(obstacles->Add(thing.name, shape, thing.size, place), obstacles);
   }
 }
 

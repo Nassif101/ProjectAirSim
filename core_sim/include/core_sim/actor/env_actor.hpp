@@ -83,6 +83,7 @@ class EnvActor : public Actor {
   struct Way {
     projectairsim::Pose start;
     projectairsim::Pose end;
+    double duration = 0.0;  // s, of the last step
   };
   Way GetLastWay() const;
 

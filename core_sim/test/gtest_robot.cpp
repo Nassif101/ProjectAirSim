@@ -941,6 +941,33 @@ TEST(Robot, StaysWhereAScriptPutsItDuringAStep) {
   EXPECT_EQ(get_x(), 101);
 }
 
+// For everything that has to know where it was during the step
+TEST(Robot, TellsItsLastWay) {
+  auto robot = projectairsim::Scene::MakeRobot("a");
+  const auto at = [](float x) {
+    projectairsim::Kinematics kinematics;
+    kinematics.pose.position = projectairsim::Vector3(x, 0, 0);
+    return kinematics;
+  };
+  const auto get_way = [&] {
+    const auto way = robot.GetLastWay();
+    return std::make_pair(way.start.position.x(), way.end.position.x());
+  };
+  uint64_t version = 0;
+  EXPECT_EQ(get_way(), std::make_pair(0.0f, 0.0f));
+  robot.GetKinematicsForStep(&version);
+  EXPECT_TRUE(robot.UpdateKinematicsAfterStep(at(2), 100, &version));
+  EXPECT_EQ(get_way(), std::make_pair(0.0f, 2.0f));
+  EXPECT_TRUE(robot.UpdateKinematicsAfterStep(at(3), 200, &version));
+  EXPECT_EQ(get_way(), std::make_pair(2.0f, 3.0f));
+
+  // A script puts it somewhere else. It was never in between.
+  robot.UpdateKinematics(at(100));
+  EXPECT_EQ(get_way(), std::make_pair(100.0f, 100.0f));
+  EXPECT_FALSE(robot.UpdateKinematicsAfterStep(at(4), 300, &version));
+  EXPECT_EQ(get_way(), std::make_pair(100.0f, 100.0f));
+}
+
 TEST(Robot, LateTickAndHostCallbacksDoNotPublishAfterEndUpdate) {
   std::atomic<int> errors{0};
   projectairsim::Logger logger(
