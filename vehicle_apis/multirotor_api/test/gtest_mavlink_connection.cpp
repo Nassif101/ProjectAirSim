@@ -79,6 +79,41 @@ TEST(MavLinkConnection, AnswersWhoeverSpokeFirst) {
   us->close();
 }
 
+TEST(MavLinkConnection, SendsTheNewestFieldsToThoseWhoKnowThem) {
+  for (const int version : {1, 2}) {
+    mavlinkcom::MavLinkDistanceSensor sent, got;
+    int got_length = 0;
+    Semaphore heard;
+    const auto px4 =
+        MavLinkConnection::connectLocalUdp("px4", "127.0.0.1", 14599);
+    px4->subscribe([&](std::shared_ptr<MavLinkConnection>,
+                       const mavlinkcom::MavLinkMessage& message) {
+      got.decode(message);
+      got_length = message.len;
+      heard.post();
+    });
+    const auto us = MavLinkConnection::connectRemoteUdp("us", "127.0.0.1",
+                                                        "127.0.0.1", 14599);
+    sent.protocol_version = version;
+    sent.max_distance = 4000;
+    sent.quaternion[1] = 0.25f;
+
+    EXPECT_NO_THROW(us->sendMessage(sent)) << "MAVLink " << version;
+
+    EXPECT_TRUE(heard.timed_wait(5000)) << "MAVLink " << version;
+    EXPECT_EQ(got.max_distance, 4000) << "MAVLink " << version;
+    EXPECT_EQ(got.quaternion[1], version == 2 ? 0.25f : 0.0f);
+
+    // The same for programs that make their messages ready by themselves
+    mavlinkcom::MavLinkMessage message;
+    sent.encode(message);
+    EXPECT_NO_THROW(message.update_checksum()) << "MAVLink " << version;
+    EXPECT_EQ(message.len, got_length) << "MAVLink " << version;
+    us->close();
+    px4->close();
+  }
+}
+
 TEST(MavLinkConnection, CanBeClosedWhileOthersSend) {
   const auto listener =
       MavLinkConnection::connectLocalUdp("listener", "127.0.0.1", 14593);

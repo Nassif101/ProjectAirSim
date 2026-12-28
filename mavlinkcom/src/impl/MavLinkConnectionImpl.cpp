@@ -291,16 +291,13 @@ int MavLinkConnectionImpl::prepareForSending(MavLinkMessage& msg) {
     msglen = 28;  // mavlink doesn't know about our custom telemetry message.
   }
 
-  if (len != msglen) {
-    if (mavlink1) {
-      throw std::runtime_error(Utils::stringf(
-          "Message length %d doesn't match expected length%d\n", len, msglen));
-    } else {
-      // mavlink2 supports trimming the payload of trailing zeros so the
-      // messages are variable length as a result.
-    }
+  // mavlink1 doesn't know the extension fields at the end of some messages.
+  // mavlink2 sends them, but trims the payload of trailing zeros.
+  if (mavlink1 && len < msglen) {
+    throw std::runtime_error(Utils::stringf(
+        "Message length %d doesn't match expected length%d\n", len, msglen));
   }
-  len = mavlink1 ? msglen : _mav_trim_payload(payload, msglen);
+  len = mavlink1 ? msglen : _mav_trim_payload(payload, len);
   msg.len = len;
 
   // form the header as a byte array for the crc
