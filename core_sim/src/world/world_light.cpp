@@ -7,13 +7,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <limits>
 #include <map>
 #include <string>
 #include <utility>
 
 #include "core_sim/math_utils.hpp"
+#include "core_sim/rays/triangle_tree.hpp"
 #include "for_all.hpp"
+#include "world_materials.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -38,254 +39,10 @@ bool IsOpen(const std::string& material) {
   return material == "glass" || material == "leaves" || material == "needles";
 }
 
-// How much of the light a material throws back. These are the averages of the
-// pictures that the Unity version has for them.
-Vector3f GetReflectance(const std::string& material) {
-  static const std::map<std::string, Vector3f> reflectances = {
-      {"plaster", {0.70f, 0.67f, 0.62f}},
-      {"ceiling", {0.75f, 0.75f, 0.71f}},
-      {"tiles", {0.19f, 0.16f, 0.15f}},
-      {"carpet", {0.04f, 0.03f, 0.02f}},
-      {"wood_floor", {0.22f, 0.12f, 0.06f}},
-      {"wood", {0.36f, 0.21f, 0.10f}},
-      {"wood_dark", {0.11f, 0.03f, 0.02f}},
-      {"wood_white", {0.71f, 0.71f, 0.67f}},
-      {"brick", {0.14f, 0.09f, 0.07f}},
-      {"plastic_black", {0.01f, 0.01f, 0.01f}},
-      {"plastic_white", {0.69f, 0.69f, 0.69f}},
-      {"cardboard", {0.39f, 0.21f, 0.09f}},
-      {"paper", {0.79f, 0.77f, 0.69f}},
-      {"concrete", {0.25f, 0.25f, 0.24f}},
-      {"sheet_white", {0.61f, 0.61f, 0.58f}},
-      {"sheet_gray", {0.21f, 0.23f, 0.26f}},
-      {"plastic_blue", {0.01f, 0.05f, 0.26f}},
-      {"wrap", {0.52f, 0.60f, 0.66f}},
-      {"paint_blue", {0.01f, 0.04f, 0.20f}},
-      {"paint_orange", {0.69f, 0.11f, 0.01f}},
-      {"paint_yellow", {0.83f, 0.45f, 0.01f}},
-      {"paint_gray", {0.26f, 0.29f, 0.32f}}};
-  const auto found = reflectances.find(material);
-  return found != reflectances.end() ? found->second
-                                     : Vector3f::Constant(0.25f).eval();
-}
-
 struct Triangle {
   Vector3f a, ab, ac, normal;
   int points[3];
   int material;
-};
-
-// Boxes in boxes that say quickly which triangles a ray can hit
-class TriangleTree {
- public:
-  explicit TriangleTree(std::vector<Triangle> triangles)
-      : triangles_(std::move(triangles)) {
-    if (!triangles_.empty()) Build(0, static_cast<int>(triangles_.size()));
-  }
-
-  const std::vector<Triangle>& GetTriangles() const { return triangles_; }
-
-  // The first triangle that a ray gets to, or -1 if there is none within a
-  // distance
-  int Find(const Vector3f& from, const Vector3f& direction,
-           float farthest) const {
-    if (nodes_.empty()) return -1;
-    const Vector4f start(from.x(), from.y(), from.z(), 0.0f);
-    Vector4f inverse = Invert(direction, farthest);
-
-    struct {
-      int node;
-      float entry;
-    } waiting[64];
-    int found = -1, count = 0, number = 0;
-    if (GetEntry(nodes_[0], start, inverse) > farthest) return -1;
-    while (true) {
-      const Node& node = nodes_[number];
-      if (node.count == 0) {
-        // The closer one is looked at first
-        const int left = number + 1, right = node.first;
-        const float to_left = GetEntry(nodes_[left], start, inverse);
-        const float to_right = GetEntry(nodes_[right], start, inverse);
-        const bool is_left_first = to_left <= to_right;
-        const float later = is_left_first ? to_right : to_left;
-        if (later <= farthest)
-          waiting[count++] = {is_left_first ? right : left, later};
-        if (std::min(to_left, to_right) <= farthest) {
-          number = is_left_first ? left : right;
-          continue;
-        }
-      } else {
-        for (int i = node.first; i < node.first + node.count; ++i)
-          if (GetsTo(triangles_[i], from, direction, &farthest)) found = i;
-        inverse[3] = farthest;
-      }
-      do {
-        if (count == 0) return found;
-        --count;
-      } while (waiting[count].entry > farthest);
-      number = waiting[count].node;
-    }
-  }
-
-  // How many more surfaces a ray leaves than it enters. That is more than 0 if
-  // it starts inside of something closed.
-  int CountWaysOut(const Vector3f& from, const Vector3f& direction) const {
-    if (nodes_.empty()) return 0;
-    const Vector4f start(from.x(), from.y(), from.z(), 0.0f);
-    const Vector4f inverse = Invert(direction, kFar);
-    int waiting[64], count = 0, ways_out = 0;
-    waiting[count++] = 0;
-    while (count > 0) {
-      const int number = waiting[--count];
-      const Node& node = nodes_[number];
-      if (std::isinf(GetEntry(node, start, inverse))) continue;
-      if (node.count == 0) {
-        waiting[count++] = number + 1;
-        waiting[count++] = node.first;
-        continue;
-      }
-      for (int i = node.first; i < node.first + node.count; ++i) {
-        float farthest = kFar;
-        if (GetsTo(triangles_[i], from, direction, &farthest))
-          ways_out += direction.dot(triangles_[i].normal) > 0.0f ? 1 : -1;
-      }
-    }
-    return ways_out;
-  }
-
- private:
-  struct Node {
-    // The corners of its box. The fourth numbers are 0 and 1, so that a ray
-    // starts at 0 and ends at its farthest distance.
-    Vector4f low, high;
-    int first;  // of its triangles, or its second part if it has none itself
-    int count;
-  };
-
-  static Vector4f Invert(const Vector3f& direction, float farthest) {
-    Vector4f inverse;
-    for (int i = 0; i < 3; ++i) {
-      const bool is_along = std::abs(direction[i]) < 1e-12f;
-      inverse[i] = is_along ? 1e12f : 1.0f / direction[i];
-    }
-    inverse[3] = farthest;
-    return inverse;
-  }
-
-  static Vector3f GetMiddle(const Triangle& t) {
-    return t.a + (t.ab + t.ac) / 3.0f;
-  }
-
-  static float GetSurface(const AlignedBox3f& box) {
-    if (box.isEmpty()) return 0.0f;
-    const Vector3f size = box.sizes();
-    return size.x() * size.y() + size.y() * size.z() + size.z() * size.x();
-  }
-
-  int Build(int begin, int end) {
-    AlignedBox3f box, middles;
-    for (int i = begin; i < end; ++i) {
-      Extend(triangles_[i], &box);
-      middles.extend(GetMiddle(triangles_[i]));
-    }
-    const int number = static_cast<int>(nodes_.size());
-    nodes_.emplace_back();
-    nodes_[number].low << box.min(), 0.0f;
-    nodes_[number].high << box.max(), 1.0f;
-    nodes_[number].first = begin;
-    nodes_[number].count = end - begin;
-    constexpr int kFew = 3;
-    if (end - begin <= kFew) return number;
-
-    const int middle = Divide(begin, end, middles);
-    Build(begin, middle);
-    const int second = Build(middle, end);
-    nodes_[number].first = second;
-    nodes_[number].count = 0;
-    return number;
-  }
-
-  static void Extend(const Triangle& t, AlignedBox3f* box) {
-    box->extend(t.a).extend(t.a + t.ab).extend(t.a + t.ac);
-  }
-
-  // Sorts some triangles into two groups with boxes as small as possible, and
-  // returns where the second one begins
-  int Divide(int begin, int end, const AlignedBox3f& middles) {
-    constexpr int kParts = 12;
-    int axis;
-    const float length = middles.sizes().maxCoeff(&axis);
-    if (length <= 0.0f) return (begin + end) / 2;
-    const auto get_part = [&](const Triangle& t) {
-      const float along = (GetMiddle(t)[axis] - middles.min()[axis]) / length;
-      return std::clamp(static_cast<int>(along * kParts), 0, kParts - 1);
-    };
-    AlignedBox3f boxes[kParts];
-    int counts[kParts] = {};
-    for (int i = begin; i < end; ++i) {
-      const int part = get_part(triangles_[i]);
-      Extend(triangles_[i], &boxes[part]);
-      ++counts[part];
-    }
-    // How long a ray looks at the parts from this one on
-    float after[kParts + 1] = {};
-    AlignedBox3f box;
-    int count = 0;
-    for (int part = kParts - 1; part > 0; --part) {
-      box.extend(boxes[part]);
-      count += counts[part];
-      after[part] = GetSurface(box) * count;
-    }
-    box.setEmpty();
-    count = 0;
-    int best = 1;
-    float least = std::numeric_limits<float>::infinity();
-    for (int part = 1; part < kParts; ++part) {
-      box.extend(boxes[part - 1]);
-      count += counts[part - 1];
-      const float effort = GetSurface(box) * count + after[part];
-      if (effort < least && count > 0 && count < end - begin) {
-        least = effort;
-        best = part;
-      }
-    }
-    const auto middle = std::partition(
-        triangles_.begin() + begin, triangles_.begin() + end,
-        [&](const Triangle& triangle) { return get_part(triangle) < best; });
-    return static_cast<int>(middle - triangles_.begin());
-  }
-
-  // How far a ray gets until it is in a box
-  static float GetEntry(const Node& node, const Vector4f& from,
-                        const Vector4f& inverse) {
-    const Vector4f a = (node.low - from).cwiseProduct(inverse);
-    const Vector4f b = (node.high - from).cwiseProduct(inverse);
-    const float entry = a.cwiseMin(b).maxCoeff();
-    return entry <= a.cwiseMax(b).minCoeff()
-               ? entry
-               : std::numeric_limits<float>::infinity();
-  }
-
-  static bool GetsTo(const Triangle& t, const Vector3f& from,
-                     const Vector3f& direction, float* distance) {
-    const Vector3f p = direction.cross(t.ac);
-    const float size = t.ab.dot(p);
-    if (std::abs(size) < 1e-12f) return false;
-    const float part = 1.0f / size;
-    const Vector3f way = from - t.a;
-    const float u = way.dot(p) * part;
-    if (u < 0.0f || u > 1.0f) return false;
-    const Vector3f q = way.cross(t.ab);
-    const float v = direction.dot(q) * part;
-    if (v < 0.0f || u + v > 1.0f) return false;
-    const float found = t.ac.dot(q) * part;
-    if (found <= 0.0f || found >= *distance) return false;
-    *distance = found;
-    return true;
-  }
-
-  std::vector<Triangle> triangles_;
-  std::vector<Node> nodes_;
 };
 
 // Numbers from 0 to 1 that are spread evenly
@@ -373,7 +130,7 @@ class WorldLight::Impl {
       const float radius = std::sqrt(1.0f - z * z);
       const Vector3f direction(radius * std::cos(angle),
                                radius * std::sin(angle), z);
-      const int found = tree_->Find(place.cast<float>(), direction, kFar);
+      const int found = FindTriangle(place.cast<float>(), direction, kFar);
       if (found < 0) continue;
       const Vector3f& arrives = thrown_back_[found];
       light.col(0) += arrives;
@@ -425,7 +182,7 @@ class WorldLight::Impl {
           point.normal = turn * mesh.normals[i];
           points_.push_back(point);
         }
-        materials_.push_back(GetReflectance(mesh.material));
+        materials_.push_back(GetMaterial(mesh.material).color);
 
         std::vector<int> counts(mesh.points.size(), 0);
         for (size_t i = 0; i < mesh.triangles.size(); i += 3) {
@@ -452,7 +209,7 @@ class WorldLight::Impl {
       AddSpots(first_points_.back());
     }
     first_points_.push_back(static_cast<int>(points_.size()));
-    tree_ = std::make_unique<TriangleTree>(std::move(triangles));
+    tree_ = TriangleTree<Triangle>(triangles);
   }
 
   // For the points of a thing from this one on
@@ -502,6 +259,25 @@ class WorldLight::Impl {
     });
   }
 
+  // The first one that a ray gets to within a distance, or -1
+  int FindTriangle(const Vector3f& from, const Vector3f& direction,
+                   float farthest) const {
+    return tree_.Find(from, direction, &farthest);
+  }
+
+  // How many more surfaces a ray leaves than it enters. That is more than 0 if
+  // it starts inside of something closed.
+  int CountWaysOut(const Vector3f& from, const Vector3f& direction) const {
+    float farthest = kFar;
+    int ways_out = 0;
+    tree_.Find(from, direction, &farthest,
+               [&](const Triangle&, const TrianglePlace& place) {
+                 ways_out += place.is_front ? -1 : 1;
+                 return false;
+               });
+    return ways_out;
+  }
+
   // Whether a spot is inside of a thing. Each ray could get through a gap, so
   // most of them decide.
   bool IsInside(const Spot& spot) const {
@@ -510,7 +286,7 @@ class WorldLight::Impl {
          {Vector3f(0.13f, 0.21f, -0.08f), Vector3f(-0.23f, 0.04f, 0.11f),
           Vector3f(0.05f, -0.17f, 0.19f)}) {
       const Vector3f direction = (spot.normal + aside).normalized();
-      if (tree_->CountWaysOut(spot.from, direction) > 0) ++inside;
+      if (CountWaysOut(spot.from, direction) > 0) ++inside;
     }
     return inside > 1;
   }
@@ -521,10 +297,10 @@ class WorldLight::Impl {
         Eigen::Quaternionf::FromTwoVectors(Vector3f::UnitZ(), spot.normal);
     for (size_t ray = 0; ray < directions.size(); ++ray) {
       const Vector3f direction = turn * directions[ray];
-      seen[ray] = tree_->Find(spot.from, direction, kFar);
+      seen[ray] = FindTriangle(spot.from, direction, kFar);
       // Nothing comes from the back of a surface
       if (seen[ray] >= 0 &&
-          direction.dot(tree_->GetTriangles()[seen[ray]].normal) > 0.0f) {
+          direction.dot(tree_.GetTriangles()[seen[ray]].normal) > 0.0f) {
         seen[ray] = kNothing;
       }
     }
@@ -541,7 +317,7 @@ class WorldLight::Impl {
         const float down = -way.z() / distance;
         const float facing = way.dot(spot.normal) / distance;
         if (distance > lamp.reach || down <= 0.0f || facing <= 0.0f) continue;
-        if (tree_->Find(spot.from, way / distance, distance - kAway) >= 0)
+        if (FindTriangle(spot.from, way / distance, distance - kAway) >= 0)
           continue;
         const float left = 1.0f - std::pow(distance / lamp.reach, 4.0f);
         spot.of_lamps += lamp.GetLight(down) * facing / (distance * distance) *
@@ -560,7 +336,7 @@ class WorldLight::Impl {
   }
 
   void UpdateThrownBack() {
-    const auto& triangles = tree_->GetTriangles();
+    const auto& triangles = tree_.GetTriangles();
     thrown_back_.resize(triangles.size());
     for (size_t i = 0; i < triangles.size(); ++i) {
       Vector3f sum = Vector3f::Zero();
@@ -587,7 +363,7 @@ class WorldLight::Impl {
     }
     for (int round = 0; round < kMostRounds; ++round) {
       std::map<int, std::pair<Vector3f, int>> sums;
-      for (const Triangle& triangle : tree_->GetTriangles()) {
+      for (const Triangle& triangle : tree_.GetTriangles()) {
         for (int to : triangle.points) {
           if (has_light[to]) continue;
           for (int from : triangle.points) {
@@ -629,7 +405,7 @@ class WorldLight::Impl {
   std::vector<Spot> spots_;
   std::vector<int> first_points_;  // of each thing, and the end
   std::vector<Vector3f> materials_;
-  std::unique_ptr<TriangleTree> tree_;
+  TriangleTree<Triangle> tree_;
   size_t rays_ = kRays;                // from each spot
   std::vector<int> seen_;              // what they get to
   std::vector<Vector3f> thrown_back_;  // by each triangle

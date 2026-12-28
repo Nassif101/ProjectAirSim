@@ -51,6 +51,7 @@ add_executable(
     gtest_world_light.cpp
     gtest_world_parts.cpp
     gtest_world_paths.cpp
+    gtest_world_surfaces.cpp
     gtest_barometer.cpp
     gtest_magnetometer.cpp
     gtest_earth_utils.cpp

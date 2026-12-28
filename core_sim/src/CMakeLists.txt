@@ -42,6 +42,7 @@ add_library(
     world/gap_world.cpp
     world/generated_world.cpp
     world/landscape.cpp
+    world/leaf_pictures.cpp
     world/model_builder.cpp
     world/moving_models.cpp
     world/nature_models.cpp
@@ -54,9 +55,11 @@ add_library(
     world/world_ground.cpp
     world/world_light.cpp
     world/world_map.cpp
+    world/world_materials.cpp
     world/world_paths.cpp
     world/world_random.cpp
     world/world_settings.cpp
+    world/world_surfaces.cpp
     world/world_traffic.cpp
     geo_magnetic_table.cpp
     json_utils.cpp
