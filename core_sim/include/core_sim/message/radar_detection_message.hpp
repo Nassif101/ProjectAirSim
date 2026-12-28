@@ -28,6 +28,8 @@ class RadarDetectionMessage : public Message {
 
   ~RadarDetectionMessage() override;
 
+  TimeNano GetTimeStamp() const;
+
   const std::vector<RadarDetection> GetRadarDetections() const;
 
   const Pose GetPose() const;

@@ -36,9 +36,10 @@ class AirspeedSensor::Loader {
 
 // Sensor data
 struct AirspeedSensorData {
-  TimeNano time_stamp;  // When the sensor was read
-  float pressure;       // Differential pressure read from the sensor (Pascals)
-};                      // struct AirspeedSensorData
+  TimeNano time_stamp = 0;  // When the sensor was read
+  float pressure =
+      0.0f;  // Differential pressure read from the sensor (Pascals)
+};  // struct AirspeedSensorData
 
 class AirspeedSensor::Impl : public SensorImpl {
  public:
@@ -81,11 +82,13 @@ class AirspeedSensor::Impl : public SensorImpl {
   };                                 // struct GroundTruth
 
  private:
+  size_t GetDriftValueCount() const override { return 1; }
+
   AirspeedSensorParams airspeedsensor_settings_;  // Sensor parameters
   Topic airspeed_topic_;                          // Sensor data stream topic
   GroundTruth ground_truth_;        // Internal vehicle and environment state
   AirspeedSensor::Loader loader_;   // Sensor parameter loader
-  AirspeedSensorData output_;       // Holds latest sensor data
+  AirspeedSensorData output_;       // The last reading that it told
   Vector3 position_last_;           // Vehicle's position from the last update
   GaussianMarkov pressure_factor_;  // Pressure drift simulation
   std::vector<std::reference_wrapper<Topic>> topics_;  // All topics we publish
@@ -226,6 +229,7 @@ void AirspeedSensor::Impl::RegisterServiceMethod() {
 void AirspeedSensor::Impl::Update(const TimeNano sim_time,
                                   const TimeNano sim_dt_nanos) {
   std::lock_guard<std::mutex> lock(update_lock_);
+  UpdateFault(sim_time);
 
   //! Calculate time since last update.
   //! Using sim_dt_nanos supplied by the Scene as it is the fastest ticking
@@ -268,7 +272,8 @@ void AirspeedSensor::Impl::Update(const TimeNano sim_time,
 
   // Calculate differential pressure (in Pascal units) from true air speed
   // See: https://en.wikipedia.org/wiki/True_airspeed
-  output_.pressure = ground_truth_.environment->env_info.air_pressure *
+  AirspeedSensorData reading;
+  reading.pressure = ground_truth_.environment->env_info.air_pressure *
                      (pow((EarthUtils::kSeaLevelTemperature / 5.0f /
                            ground_truth_.environment->env_info.temperature) *
                                   speed_ratio * speed_ratio +
@@ -277,9 +282,11 @@ void AirspeedSensor::Impl::Update(const TimeNano sim_time,
                       1);
 
   //! Perturb airspeed sensor data based on the NoiseModel
-  ApplyNoiseModel(output_, dtSec);
+  ApplyNoiseModel(reading, dtSec);
 
-  output_.time_stamp = sim_time;
+  reading.time_stamp = sim_time;
+  reading.pressure += GetDrift(0, sim_time);
+  if (!Tell(reading, &output_)) return;
 
   //! Prepare airspeed sensor msg to publish
   {

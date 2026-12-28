@@ -39,6 +39,12 @@ class DistanceSensorMessage : public Message {
 
   const Pose GetPose() const;
 
+  float GetMinDistance() const;
+
+  float GetMaxDistance() const;
+
+  float GetBeamAngle() const;
+
   std::string Serialize() const override;
 
   void Deserialize(const std::string& buffer) override;

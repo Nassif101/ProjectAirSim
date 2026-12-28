@@ -234,6 +234,10 @@ The next commands are for programs that do the first stages of the flight contro
 - [`move_by_angle_rates_throttle_async(roll_rate, pitch_rate, yaw_rate, throttle, duration, callback)`]()
 - [`move_by_motor_pwms_async(front_right_pwm, rear_left_pwm, front_left_pwm, rear_right_pwm, duration, callback)`]()
 
+##### Failing actuators
+
+- [`update_actuator_fault_state(actuator_id, fault_configured)`]() - Lets a motor stop, or a flap, tilt, or gimbal get stuck. See [Failing sensors and motors](faults.md#actuators).
+
 ##### Manual Controller commands
 
 - [`set_control_signals(control_signal_map: Dict)`]() - Manually set the control signal outputs. The parameter `control_signal_map` dictionary has keys as the target actuator ID string (e.g. `"Prop_FR_actuator"`) and values as the control signal output float value (e.g. `0.3`). Multiple control signals can be set in a single call and the values will remain as set until the next call to set them again.
@@ -275,6 +279,8 @@ Each message contains the `time_stamp` and the `kinematics` in the format above,
 
 
 ### Sensors API
+
+- [`set_sensor_fault(sensor_name, fault, seconds, drift)`]() - Lets a sensor stop, freeze, or drift for a while. See [Failing sensors and motors](faults.md).
 
 #### Camera API
 

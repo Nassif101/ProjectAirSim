@@ -118,6 +118,8 @@ class Gps::Impl : public SensorImpl {
     Vector3 velocity;
   };
 
+  size_t GetDriftValueCount() const override { return 3; }
+
   const TrueState& GetMeasuredState(TimeNano sim_time);
 
   void UpdateDrift(TimeNano sim_time);
@@ -148,7 +150,8 @@ class Gps::Impl : public SensorImpl {
 
   SensorNoise noise_;
 
-  GpsData output_;  // To hold latest sensor data
+  GpsData fix_;     // The newest one that it has
+  GpsData output_;  // The last one that it told
 };
 
 Gps::Gps() : Sensor(std::shared_ptr<SensorImpl>(nullptr)) {}
@@ -249,9 +252,10 @@ void Gps::Impl::OnBeginUpdate() {
 
 void Gps::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
   std::lock_guard<std::mutex> lock(update_lock_);
+  UpdateFault(sim_time);
 
   //! Apply filter order filter for HDOP & VDOP & update GPS fix type
-  UpdateFixType(output_, sim_dt_nanos / 1.0e9);
+  UpdateFixType(fix_, sim_dt_nanos / 1.0e9);
 
   const TrueState& measured = GetMeasuredState(sim_time);
 
@@ -265,19 +269,23 @@ void Gps::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
   if (next_fix_time_ <= sim_time) next_fix_time_ = sim_time + period;
 
   UpdateDrift(sim_time);
-  const Vector3 position_error =
-      drift_ + Vector3(gps_settings_.horizontal_noise_sigma,
-                       gps_settings_.horizontal_noise_sigma,
-                       gps_settings_.vertical_noise_sigma)
-                   .cwiseProduct(noise_.NextVector());
+  const Vector3 position_error = GetDriftVector(0, sim_time) + drift_ +
+                                 Vector3(gps_settings_.horizontal_noise_sigma,
+                                         gps_settings_.horizontal_noise_sigma,
+                                         gps_settings_.vertical_noise_sigma)
+                                     .cwiseProduct(noise_.NextVector());
 
-  output_.time_stamp = sim_time;
-  output_.time_utc_millis = static_cast<uint64_t>(
-      measured.time / 1.0e6);  // nanoseconds to millisec
-  output_.geo_point = EarthUtils::NedToGeodetic(
-      position_error, HomeGeoPoint(measured.geo_point));
-  output_.velocity = measured.velocity +
-                     gps_settings_.velocity_noise_sigma * noise_.NextVector();
+  fix_.time_stamp = sim_time;
+  fix_.time_utc_millis =
+      static_cast<uint64_t>(measured.time / 1.0e6);  // nanoseconds to millisec
+  fix_.geo_point = EarthUtils::NedToGeodetic(position_error,
+                                             HomeGeoPoint(measured.geo_point));
+  fix_.velocity = measured.velocity +
+                  gps_settings_.velocity_noise_sigma * noise_.NextVector();
+
+  if (!Tell(fix_, &output_)) return;
+  // A frozen receiver still tells the right time
+  output_.time_utc_millis = fix_.time_utc_millis;
 
   //! Prepare GPS sensor msg to publish
   GpsMessage gps_msg(output_.time_stamp, output_.time_utc_millis,

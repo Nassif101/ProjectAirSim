@@ -27,6 +27,8 @@ class RadarTrackMessage : public Message {
 
   ~RadarTrackMessage() override;
 
+  TimeNano GetTimeStamp() const;
+
   const std::vector<RadarTrack> GetRadarTracks() const;
 
   const Pose GetPose() const;

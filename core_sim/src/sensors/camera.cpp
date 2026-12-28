@@ -413,6 +413,16 @@ void Camera::EndUpdate() {
 
 // class camera::impl
 
+// This image again, at another time
+static ImageMessage Repeat(ImageMessage image, TimeNano time) {
+  const auto pose = image.GetPositionData();
+  return ImageMessage(time, image.GetHeight(), image.GetWidth(),
+                      image.GetEncoding(), image.IsBigEndian(), image.GetStep(),
+                      std::vector<uint8_t>(image.GetPixelVector()), pose[0],
+                      pose[1], pose[2], pose[3], pose[4], pose[5], pose[6],
+                      image.GetAnnotations());
+}
+
 Camera::Impl::Impl(const std::string& id, bool is_enabled,
                    const std::string& parent_link, const Logger& logger,
                    const TopicManager& topic_manager,
@@ -450,8 +460,10 @@ void Camera::Impl::Initialize(const Kinematics& kinematics,
 void Camera::Impl::Update(const TimeNano sim_time,
                           const TimeNano sim_dt_nanos) {
   //! Camera updates on render ticks from the Rendering engine
-  //! (UE) and therefore does not execute any op specifically at scene/physics
+  //! (UE) and therefore does not capture anything specifically at scene/physics
   //! ticks
+  std::lock_guard<std::mutex> lock(update_lock_);
+  UpdateFault(sim_time);
 }
 
 void Camera::Impl::CreateTopics() {
@@ -546,6 +558,7 @@ json Camera::Impl::GetImages(std::vector<int> image_type_ids) {
   //                    id_.c_str(), t_now);
   while (!HasImagesFor(t_now, request)) {
     if (!IsUpdating()) throw Error("The scene was stopped.");
+    if (HasStopped()) throw Error("The camera has stopped because of a fault.");
 
     // Check for timeout condition
     auto t_dur = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1068,12 +1081,12 @@ bool Camera::Impl::WaitForEarlierCaptures(const TimeNano& timestamp) {
 void Camera::Impl::PublishImages(std::map<ImageType, ImageMessage>&& images,
                                  int64_t request_count) {
   bool publish_images = false;
+  TimeNano first_img_timestamp = 0;
 
   if (!images.empty()) {
     // Wait to publish this set of images until earlier capture requests in the
     // queue have finished publishing
-    const TimeNano first_img_timestamp =
-        (*images.begin()).second.GetTimestamp();
+    first_img_timestamp = (*images.begin()).second.GetTimestamp();
     if (!WaitForEarlierCaptures(first_img_timestamp)) {
       // Later images must not wait for these, nor for those that never came
       std::lock_guard<std::mutex> lock(update_lock_);
@@ -1090,7 +1103,14 @@ void Camera::Impl::PublishImages(std::map<ImageType, ImageMessage>&& images,
   // any order. Nobody needs the older ones any more.
   const bool is_outdated =
       request_count != kAnyRequest && request_count < answered_requests;
-  if (publish_images && !is_outdated) {
+  if (publish_images && !is_outdated && !HasStopped(first_img_timestamp)) {
+    if (IsFrozen(first_img_timestamp)) {
+      for (const auto& [image_type, last_image] : captured_images) {
+        images.insert_or_assign(image_type,
+                                Repeat(last_image, first_img_timestamp));
+      }
+    }
+
     // Move the image data to sim camera to save for future GetImages() calls
     captured_images = std::move(images);
     answered_requests = request_count;

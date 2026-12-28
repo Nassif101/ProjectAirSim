@@ -35,6 +35,8 @@ class MagnetometerMessage::Impl : public MessageImpl {
                      magnetic_field_covariance);
   json getData() const;
 
+  TimeNano GetTimeStamp() const { return time_stamp; }
+
   Vector3 GetMagneticFieldBody() const {
     return magnetic_field_body.ToVector3();
   }
@@ -56,6 +58,10 @@ MagnetometerMessage::MagnetometerMessage(
           time_stamp, magnetic_field_body, magnetic_field_covariance)) {}
 
 MagnetometerMessage::~MagnetometerMessage() {}
+
+TimeNano MagnetometerMessage::GetTimeStamp() const {
+  return static_cast<MagnetometerMessage::Impl*>(pimpl_.get())->GetTimeStamp();
+}
 
 Vector3 MagnetometerMessage::GetMagneticFieldBody() const {
   return static_cast<MagnetometerMessage::Impl*>(pimpl_.get())

@@ -7,6 +7,8 @@
 
 #include "constant.hpp"
 #include "core_sim/logger.hpp"
+#include "core_sim/message/radar_detection_message.hpp"
+#include "core_sim/message/radar_track_message.hpp"
 #include "sensor_impl.hpp"
 
 namespace microsoft {
@@ -69,6 +71,10 @@ class Radar::Impl : public SensorImpl {
   Topic radar_detection_topic_;
   Topic radar_track_topic_;
   std::vector<Topic> topics_;
+
+  // What it told last
+  RadarDetectionMessage last_detections_;
+  RadarTrackMessage last_tracks_;
 
   const Kinematics* kinematics_;
 };
@@ -152,7 +158,9 @@ void Radar::Impl::Initialize(const Kinematics& kinematics,
 
 void Radar::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
   // Radar updates on render ticks from the Rendering engine (UE) and therefore
-  // does not execute any op specifically at scene/physics ticks
+  // does not measure anything at scene/physics ticks
+  std::lock_guard<std::mutex> lock(update_lock_);
+  UpdateFault(sim_time);
 }
 
 void Radar::Impl::CreateTopics() {
@@ -179,12 +187,29 @@ void Radar::Impl::OnBeginUpdate() {
 void Radar::Impl::PublishRadarDetectionMsg(
     const RadarDetectionMessage& Radar_msg) {
   std::lock_guard<std::mutex> lock(update_lock_);
-  topic_manager_.PublishTopic(radar_detection_topic_, (Message&)Radar_msg);
+  const TimeNano time = Radar_msg.GetTimeStamp();
+  if (HasStopped(time)) return;
+  if (IsFrozen(time) && last_detections_.GetTimeStamp() != 0) {
+    last_detections_ =
+        RadarDetectionMessage(time, last_detections_.GetRadarDetections(),
+                              last_detections_.GetPose());
+  } else {
+    last_detections_ = Radar_msg;
+  }
+  topic_manager_.PublishTopic(radar_detection_topic_, last_detections_);
 }
 
 void Radar::Impl::PublishRadarTrackMsg(const RadarTrackMessage& Radar_msg) {
   std::lock_guard<std::mutex> lock(update_lock_);
-  topic_manager_.PublishTopic(radar_track_topic_, (Message&)Radar_msg);
+  const TimeNano time = Radar_msg.GetTimeStamp();
+  if (HasStopped(time)) return;
+  if (IsFrozen(time) && last_tracks_.GetTimeStamp() != 0) {
+    last_tracks_ = RadarTrackMessage(time, last_tracks_.GetRadarTracks(),
+                                     last_tracks_.GetPose());
+  } else {
+    last_tracks_ = Radar_msg;
+  }
+  topic_manager_.PublishTopic(radar_track_topic_, last_tracks_);
 }
 
 void Radar::Impl::OnEndUpdate() {

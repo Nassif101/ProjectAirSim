@@ -181,6 +181,7 @@ class FakePx4 {
         std::lock_guard<std::mutex> lock(distances_lock_);
         distances_.emplace_back().decode(message);
       }
+      if (message.msgid == mavlinkcom::MavLinkHilGps::kMessageId) ++fixes;
       if (message.msgid != mavlinkcom::MavLinkHilSensor::kMessageId) return;
       reading.decode(message);
       got_reading_.post();
@@ -217,6 +218,7 @@ class FakePx4 {
 
   mavlinkcom::MavLinkHilSensor reading;
   mavlinkcom::MavLinkSetPositionTargetLocalNed asked;
+  std::atomic<int> fixes = 0;  // from the GPS
 
  private:
   std::shared_ptr<MavLinkConnection> sensors_;
@@ -272,6 +274,74 @@ TEST(MavLinkApi, SendsNoMoreThanPx4CanStore) {
       (2000.0f / 32768);
   EXPECT_LT(turning, 32768.0f);
   EXPECT_GE(turning, 32736.0f);
+}
+
+TEST(MavLinkApi, TellsPx4NothingOfSensorsThatHaveStopped) {
+  auto clock = std::make_shared<ManualClock>();
+  projectairsim::SimClock::Get(clock);
+  // The bits of a HIL_SENSOR message that each of them sets
+  const std::vector<std::pair<std::string, uint32_t>> fields = {
+      {"imu", 0b0000000111111},
+      {"magnetometer", 0b0000111000000},
+      {"barometer", 0b0101000000000},
+      {"airspeed", 0b0010000000000},
+      {"gps", 0}};
+  auto sensors = nlohmann::json::array();
+  uint32_t all = 0b1000000000000;  // The temperature is always there
+  for (const auto& [type, bits] : fields) {
+    sensors.push_back({{"id", type},
+                       {"type", type},
+                       {"enabled", true},
+                       {"parent-link", "body"}});
+    all |= bits;
+  }
+  auto robot = projectairsim::Scene::MakePathTestRobot(
+      "{}", "quadrotor-x", 0.055f, 1, 0, 0, sensors.dump().c_str(),
+      FakePx4::kSettings);
+  RobotFrames frames(robot);
+  robot.BeginUpdate();
+  projectairsim::MavLinkApi api(robot, &frames);
+  api.BeginUpdate();
+  FakePx4 px4;
+  const auto step = [&] {
+    px4.SendHeartbeat();
+    clock->now += 3000000;
+    robot.UpdateSensors(clock->now, 3000000);
+    api.Update();
+    return px4.WaitForReading(50);
+  };
+  // What PX4 gets after some more time: the bits, and how many GPS fixes
+  const auto listen = [&] {
+    for (int i = 0; i < 5; ++i) step();
+    px4.fixes = 0;
+    for (int i = 0; i < 100; ++i) step();
+    return std::make_pair(px4.reading.fields_updated, px4.fixes.load());
+  };
+  bool arrived = false;
+  for (int i = 0; i < 100 && !arrived; ++i) arrived = step();
+  ASSERT_TRUE(arrived);
+  auto told = listen();
+  EXPECT_EQ(told.first, all);
+  EXPECT_GT(told.second, 0);
+
+  for (size_t i = 0; i < fields.size(); ++i) {
+    const auto& [type, bits] = fields[i];
+    auto& sensor = robot.GetSensors()[i].get();
+    sensor.SetFault("stop");
+    told = listen();
+    EXPECT_EQ(told.first, all & ~bits) << type;
+    EXPECT_EQ(told.second > 0, type != "gps") << type;
+    sensor.SetFault("none");
+  }
+  told = listen();
+  EXPECT_EQ(told.first, all);
+  EXPECT_GT(told.second, 0);
+
+  px4.Stop();
+  api.EndUpdate();
+  robot.EndUpdate();
+  projectairsim::SimClock::Get(
+      std::make_shared<projectairsim::RealTimeClock>());
 }
 
 TEST(MavLinkApi, TellsPx4HowFarAwayThingsAre) {

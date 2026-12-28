@@ -68,7 +68,9 @@ class SensorEstimator {
   TimeNano now_ = 0, step_ = 0;  // The time of this step, and its length
   Kinematics last_truth_;
   TimeNano moved_at_ = 0;
+  // When each sensor told something last
   TimeNano last_imu_time_ = -1, last_gps_time_ = -1;
+  TimeNano last_barometer_time_ = 0, last_magnetometer_time_ = 0;
   TimeNano last_turn_time_ = 0;  // When the last turn rate was measured
   double magnetic_heading_ = 0;  // Where the magnetic field points to, rad
   double compass_noise_ = 0;     // rad

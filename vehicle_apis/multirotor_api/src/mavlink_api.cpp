@@ -2193,7 +2193,9 @@ void MavLinkApi::SendSensorData() {
 
   // ----------------------- HIL_GPS sensor message --------------------------
 
-  if (gps_sensor_ != nullptr) {
+  // PX4 gets nothing from a sensor that has stopped because of a fault. But it
+  // always gets a HIL_SENSOR message, which tells it the time.
+  if (gps_sensor_ != nullptr && !gps_sensor_->HasStopped()) {
     // Send HIL_GPS before HIL_SENSOR so that the data is already up to date
     // when sending the HIL_SENSOR message triggers the next lock step loop
     const GpsMessage& gps_output = gps_sensor_->getOutput();
@@ -2246,7 +2248,7 @@ void MavLinkApi::SendSensorData() {
   Vector3* pmagnetic_field = nullptr;
   float* ppressure = nullptr;
 
-  if (airspeed_sensor_ != nullptr) {
+  if (airspeed_sensor_ != nullptr && !airspeed_sensor_->HasStopped()) {
     const AirspeedMessage& airspeed_output = airspeed_sensor_->getOutput();
 
     diff_pressure =
@@ -2255,7 +2257,7 @@ void MavLinkApi::SendSensorData() {
     pdiff_pressure = &diff_pressure;
   }
 
-  if (barometer_sensor_ != nullptr) {
+  if (barometer_sensor_ != nullptr && !barometer_sensor_->HasStopped()) {
     const BarometerMessage& baro_output = barometer_sensor_->getOutput();
 
     altitude = static_cast<float>(baro_output.getData()["altitude"]);
@@ -2265,7 +2267,7 @@ void MavLinkApi::SendSensorData() {
     ppressure = &pressure;
   }
 
-  if (imu_sensor_ != nullptr) {
+  if (imu_sensor_ != nullptr && !imu_sensor_->HasStopped()) {
     const ImuMessage& imu_output = imu_sensor_->getOutput();
 
     angular_velocity = imu_output.GetAngularVelocity();
@@ -2274,7 +2276,7 @@ void MavLinkApi::SendSensorData() {
     plinear_acceleration = &linear_acceleration;
   }
 
-  if (magnetometer_sensor_ != nullptr) {
+  if (magnetometer_sensor_ != nullptr && !magnetometer_sensor_->HasStopped()) {
     const MagnetometerMessage& mag_output = magnetometer_sensor_->getOutput();
     auto magnetic_field_body = mag_output.getData()["magnetic_field_body"];
 

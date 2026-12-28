@@ -273,17 +273,22 @@ void SensorEstimator::ReadGps() {
 }
 
 void SensorEstimator::ReadBarometer() {
+  const BarometerMessage reading = barometer_->getOutput();
+  if (reading.GetTimeStamp() == last_barometer_time_) return;
+  last_barometer_time_ = reading.GetTimeStamp();
   const double noise =
       barometer_->GetBarometerSettings().uncorrelated_noise_sigma;
   filter_.AddBarometerHeight(
-      now_, -barometer_->getOutput().GetAltitude(),
+      now_, -reading.GetAltitude(),
       std::max(kBarometerNoise, noise * kMetersPerPascal));
 }
 
 void SensorEstimator::ReadMagnetometer() {
+  const MagnetometerMessage reading = magnetometer_->getOutput();
+  if (reading.GetTimeStamp() == last_magnetometer_time_) return;
+  last_magnetometer_time_ = reading.GetTimeStamp();
   const auto& mount = magnetometer_->GetMagnetometerSettings().origin_setting;
-  const Vector3 field =
-      mount.rotation_ * magnetometer_->getOutput().GetMagneticFieldBody();
+  const Vector3 field = mount.rotation_ * reading.GetMagneticFieldBody();
   // Along north and east, if the estimated orientation is right
   const Vector seen = filter_.GetState(now_).orientation * field.cast<double>();
   const double error = std::remainder(

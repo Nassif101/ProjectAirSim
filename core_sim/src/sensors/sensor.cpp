@@ -38,5 +38,12 @@ const std::string& Sensor::GetParentLink() const {
   return pimpl->GetParentLink();
 }
 
+void Sensor::SetFault(const std::string& fault, double seconds,
+                      const std::vector<float>& drift) {
+  pimpl->SetFault(fault, seconds, drift);
+}
+
+bool Sensor::HasStopped() const { return pimpl->HasStopped(); }
+
 }  // namespace projectairsim
 }  // namespace microsoft

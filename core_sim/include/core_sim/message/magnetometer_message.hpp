@@ -25,6 +25,8 @@ class MagnetometerMessage : public Message {
 
   ~MagnetometerMessage() override;
 
+  TimeNano GetTimeStamp() const;
+
   // Along the axes of the sensor, in Gauss
   Vector3 GetMagneticFieldBody() const;
 

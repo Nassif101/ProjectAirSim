@@ -1024,18 +1024,12 @@ bool TestDroneAPIsUseExpectedServiceMethods() {
        [&]() { return env.drone->IsAPIControlEnabled(&bool_out); },
        "/Sim/SceneUnit/robots/Drone1/IsApiControlEnabled",
        [](const json&) { return true; }},
-      {"Arm",
-       [&]() { return env.drone->Arm(&bool_out); },
-       "/Sim/SceneUnit/robots/Drone1/Arm",
-       [](const json&) { return true; }},
-      {"Disarm",
-       [&]() { return env.drone->Disarm(&bool_out); },
-       "/Sim/SceneUnit/robots/Drone1/Disarm",
-       [](const json&) { return true; }},
-      {"CanArm",
-       [&]() { return env.drone->CanArm(&bool_out); },
-       "/Sim/SceneUnit/robots/Drone1/CanArm",
-       [](const json&) { return true; }},
+      {"Arm", [&]() { return env.drone->Arm(&bool_out); },
+       "/Sim/SceneUnit/robots/Drone1/Arm", [](const json&) { return true; }},
+      {"Disarm", [&]() { return env.drone->Disarm(&bool_out); },
+       "/Sim/SceneUnit/robots/Drone1/Disarm", [](const json&) { return true; }},
+      {"CanArm", [&]() { return env.drone->CanArm(&bool_out); },
+       "/Sim/SceneUnit/robots/Drone1/CanArm", [](const json&) { return true; }},
       {"SetGroundTruthKinematics",
        [&]() {
          return env.drone->SetGroundTruthKinematics({{"linear", true}},
@@ -1053,11 +1047,15 @@ bool TestDroneAPIsUseExpectedServiceMethods() {
          return p["pose"]["pose"] == true && p["wait_for_pose_update"] == true;
        }},
       {"ResetCameraPose",
-       [&]() { return env.drone->ResetCameraPose("Camera1", false, &bool_out); },
+       [&]() {
+         return env.drone->ResetCameraPose("Camera1", false, &bool_out);
+       },
        "/Sim/SceneUnit/robots/Drone1/sensors/Camera1/ResetCameraPose",
        [](const json& p) { return p["wait_for_pose_update"] == false; }},
       {"SetFocalLength",
-       [&]() { return env.drone->SetFocalLength("Camera1", 0, 35.0f, &bool_out); },
+       [&]() {
+         return env.drone->SetFocalLength("Camera1", 0, 35.0f, &bool_out);
+       },
        "/Sim/SceneUnit/robots/Drone1/sensors/Camera1/SetFocalLength",
        [](const json& p) {
          return p["image_type_id"] == 0 && p["focal_length"] == 35.0f;
@@ -1067,30 +1065,33 @@ bool TestDroneAPIsUseExpectedServiceMethods() {
          return env.drone->SetDepthOfFieldTransitionThreshold("Camera1", 0, 4.0f,
                                                               &bool_out);
        },
-       "/Sim/SceneUnit/robots/Drone1/sensors/Camera1/SetDepthOfFieldTransitionRegion",
+       "/Sim/SceneUnit/robots/Drone1/sensors/Camera1/"
+       "SetDepthOfFieldTransitionRegion",
        [](const json& p) { return p["transition_threshold"] == 4.0f; }},
       {"SetDepthOfFieldFocalRegion",
        [&]() {
          return env.drone->SetDepthOfFieldFocalRegion("Camera1", 0, 10.0f,
                                                       &bool_out);
        },
-       "/Sim/SceneUnit/robots/Drone1/sensors/Camera1/SetDepthOfFieldFocalRegion",
+       "/Sim/SceneUnit/robots/Drone1/sensors/Camera1/"
+       "SetDepthOfFieldFocalRegion",
        [](const json& p) { return p["focal_length"] == 10.0f; }},
       {"SetChromaticAberrationIntensity",
        [&]() {
          return env.drone->SetChromaticAberrationIntensity("Camera1", 0, 0.25f,
                                                            &bool_out);
        },
-       "/Sim/SceneUnit/robots/Drone1/sensors/Camera1/SetChromaticAberrationIntensity",
+       "/Sim/SceneUnit/robots/Drone1/sensors/Camera1/"
+       "SetChromaticAberrationIntensity",
        [](const json& p) { return p["intensity"] == 0.25f; }},
       {"SetFieldOfView",
-       [&]() { return env.drone->SetFieldOfView("Camera1", 0, 90.0f, &bool_out); },
+       [&]() {
+         return env.drone->SetFieldOfView("Camera1", 0, 90.0f, &bool_out);
+       },
        "/Sim/SceneUnit/robots/Drone1/sensors/Camera1/SetFieldOfView",
        [](const json& p) { return p["field_of_view"] == 90.0f; }},
       {"SetControlSignals",
-       [&]() {
-         return env.drone->SetControlSignals({{"0", 0.5f}}, &bool_out);
-       },
+       [&]() { return env.drone->SetControlSignals({{"0", 0.5f}}, &bool_out); },
        "/Sim/SceneUnit/robots/Drone1/SetControlSignals",
        [](const json& p) { return p["control_signal_map"]["0"] == 0.5f; }},
       {"UpdateActuatorFaultState",
@@ -1099,8 +1100,20 @@ bool TestDroneAPIsUseExpectedServiceMethods() {
        },
        "/Sim/SceneUnit/robots/Drone1/actuators/0/ToggleFault",
        [](const json& p) { return p["enable"] == true; }},
+      {"SetSensorFault",
+       [&]() {
+         return env.drone->SetSensorFault("GPS", "drift", 2.5f, {1.0f, 0.5f},
+                                          &bool_out);
+       },
+       "/Sim/SceneUnit/robots/Drone1/sensors/GPS/SetFault",
+       [](const json& p) {
+         return p["fault"] == "drift" && p["seconds"] == 2.5f &&
+                p["drift"] == json::array({1.0f, 0.5f});
+       }},
       {"SetExternalForce",
-       [&]() { return env.drone->SetExternalForce({1.0f, 2.0f, 3.0f}, &bool_out); },
+       [&]() {
+         return env.drone->SetExternalForce({1.0f, 2.0f, 3.0f}, &bool_out);
+       },
        "/Sim/SceneUnit/robots/Drone1/SetExternalForce",
        [](const json& p) { return p["ext_force"].size() == 3; }},
       {"SetBatteryRemaining",
@@ -1131,7 +1144,9 @@ bool TestDroneAPIsUseExpectedServiceMethods() {
                                              &bool_out);
        },
        "/Sim/SceneUnit/robots/Drone1/sensors/Camera1/DrawFrustum",
-       [](const json& p) { return p["to_enable"] == true && p["image_type"] == 0; }},
+       [](const json& p) {
+         return p["to_enable"] == true && p["image_type"] == 0;
+       }},
   };
 
   for (const auto& c : cases) {

@@ -5,6 +5,8 @@
 
 #include "core_sim/sensors/distance_sensor.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <string>
@@ -36,6 +38,14 @@ class DistanceSensor::Loader {
   DistanceSensor::Impl& impl;
 };
 
+// This measurement with another time or distance
+static DistanceSensorMessage Change(const DistanceSensorMessage& measured,
+                                    TimeNano time, float distance) {
+  return DistanceSensorMessage(
+      time, distance, measured.GetPose(), measured.GetMinDistance(),
+      measured.GetMaxDistance(), measured.GetBeamAngle());
+}
+
 class DistanceSensor::Impl : public SensorImpl {
  public:
   Impl(const std::string& id, bool is_enabled, const std::string& parent_link,
@@ -65,12 +75,17 @@ class DistanceSensor::Impl : public SensorImpl {
   void PublishDistanceSensorMsg(
       const DistanceSensorMessage& distance_sensor_msg);
 
+  // Adds what a drifting sensor is off
+  DistanceSensorMessage AddDrift(const DistanceSensorMessage& measured) const;
+
   void OnEndUpdate() override;
 
   DistanceSensorMessage getOutput();
 
  private:
   friend class DistanceSensor::Loader;
+
+  size_t GetDriftValueCount() const override { return 1; }
 
   DistanceSensor::Loader loader;
 
@@ -181,6 +196,10 @@ void DistanceSensor::Impl::Initialize(const Kinematics& kinematics,
 
 void DistanceSensor::Impl::Update(const TimeNano sim_time,
                                   const TimeNano sim_dt_nanos) {
+  {
+    std::lock_guard<std::mutex> lock(update_lock_);
+    UpdateFault(sim_time);
+  }
   if (meter_ == nullptr) return;  // the program that shows the scene does it
   for (const auto& message : meter_->Measure(sim_time - sim_dt_nanos, sim_time,
                                              robot_way_, surroundings_)) {
@@ -215,11 +234,27 @@ void DistanceSensor::Impl::OnBeginUpdate() {
 void DistanceSensor::Impl::PublishDistanceSensorMsg(
     const DistanceSensorMessage& distance_sensor_msg) {
   std::lock_guard<std::mutex> lock(update_lock_);
-  lastMessage = distance_sensor_msg;
+  const TimeNano time = distance_sensor_msg.GetTimeStamp();
+  if (HasStopped(time)) return;
+  if (IsFrozen(time) && lastMessage.GetTimeStamp() != 0)
+    lastMessage = Change(lastMessage, time, lastMessage.GetCurrentDistance());
+  else
+    lastMessage = AddDrift(distance_sensor_msg);
   if (IsUpdating()) {
-    topic_manager_.PublishTopic(distance_sensor_topic,
-                                (Message&)distance_sensor_msg);
+    topic_manager_.PublishTopic(distance_sensor_topic, lastMessage);
   }
+}
+
+DistanceSensorMessage DistanceSensor::Impl::AddDrift(
+    const DistanceSensorMessage& measured) const {
+  const float drift = GetDrift(0, measured.GetTimeStamp());
+  const float distance = measured.GetCurrentDistance();
+  // It has only measured something if this is neither 0 nor infinite
+  if (drift == 0.0f || distance == 0.0f || !std::isfinite(distance))
+    return measured;
+  return Change(measured, measured.GetTimeStamp(),
+                std::clamp(distance + drift, measured.GetMinDistance(),
+                           measured.GetMaxDistance()));
 }
 
 void DistanceSensor::Impl::OnEndUpdate() {

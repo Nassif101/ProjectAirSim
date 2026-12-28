@@ -4,7 +4,7 @@ MIT License.
 Shared base class for ProjectAirSim robot clients.
 """
 
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from projectairsim.types import ImageType, Pose, Quaternion, Vector3
 from projectairsim.utils import geo_to_ned_coordinates, projectairsim_log
@@ -710,6 +710,39 @@ class Robot(object):
         }
         success = self.client.request(toggle_actuator_fault_req)
         return success
+
+    def set_sensor_fault(
+        self,
+        sensor_name: str,
+        fault: str,
+        seconds: float = 0.0,
+        drift: Optional[List[float]] = None,
+    ) -> bool:
+        """Lets a sensor fail, or repairs it (see docs/faults.md)
+
+        Args:
+            sensor_name (str): the id of the sensor
+            fault (str): "stop" (the sensor tells nothing anymore), "freeze" (it
+                tells its last reading again and again), "drift" (its readings run
+                away from the truth) or "none"
+            seconds (float): how long the fault lasts in simulated time, 0 for
+                until the next call
+            drift (List[float]): only for "drift": how much is added to each value
+                of the sensor in every second
+
+        Returns:
+            bool: True if the sensor took the fault
+        """
+        set_sensor_fault_req: Dict = {
+            "method": f"{self.sensors_topic}/{sensor_name}/SetFault",
+            "params": {
+                "fault": fault,
+                "seconds": float(seconds),
+                "drift": [float(value) for value in drift or []],
+            },
+            "version": 1.0,
+        }
+        return self.client.request(set_sensor_fault_req)
 
     def reset_camera_pose(
         self, camera_id: str, wait_for_pose_update: bool = True

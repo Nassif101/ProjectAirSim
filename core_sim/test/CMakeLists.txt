@@ -36,6 +36,7 @@ add_executable(
     gtest_trajectory.cpp
     gtest_link.cpp
     gtest_sensor.cpp
+    gtest_sensor_fault.cpp
     gtest_camera.cpp
     gtest_camera_noise_settings.cpp
     gtest_camera_capture_settings.cpp

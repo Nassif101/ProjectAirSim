@@ -114,6 +114,7 @@ add_library(
     joint.cpp
     sensors/airspeed.cpp
     sensors/sensor.cpp
+    sensors/sensor_fault.cpp
     sensors/camera.cpp
     sensors/distance_meter.cpp
     sensors/distance_sensor.cpp

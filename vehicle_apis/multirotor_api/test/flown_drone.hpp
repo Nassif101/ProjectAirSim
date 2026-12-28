@@ -139,6 +139,10 @@ class FlownDrone : private RobotFrames, public projectairsim::SimpleFlightApi {
 
   using SimpleFlightApi::GetTakeoffZ;
 
+  void SetFault(int sensor, const std::string& fault) {
+    robot_.GetSensors().at(sensor).get().SetFault(fault);
+  }
+
   // Time passes without a command
   void Wait(float seconds) {
     for (int i = 0; i < seconds / QuadBody::kStep; ++i) {

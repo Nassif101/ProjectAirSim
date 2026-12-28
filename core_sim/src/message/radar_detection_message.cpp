@@ -27,6 +27,8 @@ class RadarDetectionMessage::Impl : public MessageImpl {
 
   ~Impl() override {}
 
+  TimeNano GetTimeStamp() const { return time_stamp; }
+
   const std::vector<RadarDetection> GetRadarDetections() const;
 
   const Pose GetPose() const;
@@ -38,7 +40,7 @@ class RadarDetectionMessage::Impl : public MessageImpl {
   MSGPACK_DEFINE_MAP(time_stamp, radar_detections, pose);
 
  private:
-  TimeNano time_stamp;
+  TimeNano time_stamp = 0;
   std::vector<RadarDetectionMsgpack> radar_detections;
   PoseMsgpack pose;
 };
@@ -56,6 +58,11 @@ RadarDetectionMessage::RadarDetectionMessage(
           time_stamp_val, radar_detections_val, pose_val)) {}
 
 RadarDetectionMessage::~RadarDetectionMessage() {}
+
+TimeNano RadarDetectionMessage::GetTimeStamp() const {
+  return static_cast<RadarDetectionMessage::Impl*>(pimpl_.get())
+      ->GetTimeStamp();
+}
 
 const std::vector<RadarDetection> RadarDetectionMessage::GetRadarDetections()
     const {

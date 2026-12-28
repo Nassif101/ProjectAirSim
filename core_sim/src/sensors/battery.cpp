@@ -63,14 +63,21 @@ std::string enum_to_string(BatteryStatus type) {
 }
 
 struct BatteryData {
-  TimeNano time_stamp;
-  float battery_remaining;
-  float battery_pct_remaining;
-  uint32_t estimated_time_remaining;
+  TimeNano time_stamp = 0;
+  float battery_remaining = 0.0f;
+  float battery_pct_remaining = 0.0f;
+  uint32_t estimated_time_remaining = 0;
   BatteryStatus battery_charge_state = BATTERY_CHARGE_STATE_OK;
   float voltage = 0.0f;  // V
   float current = 0.0f;  // A
 };
+
+static BatteryStateMessage ToMessage(const BatteryData& state) {
+  return BatteryStateMessage(state.time_stamp, state.battery_pct_remaining,
+                             state.estimated_time_remaining,
+                             enum_to_string(state.battery_charge_state),
+                             state.voltage, state.current);
+}
 
 class Battery::Impl : public SensorImpl {
  public:
@@ -124,7 +131,8 @@ class Battery::Impl : public SensorImpl {
   Topic battery_topic;
   std::vector<Topic> topics;
   BatterySettings battery_settings_;
-  BatteryData state_;
+  BatteryData state_;  // How the battery really is
+  BatteryData told_;   // What it told last
 };
 
 Battery::Battery() : Sensor(std::shared_ptr<SensorImpl>(nullptr)) {}
@@ -236,6 +244,7 @@ void Battery::Impl::OnBeginUpdate() {
 void Battery::Impl::Update(const TimeNano sim_time,
                            const TimeNano sim_dt_nanos) {
   std::lock_guard<std::mutex> lock(update_lock_);
+  UpdateFault(sim_time);
 
   // TimeNano current_time = SimClock::Get()->NowNanos();
   auto current_time = sim_time;
@@ -262,12 +271,10 @@ void Battery::Impl::Update(const TimeNano sim_time,
       state_.battery_charge_state = BatteryStatus::BATTERY_CHARGE_STATE_OK;
     }
   }
+  if (!Tell(state_, &told_)) return;
+
   //! Prepare battery_msg to publish
-  BatteryStateMessage battery_msg(state_.time_stamp,
-                                  state_.battery_pct_remaining,
-                                  state_.estimated_time_remaining,
-                                  enum_to_string(state_.battery_charge_state),
-                                  state_.voltage, state_.current);
+  const BatteryStateMessage battery_msg = ToMessage(told_);
 
   //! Publish battery output msg (should we make this less frequent?)
   topic_manager_.PublishTopic(battery_topic, (Message&)battery_msg);
@@ -293,10 +300,9 @@ void Battery::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos,
 }
 
 BatteryStateMessage Battery::Impl::GetState() {
-  return BatteryStateMessage(state_.time_stamp, state_.battery_pct_remaining,
-                             state_.estimated_time_remaining,
-                             enum_to_string(state_.battery_charge_state),
-                             state_.voltage, state_.current);
+  std::lock_guard<std::mutex> lock(update_lock_);
+  const TimeNano now = state_.time_stamp;
+  return ToMessage(HasStopped(now) || IsFrozen(now) ? told_ : state_);
 }
 
 bool Battery::Impl::SetBatteryRemaining(float desired_battery_remaining) {

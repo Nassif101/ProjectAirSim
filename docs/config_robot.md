@@ -576,7 +576,7 @@ The `manual-controller-api-settings` collection contains the settings for the Ma
 
 ## Actuator settings
 
-Actuators are used to apply forces and torques to links based on controller commands, and can be attached to parent links.
+Actuators are used to apply forces and torques to links based on controller commands, and can be attached to parent links.  You can also [let them fail in flight](faults.md#actuators).
 
 ``` json
 "actuators": [
@@ -732,7 +732,7 @@ The default settings shown in the JSON example at the top of this section is a 1
 
 ## Sensor settings
 
-Sensors can be attached to parent links to measure data about the environment from the link's position or about the link itself.
+Sensors can be attached to parent links to measure data about the environment from the link's position or about the link itself.  You can also [let them fail in flight](faults.md).
 
 ``` json
 "sensors": [

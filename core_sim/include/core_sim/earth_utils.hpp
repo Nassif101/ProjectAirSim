@@ -250,6 +250,13 @@ class EarthUtils {
     return pressure_altitude;
   }
 
+  // The other way round: the pressure (Pa) at a pressure altitude (m)
+  static float GetPressureAt(float pressure_altitude) {
+    return static_cast<float>(
+        kSeaLevelPressure *
+        std::pow(1 - pressure_altitude / (145366.45 * 0.3048), 1 / 0.190284));
+  }
+
   static Vector3 GetMagneticField(const GeoPoint& geo_point) {
     double declination, inclination;
     return GetMagneticField(geo_point, declination, inclination);

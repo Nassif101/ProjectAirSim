@@ -33,7 +33,7 @@ class Magnetometer::Loader {
 };
 
 struct MagnetometerData {
-  TimeNano time_stamp;
+  TimeNano time_stamp = 0;
   Vector3 magnetic_field_body;  // in Gauss
   std::vector<float>
       magnetic_field_covariance;  // 9 elements of the 3x3 covariance matrix
@@ -74,6 +74,8 @@ class Magnetometer::Impl : public SensorImpl {
  private:
   friend class Magnetometer::Loader;
 
+  size_t GetDriftValueCount() const override { return 3; }
+
   Magnetometer::Loader loader_;
 
   MagnetometerParams magnetometer_settings_;
@@ -90,7 +92,7 @@ class Magnetometer::Impl : public SensorImpl {
     const Kinematics* kinematics;
   } ground_truth_;
 
-  MagnetometerData output_;  // To hold latest sensor data
+  MagnetometerData output_;  // The last reading that it told
 };
 
 Magnetometer::Magnetometer() : Sensor(std::shared_ptr<SensorImpl>(nullptr)) {}
@@ -205,6 +207,7 @@ Vector3 Magnetometer::Impl::GetReferenceField(const GeoPoint& geo_point) const {
 void Magnetometer::Impl::Update(const TimeNano sim_time,
                                 const TimeNano sim_dt_nanos) {
   std::lock_guard<std::mutex> lock(update_lock_);
+  UpdateFault(sim_time);
 
   auto current_time = sim_time;
   //! Calculate time since last update.
@@ -221,14 +224,17 @@ void Magnetometer::Impl::Update(const TimeNano sim_time,
   // sensor origin rotation).
   Quaternion sensor_quat = ground_truth_.kinematics->pose.orientation *
                            magnetometer_settings_.origin_setting.rotation_;
-  output_.magnetic_field_body = PhysicsUtils::TransformVectorToBodyFrame(
+  MagnetometerData reading = output_;
+  reading.magnetic_field_body = PhysicsUtils::TransformVectorToBodyFrame(
                                     magnetic_field_true_, sensor_quat, true) *
                                 magnetometer_settings_.scale_factor;
 
   //! Perturb magnetometer sensor data based on the NoiseModel
-  ApplyNoiseModel(output_, dt);
+  ApplyNoiseModel(reading, dt);
 
-  output_.time_stamp = current_time;
+  reading.time_stamp = current_time;
+  reading.magnetic_field_body += GetDriftVector(0, current_time);
+  if (!Tell(reading, &output_)) return;
 
   //! Prepare magnetometer sensor msg to publish
   MagnetometerMessage magnetometer_msg(output_.time_stamp,

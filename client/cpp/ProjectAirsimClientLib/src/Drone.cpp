@@ -184,6 +184,10 @@ class Drone::Impl {
     Status UpdateActuatorFaultState(const std::string& actuator_id,
                                     bool fault_configured,
                                     bool* pf_success_out);
+    Status SetSensorFault(const std::string& sensor_name,
+                          const std::string& fault, float seconds,
+                          const std::vector<float>& drift,
+                          bool* pf_success_out);
     Status SetExternalForce(const std::vector<float>& ext_force,
                             bool* pf_success_out);
     AsyncResult TakeoffAsync(float sec_timeout,
@@ -474,6 +478,14 @@ ASC_DECL Status Drone::UpdateActuatorFaultState(
     bool* pf_success_out) {
   RETURN_CATCH_STATUS(pimpl_->UpdateActuatorFaultState(
       actuator_id, fault_configured, pf_success_out));
+}
+
+ASC_DECL Status Drone::SetSensorFault(const std::string& sensor_name,
+                                      const std::string& fault, float seconds,
+                                      const std::vector<float>& drift,
+                                      bool* pf_success_out) {
+  RETURN_CATCH_STATUS(pimpl_->SetSensorFault(sensor_name, fault, seconds, drift,
+                                             pf_success_out));
 }
 
 ASC_DECL Status Drone::SetExternalForce(const std::vector<float>& ext_force,
@@ -1047,6 +1059,16 @@ Status Drone::Impl::UpdateActuatorFaultState(const std::string& actuator_id,
   return (RequestMethod(str_parent_topic_ + "/actuators/" + actuator_id +
                             "/ToggleFault",
                         json{{"enable", fault_configured}}, pf_success_out));
+}
+
+Status Drone::Impl::SetSensorFault(const std::string& sensor_name,
+                                   const std::string& fault, float seconds,
+                                   const std::vector<float>& drift,
+                                   bool* pf_success_out) {
+  return (RequestMethod(
+      str_sensor_topic_ + "/" + sensor_name + "/SetFault",
+      json{{"fault", fault}, {"seconds", seconds}, {"drift", drift}},
+      pf_success_out));
 }
 
 Status Drone::Impl::SetExternalForce(const std::vector<float>& ext_force,

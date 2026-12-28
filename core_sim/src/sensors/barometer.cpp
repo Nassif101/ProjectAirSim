@@ -34,10 +34,10 @@ class Barometer::Loader {
 };
 
 struct BarometerData {
-  TimeNano time_stamp;
-  float altitude;  // meters
-  float pressure;  // pascal
-  float qnh;       // HectoPascals(hPa)/Millibars(mbar).
+  TimeNano time_stamp = 0;
+  float altitude = 0.0f;  // meters
+  float pressure = 0.0f;  // pascal
+  float qnh = 0.0f;       // HectoPascals(hPa)/Millibars(mbar).
 };
 
 class Barometer::Impl : public SensorImpl {
@@ -73,6 +73,8 @@ class Barometer::Impl : public SensorImpl {
  private:
   friend class Barometer::Loader;
 
+  size_t GetDriftValueCount() const override { return 1; }
+
   Barometer::Loader loader_;
 
   BarometerParams barometer_settings_;
@@ -87,7 +89,7 @@ class Barometer::Impl : public SensorImpl {
     const Environment* environment;
   } ground_truth_;
 
-  BarometerData output_;  // Holds latest sensor data
+  BarometerData output_;  // The last reading that it told
 };
 
 Barometer::Barometer() : Sensor(std::shared_ptr<SensorImpl>(nullptr)) {}
@@ -176,6 +178,7 @@ void Barometer::Impl::OnBeginUpdate() {
 void Barometer::Impl::Update(const TimeNano sim_time,
                              const TimeNano sim_dt_nanos) {
   std::lock_guard<std::mutex> lock(update_lock_);
+  UpdateFault(sim_time);
 
   auto current_time = sim_time;
   //! Calculate time since last update.
@@ -184,16 +187,22 @@ void Barometer::Impl::Update(const TimeNano sim_time,
   TimeSec dt = sim_dt_nanos / 1.0e9;
   // TimeSec dt = (current_time - last_update_time_) / 1.0e9;
 
-  output_.altitude = ground_truth_.environment->env_info.geo_point.altitude;
-  output_.pressure =
+  BarometerData reading;
+  reading.altitude = ground_truth_.environment->env_info.geo_point.altitude;
+  reading.pressure =
       ground_truth_.environment->env_info
           .air_pressure;  // EarthUtils::GetStandardPressure(output.altitude);
-  output_.qnh = barometer_settings_.qnh;
+  reading.qnh = barometer_settings_.qnh;
 
   //! Perturb barometer sensor data based on the NoiseModel
-  ApplyNoiseModel(output_, dt);
+  ApplyNoiseModel(reading, dt);
 
-  output_.time_stamp = current_time;
+  reading.time_stamp = current_time;
+  if (const float drift = GetDrift(0, current_time); drift != 0.0f) {
+    reading.altitude += drift;
+    reading.pressure = EarthUtils::GetPressureAt(reading.altitude);
+  }
+  if (!Tell(reading, &output_)) return;
 
   //! Prepare barometer sensor msg to publish
   BarometerMessage barometer_msg(output_.time_stamp, output_.altitude,

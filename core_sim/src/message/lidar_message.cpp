@@ -57,7 +57,7 @@ class LidarMessage::Impl : public MessageImpl {
                      pose, time_cloud);
 
  private:
-  TimeNano time_stamp;
+  TimeNano time_stamp = 0;
   std::vector<float> point_cloud;  // todo generic vectortemplatemsgpack?
   std::vector<float> azimuth_elevation_range_cloud;
   std::vector<int> segmentation_cloud;

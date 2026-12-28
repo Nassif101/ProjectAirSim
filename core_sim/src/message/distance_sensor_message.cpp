@@ -34,6 +34,12 @@ class DistanceSensorMessage::Impl : public MessageImpl {
 
   const Pose GetPose() const;
 
+  float GetMinDistance() const { return min_distance; }
+
+  float GetMaxDistance() const { return max_distance; }
+
+  float GetBeamAngle() const { return beam_angle; }
+
   std::string Serialize() override;
 
   void Deserialize(const std::string& buffer) override;
@@ -77,6 +83,21 @@ const float DistanceSensorMessage::GetCurrentDistance() const {
 
 const Pose DistanceSensorMessage::GetPose() const {
   return static_cast<DistanceSensorMessage::Impl*>(pimpl_.get())->GetPose();
+}
+
+float DistanceSensorMessage::GetMinDistance() const {
+  return static_cast<DistanceSensorMessage::Impl*>(pimpl_.get())
+      ->GetMinDistance();
+}
+
+float DistanceSensorMessage::GetMaxDistance() const {
+  return static_cast<DistanceSensorMessage::Impl*>(pimpl_.get())
+      ->GetMaxDistance();
+}
+
+float DistanceSensorMessage::GetBeamAngle() const {
+  return static_cast<DistanceSensorMessage::Impl*>(pimpl_.get())
+      ->GetBeamAngle();
 }
 
 std::string DistanceSensorMessage::Serialize() const {

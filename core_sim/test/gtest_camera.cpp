@@ -8,7 +8,10 @@
 #include <future>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include "core_sim/clock.hpp"
 #include "core_sim/config_json.hpp"
@@ -52,6 +55,9 @@ class Robot {  // : public ::testing::Test {
   }
 
   static void BeginUpdate(Camera& camera) { camera.BeginUpdate(); }
+  static void Update(Camera& camera, TimeNano time) {
+    camera.Update(time, 1000);
+  }
 
   static void EndUpdate(Camera& camera) { camera.EndUpdate(); }
 
@@ -121,13 +127,18 @@ class CameraServer {
   }
 
   json Receive() {
+    projectairsim::ResponseSuccessMessage response;
+    response.Deserialize(ReceiveText());
+    return response.GetResult();
+  }
+
+  std::string ReceiveText() {
     char* data = nullptr;
     size_t size = 0;
-    if (nng_recv(client_, &data, &size, NNG_FLAG_ALLOC) != 0) return nullptr;
-    projectairsim::ResponseSuccessMessage response;
-    response.Deserialize(std::string(data, size));
+    if (nng_recv(client_, &data, &size, NNG_FLAG_ALLOC) != 0) return "";
+    const std::string text(data, size);
     nng_free(data, size);
-    return response.GetResult();
+    return text;
   }
 
   const projectairsim::ServiceManager& GetServices() const {
@@ -416,5 +427,106 @@ TEST(Camera, AnswersEachRequestInAPauseWithNewImages) {
   const json answer = server.Receive();
   ASSERT_TRUE(answer.contains("0")) << answer;
   EXPECT_EQ(answer["0"]["data"][0], 99);
+  projectairsim::Robot::EndUpdate(camera);
+}
+
+TEST(Camera, StopsAndFreezesOnCommand) {
+  using projectairsim::ImageType;
+  using Images = std::map<ImageType, uint8_t>;  // the shade of each type
+  projectairsim::Logger logger(
+      [](const std::string&, projectairsim::LogLevel, const std::string&) {});
+  projectairsim::TopicManager topic_manager(logger);
+  std::mutex mutex;
+  std::vector<std::string> told;  // topic, time and shade of each image
+  topic_manager.SetCallbackTopicPublished([&](const std::string& path,
+                                              const projectairsim::MessageType&,
+                                              const std::string& body) {
+    if (path.find("camera_info") != std::string::npos) return;
+    projectairsim::ImageMessage image;
+    image.Deserialize(body);
+    std::lock_guard<std::mutex> lock(mutex);
+    told.push_back(path.substr(path.rfind('/') + 1) + " " +
+                   std::to_string(image.GetTimestamp()) + " " +
+                   std::to_string(image.GetPixelVector().at(0)) + " " +
+                   std::to_string(image.GetPositionData().at(0)));
+  });
+  topic_manager.SetTopicPublishedCallbackEnabled(true);
+  CameraServer server(logger);
+  auto camera_json = projectairsim::Robot::GetBasicCameraConfig();
+  camera_json["capture-settings"] =
+      R"([{ "image-type": 1, "capture-enabled": true },
+          { "image-type": 3, "capture-enabled": true }])"_json;
+  auto camera = projectairsim::Robot::MakeCamera(
+      "Eye", true, "ParentLink", topic_manager, server.GetServices());
+  projectairsim::Robot::LoadCamera(camera, camera_json);
+  projectairsim::Robot::BeginUpdate(camera);
+  server.Connect();
+
+  auto publish = [&](TimeNano time, const Images& shades) {
+    std::map<ImageType, projectairsim::ImageMessage> images;
+    for (const auto& [type, shade] : shades) {
+      images.emplace(type, projectairsim::ImageMessage(
+                               time, 1, 1, "BGR", false, 1,
+                               std::vector<uint8_t>{shade, shade, shade},
+                               time * 1.0f, 0, 0, 1, 0, 0, 0));
+    }
+    camera.AddRequestToCaptureQueue(time);
+    camera.PublishImages(std::move(images), camera.GetImageRequestCount());
+  };
+  auto expect_told = [&](const std::vector<std::string>& expected) {
+    for (int i = 0; i < 100; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      std::lock_guard<std::mutex> lock(mutex);
+      if (told.size() >= expected.size() && i > 5) break;
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    EXPECT_EQ(told, expected);
+    told.clear();
+  };
+  auto set_fault = [&](const std::string& fault) {
+    server.Send("SetFault",
+                {{"fault", fault}, {"seconds", 0}, {"drift", json::array()}});
+    EXPECT_EQ(server.Receive(), true);
+  };
+  const auto depth = ImageType::kDepthPlanar;
+  const auto labels = ImageType::kSegmentation;
+
+  projectairsim::Robot::Update(camera, 1000);
+  publish(1000, {{depth, 1}, {labels, 2}});
+  expect_told({"depth_planar_camera 1000 1 1000.000000",
+               "segmentation_camera 1000 2 1000.000000"});
+
+  // It shows all its last images again, from where it took them
+  set_fault("freeze");
+  projectairsim::Robot::Update(camera, 2000);
+  publish(1900, {{depth, 3}, {labels, 4}});  // taken before
+  publish(2000, {{depth, 5}});
+  expect_told({"depth_planar_camera 1900 3 1900.000000",
+               "segmentation_camera 1900 4 1900.000000",
+               "depth_planar_camera 2000 3 1900.000000",
+               "segmentation_camera 2000 4 1900.000000"});
+  server.Send("GetImages", {{"image_type_ids", {1, 3}}});
+  ASSERT_TRUE(WaitForRequest(camera, 1));
+  publish(2000, {{depth, 6}, {labels, 7}});
+  const json answer = server.Receive();
+  EXPECT_EQ(answer["1"]["data"][0], 3);
+  EXPECT_EQ(answer["3"]["data"][0], 4);
+  told.clear();
+
+  set_fault("stop");
+  projectairsim::Robot::Update(camera, 3000);
+  EXPECT_TRUE(camera.HasStopped());
+  publish(3000, {{depth, 8}, {labels, 9}});
+  expect_told({});
+  server.Send("GetImages", {{"image_type_ids", {1}}});
+  EXPECT_NE(server.ReceiveText().find("because of a fault"), std::string::npos);
+
+  set_fault("none");
+  projectairsim::Robot::Update(camera, 4000);
+  EXPECT_FALSE(camera.HasStopped());
+  publish(3500, {{depth, 8}, {labels, 9}});  // taken before
+  publish(4000, {{depth, 10}, {labels, 11}});
+  expect_told({"depth_planar_camera 4000 10 4000.000000",
+               "segmentation_camera 4000 11 4000.000000"});
   projectairsim::Robot::EndUpdate(camera);
 }

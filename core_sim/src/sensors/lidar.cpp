@@ -82,6 +82,8 @@ class Lidar::Impl : public SensorImpl {
   std::unique_ptr<LaserScanner> scanner_;
   MovingPlace robot_way_;  // during the last step
 
+  LidarMessage last_scan_;  // that it told
+
   Topic lidar_topic;
   std::atomic<bool> is_subscribed_ = false;
   std::vector<Topic> topics;
@@ -340,6 +342,10 @@ void Lidar::Impl::Initialize(const Kinematics& kinematics,
 }
 
 void Lidar::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
+  {
+    std::lock_guard<std::mutex> lock(update_lock_);
+    UpdateFault(sim_time);
+  }
   if (scanner_ == nullptr) return;  // the program that shows the scene does it
   if (!is_subscribed_ && !topic_manager_.IsTopicPublishedCallbackEnabled())
     return;
@@ -377,7 +383,18 @@ void Lidar::Impl::OnBeginUpdate() {
 void Lidar::Impl::PublishLidarMsg(const LidarMessage& lidar_msg) {
   std::lock_guard<std::mutex> lock(update_lock_);
 
-  topic_manager_.PublishTopic(lidar_topic, (Message&)lidar_msg);
+  const TimeNano time = lidar_msg.GetTimeStamp();
+  if (HasStopped(time)) return;
+  const LidarMessage& last = last_scan_;
+  if (IsFrozen(time) && last.GetTimeStamp() != 0) {
+    last_scan_ = LidarMessage(
+        time, last.GetPointCloud(), last.GetAzimuthElevationRangeCloud(),
+        last.GetSegmentationCloud(), last.GetIntensityCloud(),
+        last.GetLaserIndexCloud(), last.GetPose(), last.GetTimeCloud());
+  } else {
+    last_scan_ = lidar_msg;
+  }
+  topic_manager_.PublishTopic(lidar_topic, last_scan_);
 }
 
 bool Lidar::Impl::HasSubscribers() const { return is_subscribed_; }

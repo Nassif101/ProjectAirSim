@@ -24,6 +24,8 @@ class BarometerMessage : public Message {
 
   ~BarometerMessage() override;
 
+  TimeNano GetTimeStamp() const;
+
   float GetAltitude() const;  // From the pressure (m)
 
   std::string Serialize() const override;

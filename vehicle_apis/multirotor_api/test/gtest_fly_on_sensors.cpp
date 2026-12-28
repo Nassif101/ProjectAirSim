@@ -551,6 +551,23 @@ TEST_F(FlyOnSensors, KnowsHowAHitHasTurnedIt) {
   }
 }
 
+// Their last reading is still there, but must not count again and again
+TEST_F(FlyOnSensors, IgnoresSensorsThatHaveStopped) {
+  for (const int stopped : {1, 2, 3}) {  // GPS, barometer and magnetometer
+    for (const int seed : {1, 2, 3}) {
+      SensorDrone drone(*clock, GetRealSensors(seed), kPrecise);
+      drone.Wait(5);
+      drone.SetFault(stopped, "stop");
+      drone.Forget();
+      EXPECT_TRUE(drone.FlyTo({0, 0, -40}, 5));
+      EXPECT_TRUE(drone.RotateToYaw(2, 20, 0.09f, 1, clock->now));
+      EXPECT_LT(drone.worst_place, 8) << stopped;
+      EXPECT_LT(drone.worst_height, 0.3f) << stopped;
+      EXPECT_LT(drone.worst_heading, 5) << stopped;
+    }
+  }
+}
+
 TEST_F(FlyOnSensors, KnowsWhereItIsAfterSetPose) {
   SensorDrone drone(*clock, GetRealSensors(), kPrecise);
   EXPECT_TRUE(drone.FlyTo({10, 0, -20}, 3));

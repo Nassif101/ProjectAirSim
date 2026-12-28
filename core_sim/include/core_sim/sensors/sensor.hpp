@@ -54,6 +54,14 @@ class Sensor {
   bool IsUpdating() const;
   const std::string& GetParentLink() const;
 
+  // Makes the sensor fail from the next step on: "stop", "freeze" or "drift".
+  // With "none" it works again. See docs/faults.md
+  void SetFault(const std::string& fault, double seconds = 0.0,
+                const std::vector<float>& drift = {});
+
+  // Whether it tells nothing at the moment because of a fault
+  bool HasStopped() const;
+
   virtual void Initialize(const Kinematics&, const Environment&) = 0;
 
   virtual void Update(const TimeNano, const TimeNano) = 0;

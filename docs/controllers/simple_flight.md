@@ -73,6 +73,7 @@ By default, Simple Flight knows exactly where the drone is, how fast it moves, a
 - The height is the change since the start, as the barometer and the GPS see it.
 - `get_estimated_kinematics()` and `get_estimated_geo_location()` tell what the drone believes.  `get_ground_truth_kinematics()` and `get_ground_truth_geo_location()` still tell the truth, so you can compare them.
 - After `set_pose()` it begins again at the true position.
+- You can [let its sensors fail](../faults.md) in flight.  It goes on without one that has stopped, unless it is the IMU.  It does not notice when a sensor freezes or drifts.
 
 When the motors shake the IMU (see `vibration` in the [IMU sensor settings](../sensors/imu.md)), that must not reach the motors again, or the drone loses thrust.  So the controllers get the measured turn rate without its fast part: below 40 Hz for roll and pitch, as in PX4, and below 10 Hz for yaw.
 

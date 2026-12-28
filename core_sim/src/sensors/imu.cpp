@@ -94,6 +94,9 @@ class Imu::Impl : public SensorImpl {
  private:
   friend class Imu::Loader;
 
+  // Three of the gyroscope and three of the accelerometer
+  size_t GetDriftValueCount() const override { return 6; }
+
   void AddMotion(TimeSec dt);
 
   void AddVibration(TimeSec dt);
@@ -252,6 +255,7 @@ void Imu::Impl::OnBeginUpdate() {
 
 void Imu::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
   std::lock_guard<std::mutex> lock(update_lock_);
+  UpdateFault(sim_time);
 
   const TimeSec dt = sim_dt_nanos / 1.0e9;
   AddMotion(dt);
@@ -278,9 +282,12 @@ void Imu::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
   }
 
   while (!coming_.empty() && coming_.front().time_stamp <= sim_time) {
-    output_ = coming_.front();
-    output_.time_stamp = sim_time;
+    ImuData reading = coming_.front();
     coming_.pop_front();
+    reading.time_stamp = sim_time;
+    reading.angular_velocity += GetDriftVector(0, sim_time);
+    reading.linear_acceleration += GetDriftVector(3, sim_time);
+    if (!Tell(reading, &output_)) continue;
 
     //! Publish IMU output msg
     ImuMessage imu_msg(output_.time_stamp, output_.orientation,

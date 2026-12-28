@@ -7,6 +7,7 @@
 #define CORE_SIM_SRC_SENSORS_SENSOR_IMPL_HPP_
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -26,6 +27,7 @@
 #include "core_sim/sensors/radar.hpp"
 #include "core_sim/sensors/sensor.hpp"
 #include "json.hpp"
+#include "sensor_fault.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -54,6 +56,22 @@ class SensorImpl : public ComponentWithTopicsAndServiceMethods {
   SensorType GetType() const { return type_; }
 
   const std::string& GetParentLink() const { return parent_link_; }
+
+  void BeginUpdate() {
+    ComponentWithTopicsAndServiceMethods::BeginUpdate();
+    RegisterSetFault();
+  }
+
+  // Makes the sensor fail from the next step on, see docs/faults.md
+  bool SetFault(const std::string& fault, double seconds,
+                const std::vector<float>& drift) {
+    std::lock_guard<std::mutex> lock(update_lock_);
+    fault_.Set(fault, seconds, drift, GetDriftValueCount());
+    return true;
+  }
+
+  // Whether it tells nothing at the moment because of a fault
+  bool HasStopped() const { return has_stopped_; }
 
   // static helpers
 
@@ -241,9 +259,65 @@ class SensorImpl : public ComponentWithTopicsAndServiceMethods {
   }
 
  protected:
+  // How many of the values that it measures can drift
+  virtual size_t GetDriftValueCount() const { return 0; }
+
+  // To be called in every step before it tells something. For this and all that
+  // follows, `update_lock_` has to be locked.
+  void UpdateFault(TimeNano now) {
+    fault_.Update(now);
+    has_stopped_ = HasStopped(now);
+  }
+
+  // Whether readings of this time are lost
+  bool HasStopped(TimeNano time) const {
+    return fault_.GetType(time) == SensorFault::Type::kStop;
+  }
+
+  // Whether it tells the last reading again instead of one of this time
+  bool IsFrozen(TimeNano time) const {
+    return fault_.GetType(time) == SensorFault::Type::kFreeze;
+  }
+
+  // How much a value in a reading of this time is off
+  float GetDrift(size_t value, TimeNano time) const {
+    return fault_.GetDrift(value, time);
+  }
+
+  Vector3 GetDriftVector(size_t first_value, TimeNano time) const {
+    return Vector3(GetDrift(first_value, time), GetDrift(first_value + 1, time),
+                   GetDrift(first_value + 2, time));
+  }
+
+  // Puts what it tells instead of this reading into `told`, which holds its
+  // last one. Returns whether it tells anything at all.
+  template <typename TReading>
+  bool Tell(const TReading& reading, TReading* told) const {
+    if (HasStopped(reading.time_stamp)) return false;
+    // Without a last reading, it freezes after this one
+    if (IsFrozen(reading.time_stamp) && told->time_stamp != 0)
+      told->time_stamp = reading.time_stamp;
+    else
+      *told = reading;
+    return true;
+  }
+
+ private:
+  void RegisterSetFault() {
+    auto set_fault =
+        ServiceMethod(topic_path_ + "/SetFault", {"fault", "seconds", "drift"});
+    service_manager_.RegisterMethod(
+        set_fault, set_fault.CreateMethodHandler(&SensorImpl::SetFault, *this));
+  }
+
+ protected:
   SensorType type_;
   bool is_enabled_;
   std::string parent_link_;
+
+ private:
+  SensorFault fault_;
+  std::atomic<bool> has_stopped_ = false;
 };
 
 }  // namespace projectairsim

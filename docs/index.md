@@ -75,6 +75,7 @@ sensors/magnetometer.md
 sensors/gps.md
 sensors/imu.md
 sensors/battery.md
+faults.md
 development/sensors/display.md
 ```
 
