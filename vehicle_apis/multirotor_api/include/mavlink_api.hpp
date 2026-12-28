@@ -304,9 +304,8 @@ class MavLinkApi : public VTOLFWApiBase {
   void SendHILSensor(const Vector3* acceleration, const Vector3* gyro,
                      const Vector3* mag, float* abs_pressure,
                      float* diff_pressure, float* pressure_alt);
-  void SendDistanceSensor(float min_distance, float max_distance,
-                          float current_distance, float sensor_type,
-                          float sensor_id, Quaternion orientation);
+  void SendDistanceSensor(const DistanceSensorSettings& settings, uint8_t id,
+                          float distance);
   void SendHILGps(const GeoPoint& geo_point, const Vector3& velocity,
                   float velocity_xy, float cog, float eph, float epv,
                   int fix_type, unsigned int satellites_visible);
@@ -343,8 +342,12 @@ class MavLinkApi : public VTOLFWApiBase {
   Imu* imu_sensor_ = nullptr;
   Magnetometer* magnetometer_sensor_ = nullptr;
   Barometer* barometer_sensor_ = nullptr;
-  DistanceSensor* distance_sensor_ = nullptr;
   Gps* gps_sensor_ = nullptr;
+  struct ConnectedDistanceSensor {
+    DistanceSensor* sensor;
+    TimeNano last_time = 0;  // of the measurement that PX4 got last
+  };
+  std::vector<ConnectedDistanceSensor> distance_sensors_;
 
   mutable std::mutex hil_controls_mutex_;
   MavLinkConnectionInfo connection_info_;
@@ -398,7 +401,6 @@ class MavLinkApi : public VTOLFWApiBase {
   mavlinkcom::MavLinkGimbalDeviceAttitudeStatus GimbalDeviceAttitudeStatus;
 
   mavlinkcom::MavLinkHilSensor last_sensor_message_;
-  mavlinkcom::MavLinkDistanceSensor last_distance_message_;
   mavlinkcom::MavLinkHilGps last_gps_message_;
 
   std::mutex mocap_pose_mutex_, heartbeat_mutex_, set_mode_mutex_,

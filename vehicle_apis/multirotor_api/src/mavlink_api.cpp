@@ -170,7 +170,7 @@ void MavLinkApi::GetSensors(const Robot& robot) {
   magnetometer_sensor_ = nullptr;
   barometer_sensor_ = nullptr;
   gps_sensor_ = nullptr;
-  distance_sensor_ = nullptr;
+  distance_sensors_.clear();
 
   std::for_each(
       sensors.begin(), sensors.end(),
@@ -194,10 +194,9 @@ void MavLinkApi::GetSensors(const Robot& robot) {
           } else if (gps_sensor_ == nullptr &&
                      sensor.GetType() == SensorType::kGps) {
             gps_sensor_ = static_cast<Gps*>(&((Gps&)sensor));
-          } else if (distance_sensor_ == nullptr &&
-                     sensor.GetType() == SensorType::kDistanceSensor) {
-            distance_sensor_ =
-                static_cast<DistanceSensor*>(&((DistanceSensor&)sensor));
+          } else if (sensor.GetType() == SensorType::kDistanceSensor) {
+            distance_sensors_.push_back(
+                {static_cast<DistanceSensor*>(&sensor)});
           }
         }
       });
@@ -2288,19 +2287,14 @@ void MavLinkApi::SendSensorData() {
                 ppressure, pdiff_pressure, paltitude);
 
   // ------------------- DISTANCE_SENSOR sensor message -----------------------
-  if (distance_sensor_ != nullptr) {
-    const auto& distance_output = distance_sensor_->getOutput();
-
-    SendDistanceSensor(
-        distance_sensor_->GetDistanceSensorSettings().min_distance /
-            100,  // m -> cm
-        distance_sensor_->GetDistanceSensorSettings().max_distance /
-            100,  // m -> cm
-        distance_output.GetCurrentDistance(),
-        0,   // sensor type: //TODO: allow changing in settings?
-        77,  // sensor id, //TODO: should this be something real?
-        distance_output.GetPose()
-            .orientation);  // TODO: convert from radians to degrees?
+  for (size_t i = 0; i < distance_sensors_.size(); ++i) {
+    auto& [sensor, last_time] = distance_sensors_[i];
+    const auto measured = sensor->getOutput();
+    // PX4 takes each message for another measurement
+    if (measured.GetTimeStamp() == last_time) continue;
+    last_time = measured.GetTimeStamp();
+    SendDistanceSensor(sensor->GetDistanceSensorSettings(),
+                       static_cast<uint8_t>(i), measured.GetCurrentDistance());
   }
 }
 
@@ -2400,9 +2394,32 @@ void MavLinkApi::SendHILSensor(const Vector3* acceleration, const Vector3* gyro,
   last_sensor_message_ = hil_sensor;
 }
 
-void MavLinkApi::SendDistanceSensor(float min_distance, float max_distance,
-                                    float current_distance, float sensor_type,
-                                    float sensor_id, Quaternion orientation) {
+// Where a sensor looks to, as PX4 calls it. PX4 only uses a sensor to land if
+// it looks down. It does not have to do that exactly: EKF2_RNG_PITCH tells PX4
+// how far it is off.
+static mavlinkcom::MAV_SENSOR_ORIENTATION GetPx4Orientation(
+    const Quaternion& on_robot) {
+  using mavlinkcom::MAV_SENSOR_ORIENTATION;
+  const Vector3 ahead = on_robot * Vector3::UnitX();
+  constexpr float kNearlyVertical = 0.94f;  // up to 20 degrees off
+  constexpr float kStraight = 0.9998f;      // up to 1 degree off
+  if (ahead.z() > kNearlyVertical)
+    return MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_PITCH_270;
+  if (ahead.z() < -kNearlyVertical)
+    return MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_PITCH_90;
+  if (ahead.x() > kStraight)
+    return MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_NONE;
+  if (ahead.x() < -kStraight)
+    return MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_PITCH_180;
+  if (ahead.y() > kStraight)
+    return MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_YAW_90;
+  if (ahead.y() < -kStraight)
+    return MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_YAW_270;
+  return MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_CUSTOM;
+}
+
+void MavLinkApi::SendDistanceSensor(const DistanceSensorSettings& settings,
+                                    uint8_t id, float distance) {
   if (!is_simulation_mode_)
     throw std::logic_error(
         "Attempt to send simulated distance sensor messages while not in "
@@ -2412,14 +2429,26 @@ void MavLinkApi::SendDistanceSensor(float min_distance, float max_distance,
   distance_sensor.time_boot_ms =
       static_cast<uint32_t>(GetSimTimeMicros() / 1000);
 
-  distance_sensor.min_distance = static_cast<uint16_t>(min_distance);
-  distance_sensor.max_distance = static_cast<uint16_t>(max_distance);
-  distance_sensor.current_distance = static_cast<uint16_t>(current_distance);
-  distance_sensor.type = static_cast<uint8_t>(sensor_type);
-  distance_sensor.id = static_cast<uint8_t>(sensor_id);
+  // PX4 knows that there is nothing if the distance is beyond the range.
+  const auto to_centimeters = [](float meters) {
+    return static_cast<uint16_t>(
+        std::lround(100.0f * std::max(0.0f, std::min(meters, 655.0f))));
+  };
+  distance_sensor.min_distance = to_centimeters(settings.min_distance);
+  distance_sensor.max_distance = to_centimeters(settings.max_distance);
+  distance_sensor.current_distance = distance > settings.max_distance
+                                         ? distance_sensor.max_distance + 1
+                                         : to_centimeters(distance);
+  distance_sensor.type = static_cast<uint8_t>(
+      mavlinkcom::MAV_DISTANCE_SENSOR::MAV_DISTANCE_SENSOR_LASER);
+  distance_sensor.id = id;
+  distance_sensor.horizontal_fov = distance_sensor.vertical_fov =
+      TransformUtils::ToRadians(settings.beam_angle_deg);
 
-  // Use custom orientation
-  distance_sensor.orientation = 100;  // MAV_SENSOR_ROTATION_CUSTOM
+  // On the drone, not in the world
+  const Quaternion orientation = settings.origin.rotation_.normalized();
+  distance_sensor.orientation =
+      static_cast<uint8_t>(GetPx4Orientation(orientation));
   distance_sensor.quaternion[0] = orientation.w();
   distance_sensor.quaternion[1] = orientation.x();
   distance_sensor.quaternion[2] = orientation.y();
@@ -2430,9 +2459,6 @@ void MavLinkApi::SendDistanceSensor(float min_distance, float max_distance,
   if (hil_node_ != nullptr) {
     hil_node_->sendMessage(distance_sensor);
   }
-
-  std::lock_guard<std::mutex> guard(last_message_mutex_);
-  last_distance_message_ = distance_sensor;
 }
 
 void MavLinkApi::SendHILGps(const GeoPoint& geo_point, const Vector3& velocity,

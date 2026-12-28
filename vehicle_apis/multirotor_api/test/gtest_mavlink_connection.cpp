@@ -5,15 +5,22 @@
 #include <chrono>
 #include <cmath>
 #include <future>
+#include <map>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <stdexcept>
+#include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include "MavLinkConnection.hpp"
 #include "MavLinkMessages.hpp"
 #include "Semaphore.hpp"
 #include "flown_drone.hpp"
 #include "gtest/gtest.h"
+#include "json.hpp"
 #include "mavlink_api.hpp"
 
 using mavlink_utils::Semaphore;
@@ -79,6 +86,7 @@ TEST(MavLinkConnection, AnswersWhoeverSpokeFirst) {
   us->close();
 }
 
+// The newest fields stand at the end of a message. Only MAVLink 2 has them.
 TEST(MavLinkConnection, SendsTheNewestFieldsToThoseWhoKnowThem) {
   for (const int version : {1, 2}) {
     mavlinkcom::MavLinkDistanceSensor sent, got;
@@ -169,6 +177,10 @@ class FakePx4 {
     if (!sensors_) throw std::runtime_error("The simulator does not listen.");
     sensors_->subscribe([this](std::shared_ptr<MavLinkConnection>,
                                const mavlinkcom::MavLinkMessage& message) {
+      if (message.msgid == mavlinkcom::MavLinkDistanceSensor::kMessageId) {
+        std::lock_guard<std::mutex> lock(distances_lock_);
+        distances_.emplace_back().decode(message);
+      }
       if (message.msgid != mavlinkcom::MavLinkHilSensor::kMessageId) return;
       reading.decode(message);
       got_reading_.post();
@@ -197,6 +209,12 @@ class FakePx4 {
     return got_command_.timed_wait(milliseconds);
   }
 
+  // What the distance sensors have told since the last call
+  std::vector<mavlinkcom::MavLinkDistanceSensor> TakeDistances() {
+    std::lock_guard<std::mutex> lock(distances_lock_);
+    return std::exchange(distances_, {});
+  }
+
   mavlinkcom::MavLinkHilSensor reading;
   mavlinkcom::MavLinkSetPositionTargetLocalNed asked;
 
@@ -205,6 +223,8 @@ class FakePx4 {
   std::shared_ptr<MavLinkConnection> control_;
   Semaphore got_reading_;
   Semaphore got_command_;
+  std::mutex distances_lock_;
+  std::vector<mavlinkcom::MavLinkDistanceSensor> distances_;
 };
 
 // PX4 stores the readings of the motion sensor as 16-bit numbers, which end at
@@ -252,6 +272,120 @@ TEST(MavLinkApi, SendsNoMoreThanPx4CanStore) {
       (2000.0f / 32768);
   EXPECT_LT(turning, 32768.0f);
   EXPECT_GE(turning, 32736.0f);
+}
+
+TEST(MavLinkApi, TellsPx4HowFarAwayThingsAre) {
+  using mavlinkcom::MAV_SENSOR_ORIENTATION;
+  auto clock = std::make_shared<ManualClock>();
+  projectairsim::SimClock::Get(clock);
+  auto sensors = nlohmann::json::parse(R"([
+      {"id": "IMU", "type": "imu", "enabled": true, "parent-link": "body"},
+      {"id": "Down", "type": "distance-sensor", "enabled": true,
+       "parent-link": "body", "min-distance": 0.25, "max-distance": 40,
+       "beam-angle-deg": 2, "origin": {"xyz": "0 0 0", "rpy-deg": "0 -75 0"}},
+      {"id": "Right", "type": "distance-sensor", "enabled": true,
+       "parent-link": "body", "min-distance": 0.5, "max-distance": 12,
+       "origin": {"xyz": "0 0 0", "rpy-deg": "0 0 90"}},
+      {"id": "Slanted", "type": "distance-sensor", "enabled": true,
+       "parent-link": "body", "min-distance": 0.5, "max-distance": 1000,
+       "origin": {"xyz": "0 0 0", "rpy-deg": "10 -20 5"}}])");
+  const std::map<std::string, MAV_SENSOR_ORIENTATION> directions = {
+      {"0 0 0", MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_NONE},
+      {"0 0 180", MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_PITCH_180},
+      {"0 0 -90", MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_YAW_270},
+      {"0 80 0", MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_PITCH_90}};
+  for (const auto& direction : directions) {
+    auto sensor = sensors.at(1);
+    sensor["id"] = "Sensor" + std::to_string(sensors.size());
+    sensor["origin"]["rpy-deg"] = direction.first;
+    sensors.push_back(sensor);
+  }
+  auto robot = projectairsim::Scene::MakePathTestRobot(
+      "{}", "quadrotor-x", 0.055f, 1, 0, 0, sensors.dump().c_str(),
+      FakePx4::kSettings);
+  RobotFrames frames(robot);
+  robot.BeginUpdate();
+  projectairsim::MavLinkApi api(robot, &frames);
+  api.BeginUpdate();
+  FakePx4 px4;
+  const auto step = [&] {
+    px4.SendHeartbeat();
+    clock->now += 3000000;
+    api.Update();
+    return px4.WaitForReading(50);
+  };
+  bool arrived = false;
+  for (int i = 0; i < 100 && !arrived; ++i) arrived = step();
+  ASSERT_TRUE(arrived);
+  for (int i = 0; i < 5; ++i) step();
+  // Nothing has been measured yet.
+  EXPECT_TRUE(px4.TakeDistances().empty());
+
+  // The drone itself flies on its side. That is not what PX4 asks for.
+  const projectairsim::Pose pose({1, 2, 3}, {0.7071f, 0.7071f, 0, 0});
+  const auto measure = [&](int number, float distance) {
+    auto& sensor = robot.GetSensors()[number].get();
+    ASSERT_EQ(sensor.GetType(), projectairsim::SensorType::kDistanceSensor);
+    static_cast<projectairsim::DistanceSensor&>(sensor)
+        .PublishDistanceSensorMsg(
+            projectairsim::DistanceSensorMessage(clock->now, distance, pose));
+  };
+  measure(1, 12.345f);
+  measure(2, INFINITY);
+  measure(3, 0.0f);
+  for (int i = 4; i < 8; ++i) measure(i, 5.0f);
+  std::vector<mavlinkcom::MavLinkDistanceSensor> told;
+  for (int i = 0; i < 20; ++i) {
+    step();
+    for (const auto& distance : px4.TakeDistances()) told.push_back(distance);
+  }
+  // Each measurement only once
+  ASSERT_EQ(told.size(), 7u);
+  // In cm
+  EXPECT_EQ(told[0].min_distance, 25);
+  EXPECT_EQ(told[0].max_distance, 4000);
+  EXPECT_NEAR(told[0].current_distance, 1234.5, 0.6);
+  EXPECT_EQ(
+      told[0].orientation,
+      static_cast<int>(MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_PITCH_270));
+  EXPECT_NEAR(told[0].horizontal_fov, 0.0349, 1e-4);
+  EXPECT_NEAR(told[0].vertical_fov, 0.0349, 1e-4);
+  // Nothing within its range
+  EXPECT_EQ(told[1].max_distance, 1200);
+  EXPECT_EQ(told[1].current_distance, 1201);
+  EXPECT_EQ(
+      told[1].orientation,
+      static_cast<int>(MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_YAW_90));
+  // Something too close, and a range that PX4 cannot store
+  EXPECT_EQ(told[2].current_distance, 0);
+  EXPECT_EQ(told[2].max_distance, 65500);
+  EXPECT_EQ(
+      told[2].orientation,
+      static_cast<int>(MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_CUSTOM));
+  EXPECT_NEAR(told[2].quaternion[0], 0.9795, 1e-4);
+  EXPECT_NEAR(told[2].quaternion[1], 0.0933, 1e-4);
+  EXPECT_NEAR(told[2].quaternion[2], -0.1691, 1e-4);
+  EXPECT_NEAR(told[2].quaternion[3], 0.0579, 1e-4);
+  int number = 3;
+  for (const auto& direction : directions) {
+    EXPECT_EQ(told[number++].orientation, static_cast<int>(direction.second))
+        << direction.first;
+  }
+  std::set<int> ids;
+  for (const auto& distance : told) ids.insert(distance.id);
+  EXPECT_EQ(ids.size(), 7u);
+
+  measure(1, 11.0f);
+  for (int i = 0; i < 20 && told.size() == 7; ++i) {
+    step();
+    for (const auto& distance : px4.TakeDistances()) told.push_back(distance);
+  }
+  ASSERT_EQ(told.size(), 8u);
+  EXPECT_EQ(told[7].current_distance, 1100);
+  EXPECT_EQ(told[7].id, told[0].id);
+
+  api.EndUpdate();
+  robot.EndUpdate();
 }
 
 // Whoever works on PX4 starts it again and again while the scene stays loaded.

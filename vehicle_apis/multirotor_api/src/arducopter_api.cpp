@@ -71,9 +71,9 @@ void ArduCopterApi::LoadSettings(const Robot& robot) {
       "local-host-udp-port", connection_info_.local_host_udp_port);
   // get use-lidar from json
   // use_lidar_ = ardupilot_api_settings_json.value("use-lidar", use_lidar_);
-  // get use-sensor-distance from json
+  // get use-distance-sensor from json
   use_distance_sensor_ = ardupilot_api_settings_json.value(
-      "use-sensor-distance", use_distance_sensor_);
+      "use-distance-sensor", use_distance_sensor_);
   // Lock step timeout thresholds
   // connection_info_.timeout_lock_step_update_ms =
   //     ardupilot_api_settings_json.value(
@@ -802,30 +802,17 @@ void ArduCopterApi::SendSensorData() {
       buf << "]}";
   }
  */
-  // Send Distance Sensors data if present
-  if (distance_sensor_ != nullptr) {
-    // Start JSON element
-    buf << ","
-           "\"rng\": {"
-           "\"distances\": [";
-
-    // More than mm level accuracy isn't needed or expected
-    buf << std::fixed << std::setprecision(3);
-
-    // Used to avoid trailing comma
-    std::string sep = "";
-
-    // Add sensor outputs in the array
-
-    if (distance_sensor_ && use_distance_sensor_) {
-      const auto& distance_output = distance_sensor_->getOutput();
-      // AP uses meters so no need to convert here
-      buf << sep << distance_output.GetCurrentDistance();
-      sep = ",";
+  // Send Distance Sensors data if present. ArduPilot would take an empty list
+  // for a distance of 0, so it only comes with a measurement.
+  if (distance_sensor_ != nullptr && use_distance_sensor_) {
+    const auto measured = distance_sensor_->getOutput();
+    if (measured.GetTimeStamp() > 0) {
+      // In m, and farther than any of its range finders if nothing is there
+      constexpr float kNothingThere = 10000.0f;
+      // More than mm level accuracy isn't needed or expected
+      buf << ",\"rng\": {\"distances\": [" << std::fixed << std::setprecision(3)
+          << std::min(measured.GetCurrentDistance(), kNothingThere) << "]}";
     }
-
-    // Close JSON array & element
-    buf << "]}";
   }
 
   /*TODO: Lidar

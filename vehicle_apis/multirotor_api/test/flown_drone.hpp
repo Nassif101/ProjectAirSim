@@ -28,14 +28,14 @@ class Scene {
   // `settings` are the simple-flight-api-settings, `propeller_mass` in kg. It
   // has the size and the rotors of the sample drone. With a `strength` of 2 the
   // rotors push and turn it twice as strongly. Its home is `height` meters up.
-  // `sensors` are those of the robot's settings and `px4_settings` those of its
-  // connection to PX4.
+  // `sensors` are those of the robot's settings and `pilot_settings` those of
+  // its connection to PX4 or ArduPilot.
   static Robot MakePathTestRobot(const char* settings = "{}",
                                  const char* airframe = "quadrotor-x",
                                  float propeller_mass = 0.055f,
                                  float strength = 1, float height = 0,
                                  float drag = 0, const char* sensors = "[]",
-                                 const char* px4_settings = "{}") {
+                                 const char* pilot_settings = "{}") {
     Logger logger([](const std::string&, LogLevel, const std::string&) {});
     Robot robot("path_test", {{0, 0, -height}, {1, 0, 0, 0}}, logger,
                 TopicManager(logger), "", ServiceManager(logger),
@@ -47,7 +47,8 @@ class Scene {
     config["controller"]["airframe-setup"] = airframe;
     config["controller"]["simple-flight-api-settings"] =
         nlohmann::json::parse(settings);
-    config["controller"]["px4-settings"] = nlohmann::json::parse(px4_settings);
+    for (const char* pilot : {"px4-settings", "ardupilot-settings"})
+      config["controller"][pilot] = nlohmann::json::parse(pilot_settings);
     config["sensors"] = nlohmann::json::parse(sensors);
     config["links"][0]["inertial"] = nlohmann::json::parse(
         R"({"mass": 1, "inertia": {"type": "geometry",

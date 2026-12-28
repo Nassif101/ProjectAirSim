@@ -27,6 +27,7 @@ add_executable(
     gtest_navigation_filter.cpp
     gtest_fly_on_sensors.cpp
     gtest_jsbsim_api.cpp
+    gtest_arducopter_api.cpp
     gtest_mavlink_connection.cpp
     gtest_matlab_controller.cpp
     gtest_mavlink_actuator_output_map.cpp
