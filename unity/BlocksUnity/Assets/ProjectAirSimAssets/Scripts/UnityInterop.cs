@@ -285,45 +285,6 @@ namespace UnityProjectAirSim
         }
     }
 
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct InteropLidarMessage
-    {
-        public Int64 time_stamp;
-        public int num_points;
-        public float[] point_cloud;
-        public int[] segmentation_cloud;
-        public float[] intensity_cloud;
-
-        public int[] laser_index_cloud;
-        public InteropPose pose;
-
-        public InteropLidarMessage(Int64 time_stamp, int num_points,
-                                   float[] point_cloud,
-                                   int[] segmentation_cloud,
-                                   float[] intensity_cloud, int[] laser_index_cloud, InteropPose pose)
-        {
-            this.time_stamp = time_stamp;
-            this.num_points = num_points;
-            this.point_cloud = point_cloud;
-            this.segmentation_cloud = segmentation_cloud;
-            this.intensity_cloud = intensity_cloud;
-            this.laser_index_cloud = laser_index_cloud;
-            this.pose = pose;
-        }
-
-        public void Reset()
-        {
-            time_stamp = 0;
-            num_points = 0;
-            point_cloud = new float[] { };
-            segmentation_cloud = new int[] { };
-            intensity_cloud = new float[] { };
-            laser_index_cloud = new int[] { };
-            pose = new InteropPose();
-        }
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     public struct TileKey
     {

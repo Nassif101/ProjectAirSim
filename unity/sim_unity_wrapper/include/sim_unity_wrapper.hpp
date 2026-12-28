@@ -150,6 +150,10 @@ extern "C" EXPORT int AddObstacleHeights(const char* name,
 extern "C" EXPORT bool MoveObstacle(
     int number, const UnityInterop::InteropVector3* columns);
 
+// Says how much of the light of a laser comes back from an obstacle, from 0
+// to 1. Lasers do not see one with 0. Before that it is 0.5.
+extern "C" EXPORT void SetObstacleReflectivity(int number, float reflectivity);
+
 extern "C" EXPORT void RemoveObstacle(int number);
 
 // Gives a robot the shape of the solid around these points, seen from its
@@ -183,10 +187,6 @@ extern "C" EXPORT bool IsCameraCaptureQueueFull(int actor_index,
 
 extern "C" EXPORT int64_t GetSimTimeNanos();
 
-extern "C" EXPORT void PublishLidarData(
-    int actor_index, int sensor_index,
-    UnityInterop::InteropLidarMessage interop_lidar_message);
-
 extern "C" EXPORT void EcefToNed(const double x, const double y, const double z,
                                  double* north, double* east, double* down);
 
@@ -212,8 +212,6 @@ extern "C" EXPORT void CameraMarkSettingsUpdateAsCompleted(int actor_index,
 // Horizontal, in degrees
 extern "C" EXPORT float CameraGetFieldOfView(int actor_index, int sensor_index,
                                              int image_type);
-
-extern "C" EXPORT bool LidarHasSubscribers(int actor_index, int sensor_index);
 
 extern "C" EXPORT bool CameraIsPoseUpdatePending(int actor_index, int sensor_index);
 

@@ -88,12 +88,11 @@ namespace UnityProjectAirSim.World
         }
 
         /// <summary>To be called when everything is there that does not move.</summary>
-        public static void Draw(Light[] lamps)
+        public static void Draw(Light[] lamps, Renderer[] things)
         {
             if (Rooms.Count == 0 || !HasGraphics) return;
             if (_blur == null)
                 _blur = new Material(Resources.Load<Shader>("Shaders/RoomReflections"));
-            Physics.SyncTransforms();
             var places = new Vector4[MostRooms];
             var lowest = new Vector4[MostRooms];
             var highest = new Vector4[MostRooms];
@@ -102,7 +101,7 @@ namespace UnityProjectAirSim.World
             _pictures = MakePicture(TextureDimension.CubeArray, Rooms.Count);
             for (int i = 0; i < Rooms.Count; ++i)
             {
-                var place = FindPlace(Rooms[i]);
+                var place = FindPlace(Rooms[i], things);
                 // The other rooms are hidden behind walls, and all lamps together would take
                 // gigabytes
                 camera.farClipPlane = Vector3.Max(Rooms[i].max - place,
@@ -128,10 +127,11 @@ namespace UnityProjectAirSim.World
         }
 
         // In the middle, or below the ceiling if something stands there
-        private static Vector3 FindPlace(Bounds room)
+        private static Vector3 FindPlace(Bounds room, Renderer[] things)
         {
             var place = room.center;
-            if (Physics.CheckSphere(place, Needed)) place.y = room.max.y - 2 * Needed;
+            if (things.Any(thing => thing.bounds.SqrDistance(place) < Needed * Needed))
+                place.y = room.max.y - 2 * Needed;
             return place;
         }
 

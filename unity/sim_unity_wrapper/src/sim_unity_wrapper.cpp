@@ -44,6 +44,7 @@ bool LoadServer(int topics_port, int services_port) {
 
   simserver = new projectairsim::SimServer(LoggingCallback,
                                            projectairsim::LogLevel::kVerbose);
+  simserver->LetSensorsLookAround(true);
 
   std::cout << "Loading simulator with topics_port=" << topics_port
             << ", services_port=" << services_port << "..." << std::endl;
@@ -513,6 +514,11 @@ int AddObstacleHeights(const char* name, UnityInterop::InteropVector3 origin,
   return obstacles->AddHeightField(name, std::move(field));
 }
 
+void SetObstacleReflectivity(int number, float reflectivity) {
+  if (auto* obstacles = GetObstacles())
+    obstacles->SetReflectivity(number, reflectivity);
+}
+
 void RemoveObstacle(int number) {
   if (auto* obstacles = GetObstacles()) obstacles->Remove(number);
 }
@@ -629,24 +635,6 @@ int64_t GetSimTimeNanos() {
   return projectairsim::SimClock::Get()->NowSimNanos();
 }
 
-void PublishLidarData(int actor_index, int sensor_index,
-                      UnityInterop::InteropLidarMessage interop_lidar_message) {
-  if (simserver == nullptr) {
-    // TODO Log warning
-    return;
-  }
-
-  projectairsim::Lidar lidar;
-  if (GetSensorByIndex<projectairsim::Lidar>(actor_index, sensor_index,
-                                             lidar)) {
-    projectairsim::LidarMessage lidar_msg =
-        UnityInterop::ToSimLidarMessage(interop_lidar_message);
-    lidar.PublishLidarMsg(lidar_msg);
-  } else {
-    // TODO: log warning
-  }
-}
-
 void EcefToNed(const double x, const double y, const double z, double* north,
                double* east, double* down) {
   if (simserver == nullptr) {
@@ -748,13 +736,6 @@ float CameraGetFieldOfView(int actor_index, int sensor_index, int image_type) {
   projectairsim::Camera camera;
   if (!GetCameraByIndex(actor_index, sensor_index, camera)) return 0;
   return camera.GetCameraSettings().capture_settings.at(image_type).fov_degrees;
-}
-
-bool LidarHasSubscribers(int actor_index, int sensor_index) {
-  projectairsim::Lidar lidar;
-  return GetSensorByIndex<projectairsim::Lidar>(actor_index, sensor_index,
-                                                lidar) &&
-         lidar.HasSubscribers();
 }
 
 bool CameraIsPoseUpdatePending(int actor_index, int sensor_index) {

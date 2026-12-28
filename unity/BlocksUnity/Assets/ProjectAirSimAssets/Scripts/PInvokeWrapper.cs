@@ -119,6 +119,9 @@ namespace UnityProjectAirSim
         public static extern bool MoveObstacle(Int32 number, InteropVector3[] columns);
 
         [DllImport(DLL_NAME)]
+        public static extern void SetObstacleReflectivity(Int32 number, float reflectivity);
+
+        [DllImport(DLL_NAME)]
         public static extern void RemoveObstacle(Int32 number);
 
         [DllImport(DLL_NAME)]
@@ -164,10 +167,6 @@ namespace UnityProjectAirSim
         public static extern Int64 GetSimTimeNanos();
 
         [DllImport(DLL_NAME)]
-        public static extern void PublishLidarData(Int32 actorIndex, Int32 sensorIndex,
-                                                   InteropLidarMessage lidarMessage);
-
-        [DllImport(DLL_NAME)]
         public static extern IntPtr GetTileKeysToRender(out int size);
 
         [DllImport(DLL_NAME)]
@@ -199,10 +198,6 @@ namespace UnityProjectAirSim
         // Horizontal, in degrees
         [DllImport(DLL_NAME)]
         public static extern float CameraGetFieldOfView(Int32 actorIndex, Int32 sensorIndex, Int32 imageType);
-
-        [DllImport(DLL_NAME)]
-        [return: MarshalAs(UnmanagedType.U1)]
-        public static extern bool LidarHasSubscribers(Int32 actorIndex, Int32 sensorIndex);
 
         [DllImport(DLL_NAME)]
         [return: MarshalAs(UnmanagedType.U1)]

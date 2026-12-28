@@ -59,24 +59,13 @@ namespace UnityProjectAirSim.Sensors
                     sensor = cameraComp;
                     return true;
 
-                case "lidar":
-                    var lidarObject = UnityUtils.CreateAsChildObject<UnityLidar>(
-                        sensorConfig.Id, robotGameObj);
-
-                    var lidarComp =
-                        lidarObject.GetComponent<UnityLidar>();
-
-                    var lidarConfig = JsonConvert.DeserializeObject<LidarConfig>(
-                        sensorConfig.JsonString);
-
-                    UnityUtils.InitializePose(lidarObject, lidarConfig.Origin);
-                    lidarComp.Initialize(robotIndex, lidarConfig);
-
-                    sensor = lidarComp;
-                    return true;
-
                 default:
-                    Console.WriteLine($"Sensor {sensorConfig.Type} not supported");
+                    // The simulator makes all others itself, except for these two
+                    if (sensorConfig.Type == "radar" || sensorConfig.Type == "distance-sensor")
+                    {
+                        Debug.LogWarning($"{id} sends nothing: there is no " +
+                                         $"{sensorConfig.Type} in Unity yet.");
+                    }
                     return false;
             }
         }

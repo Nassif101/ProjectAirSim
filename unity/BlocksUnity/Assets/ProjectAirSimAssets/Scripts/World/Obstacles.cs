@@ -120,6 +120,7 @@ namespace UnityProjectAirSim.World
             Order.Clear();
             Meshes.Clear();
             ConvexPoints.Clear();
+            Reflectivity.Forget();
         }
 
         /// <summary>
@@ -196,6 +197,7 @@ namespace UnityProjectAirSim.World
                     Add(collider);
             }
             ConvexPoints.Clear();
+            Reflectivity.Forget();
         }
 
         private static void Add(Collider collider)
@@ -244,6 +246,15 @@ namespace UnityProjectAirSim.World
             entry.IsSent = true;
             entry.Shape = GetShape(entry.Collider);
             entry.Number = Send(entry);
+            if (!(entry.Collider is TerrainCollider))
+                SetReflectivity(entry.Number, entry.Object);
+        }
+
+        // For lasers. The materials of a terrain are not known, so it keeps the usual one.
+        private static void SetReflectivity(int number, GameObject seen)
+        {
+            if (number >= 0)
+                PInvokeWrapper.SetObstacleReflectivity(number, Reflectivity.Of(seen));
         }
 
         // Something can also be hung on a robot or dropped by it. The core moves the actors.
@@ -529,6 +540,7 @@ namespace UnityProjectAirSim.World
                                                  turn * turnBack * part.rotation);
                     place.localScale = Vector3.Scale(scale, part.lossyScale);
                     numbers.Add(SendSimple(place, collider, Vector3.zero));
+                    SetReflectivity(numbers.Last(), kinds[tree.prototypeIndex]);
                 }
             }
             Object.Destroy(place.gameObject);

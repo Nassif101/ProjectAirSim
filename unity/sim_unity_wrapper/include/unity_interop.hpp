@@ -8,10 +8,8 @@
 
 #include "core_sim/math_utils.hpp"
 #include "core_sim/message/image_message.hpp"
-#include "core_sim/message/lidar_message.hpp"
 #include "core_sim/physics_common_types.hpp"
 #include "core_sim/sensors/camera.hpp"
-#include "core_sim/sensors/lidar.hpp"
 
 namespace projectairsim = microsoft::projectairsim;
 
@@ -228,47 +226,6 @@ static projectairsim::ImageMessage ToSimImageMessage(
       interop_image_message.rot.w, interop_image_message.rot.x,
       interop_image_message.rot.y, interop_image_message.rot.z);
   // TODO: add annotation
-}
-
-struct InteropLidarMessage {
-  int64_t time_stamp = 0;
-  int num_points = 0;
-  float* point_cloud;
-  int* segmentation_cloud;
-  float* intensity_cloud;
-  int* laser_index_cloud;
-  InteropPose pose;
-};
-
-static projectairsim::LidarMessage ToSimLidarMessage(
-    const InteropLidarMessage& interop_lidar_message) {
-  int num_points = interop_lidar_message.num_points;
-
-  std::vector<float> point_cloud(num_points * 3);
-  for (int i = 0; i < num_points * 3; i++) {
-    point_cloud[i] = interop_lidar_message.point_cloud[i];
-  }
-
-  std::vector<int> segmentation_cloud(num_points);
-  for (int i = 0; i < num_points; i++) {
-    segmentation_cloud[i] = interop_lidar_message.segmentation_cloud[i];
-  }
-
-  std::vector<float> intensity_cloud(num_points);
-  for (int i = 0; i < num_points; i++) {
-    intensity_cloud[i] = interop_lidar_message.intensity_cloud[i];
-  }
-
-  std::vector<int> laser_index_cloud(num_points);
-  for (int i = 0; i < num_points; i++) {
-    laser_index_cloud[i] = interop_lidar_message.laser_index_cloud[i];
-  }
-
-  // TODO unity support for az/el/range output format
-  return projectairsim::LidarMessage(
-      interop_lidar_message.time_stamp, std::move(point_cloud), std::vector<float>(),
-      std::move(segmentation_cloud), std::move(intensity_cloud),
-      std::move(laser_index_cloud), ToSimPose(interop_lidar_message.pose));
 }
 
 }  // namespace UnityInterop

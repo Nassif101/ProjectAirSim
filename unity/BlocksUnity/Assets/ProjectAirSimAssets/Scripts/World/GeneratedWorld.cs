@@ -17,8 +17,8 @@ namespace UnityProjectAirSim.World
 {
     /// <summary>
     /// Shows a world that the simulator has made itself, in place of what the loaded Unity
-    /// scenes have. Vehicles hit what the simulator knows about this world, so its colliders
-    /// are only for lasers.
+    /// scenes have. Vehicles and lasers hit what the simulator knows about this world, so it
+    /// has no colliders, unless there is a robot with wheels.
     /// </summary>
     public static class GeneratedWorld
     {
@@ -34,6 +34,8 @@ namespace UnityProjectAirSim.World
         private static readonly List<Object> Made = new List<Object>();
         private static readonly Dictionary<string, Material> Materials =
             new Dictionary<string, Material>();
+        private static readonly List<(GameObject Thing, Mesh Shape)> Solid =
+            new List<(GameObject, Mesh)>();
 
         /// <summary>Whether something belongs to the world that is shown.</summary>
         public static bool Has(Component part) =>
@@ -59,8 +61,26 @@ namespace UnityProjectAirSim.World
             foreach (var lamp in world.Lamps) IndoorLight.AddLamp(lamp, _world.transform);
             if (world.Lamps.Length > 0 && Materials.TryGetValue("lamp", out var surface))
                 IndoorLight.SetBrightness(surface, world.Lamps[0]);
-            RoomReflections.Draw(_world.GetComponentsInChildren<Light>());
+            RoomReflections.Draw(_world.GetComponentsInChildren<Light>(),
+                                 _world.GetComponentsInChildren<Renderer>());
             AddMovers(world);
+            // The numbers of large worlds take 100 MB, and only the graphics card needs them now
+            GC.Collect();
+        }
+
+        /// <summary>
+        /// Lets Unity find out what touches this world. Only robots with wheels need that.
+        /// </summary>
+        public static void AddColliders()
+        {
+            foreach (var (thing, shape) in Solid)
+                thing.AddComponent<MeshCollider>().sharedMesh = shape;
+            if (Solid.Count > 0)
+            {
+                var ground = _world.GetComponentInChildren<Terrain>();
+                ground.gameObject.AddComponent<TerrainCollider>().terrainData = ground.terrainData;
+            }
+            Solid.Clear();
         }
 
         public static void Unload()
@@ -74,6 +94,7 @@ namespace UnityProjectAirSim.World
             Made.ForEach(Object.Destroy);
             Made.Clear();
             Materials.Clear();
+            Solid.Clear();
             IndoorLight.TurnOff();
             RoomReflections.TurnOff();
             foreach (var hidden in Hidden.Where(hidden => hidden != null)) hidden.SetActive(true);
@@ -107,9 +128,6 @@ namespace UnityProjectAirSim.World
             RoomReflections.SetRooms(
                 world.Things.Where(thing => thing.Name.StartsWith("Ceiling"))
                     .Select(thing => GetRoom(thing, models[thing.Model][0].Mesh)));
-            var shapes = models.Select(
-                looks => Leaves.MakeShape(looks[0].Mesh, looks[0].Materials)).ToArray();
-            Made.AddRange(shapes.Select(shape => shape.Mesh));
             for (int number = 0; number < world.Things.Length; ++number)
             {
                 var thing = world.Things[number];
@@ -119,7 +137,7 @@ namespace UnityProjectAirSim.World
                 shown.transform.rotation = UnityTransform.NEDToUnityEUN(new InteropQuaternion(
                     thing.Turn[0], thing.Turn[1], thing.Turn[2], thing.Turn[3]));
                 shown.transform.localScale = thing.Size * Vector3.one;
-                Leaves.AddCollider(shown, shapes[thing.Model]);
+                Solid.Add((shown, models[thing.Model][0].Mesh));
                 var place = shown.transform.localToWorldMatrix;
                 var looks = models[thing.Model].Select((look, i) =>
                     (AddLight(look.Mesh, number, i, place), look.Materials)).ToArray();
@@ -196,7 +214,7 @@ namespace UnityProjectAirSim.World
             var shown = new GameObject(name);
             shown.transform.SetParent(parent, false);
             AddLook(shown, look);
-            shown.AddComponent<MeshCollider>().sharedMesh = look.Mesh;
+            Solid.Add((shown, look.Mesh));
             return shown.transform;
         }
 
@@ -296,8 +314,8 @@ namespace UnityProjectAirSim.World
             data.SetAlphamaps(0, 0, GetShares(source.shares, count, ground.Materials.Length));
             Made.AddRange(data.alphamapTextures);  // or they would stay in memory
 
-            var terrain = Terrain.CreateTerrainGameObject(data).GetComponent<Terrain>();
-            terrain.name = "Ground";
+            var terrain = new GameObject("Ground").AddComponent<Terrain>();
+            terrain.terrainData = data;
             terrain.transform.SetParent(_world.transform);
             terrain.transform.position = new Vector3(ground.Place[1], -lowest, ground.Place[0]);
             terrain.materialTemplate = Resources.Load<Material>("World/Terrain");
@@ -355,7 +373,7 @@ namespace UnityProjectAirSim.World
             plain.transform.SetParent(_world.transform);
             plain.transform.position = new Vector3(0, height - below, 0);
             AddLook(plain, (mesh, new[] { GetMaterial(material) }));
-            plain.AddComponent<MeshCollider>().sharedMesh = mesh;
+            Solid.Add((plain, mesh));
         }
 
         private static void TurnOffSun()

@@ -210,6 +210,7 @@ namespace UnityProjectAirSim.Robot
             {
                 link.ReportCollisions();
                 _reportsCollisions = true;
+                GeneratedWorld.AddColliders();
             }
         }
 
