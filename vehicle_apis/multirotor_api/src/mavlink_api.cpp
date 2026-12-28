@@ -60,6 +60,9 @@ void MavLinkApi::LoadSettings(const Robot& robot) {
       "serial-port", connection_info_.serial_port);
   connection_info_.baud_rate = mavlink_api_settings_json.value(
       "serial-baud-rate", connection_info_.baud_rate);
+  if (connection_info_.use_serial && connection_info_.baud_rate <= 0) {
+    throw Error("MavLinkApi: 'serial-baud-rate' must be more than 0.");
+  }
 
   // sitl-tcp
   connection_info_.lock_step =
@@ -1186,6 +1189,12 @@ void MavLinkApi::Disconnect() {
   }
 }
 
+bool MavLinkApi::WaitToTryAgain() const {
+  for (int i = 0; i < 50 && !stopping_; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  return !stopping_;
+}
+
 void MavLinkApi::ConnectThread() {
   GetLogger().LogTrace(GetControllerName(), "ConnectThread is running");
   while (true) {
@@ -1702,6 +1711,7 @@ void MavLinkApi::CreateMavSerialConnection(const std::string& port_name,
   bool reported = false;
   std::string port_name_auto = port_name;
   while (port_name_auto == "" || port_name_auto == "*") {
+    if (stopping_) return;
     port_name_auto = FindPX4();
     if (port_name_auto == "") {
       if (!reported) {
@@ -1711,21 +1721,8 @@ void MavLinkApi::CreateMavSerialConnection(const std::string& port_name,
             "ports.");
         AddStatusMessage("You can specify USB port in settings.json.");
       }
-      std::this_thread::sleep_for(std::chrono::seconds(1));
+      WaitToTryAgain();
     }
-  }
-
-  if (port_name_auto == "") {
-    AddStatusMessage(
-        "USB port for PX4 flight controller is empty. Please set it in "
-        "settings.json.");
-    return;
-  }
-
-  if (baud_rate == 0) {
-    AddStatusMessage(
-        "Baud rate specified in settings.json is 0 which is invalid");
-    return;
   }
 
   AddStatusMessage(GetLogger().FormatMessage(
@@ -1733,7 +1730,7 @@ void MavLinkApi::CreateMavSerialConnection(const std::string& port_name,
       port_name_auto.c_str(), baud_rate));
   reported = false;
 
-  while (connecting_) {
+  while (!stopping_) {
     try {
       connection_ = mavlinkcom::MavLinkConnection::connectSerial(
           "hil", port_name_auto, baud_rate);
@@ -1781,7 +1778,7 @@ void MavLinkApi::CreateMavSerialConnection(const std::string& port_name,
         AddStatusMessage(e.what());
         AddStatusMessage("Please check your USB port in settings.json.");
       }
-      std::this_thread::sleep_for(std::chrono::seconds(1));
+      WaitToTryAgain();
     } catch (...) {
       if (!reported) {
         reported = true;
@@ -1789,7 +1786,7 @@ void MavLinkApi::CreateMavSerialConnection(const std::string& port_name,
             "Unknown exception while connecting to mavlink vehicle.");
         AddStatusMessage("Please check your USB port in settings.json.");
       }
-      std::this_thread::sleep_for(std::chrono::seconds(1));
+      WaitToTryAgain();
     }
   }
 }

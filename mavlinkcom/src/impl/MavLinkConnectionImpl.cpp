@@ -165,10 +165,9 @@ void MavLinkConnectionImpl::stopLoggingReceiveMessage() {
 
 void MavLinkConnectionImpl::close() {
   closed = true;
-  if (port != nullptr) {
-    port->close();
-    port = nullptr;
-  }
+  // This also ends the reading and sending that goes on at this moment. So the
+  // port must still be there until all of them have ended.
+  if (port != nullptr) port->close();
 
   if (read_thread.joinable()) {
     read_thread.join();
@@ -177,6 +176,8 @@ void MavLinkConnectionImpl::close() {
     msg_available_.post();
     publish_thread_.join();
   }
+  std::lock_guard<std::mutex> guard(buffer_mutex);
+  port = nullptr;
   sendLog_ = nullptr;
 }
 
@@ -208,10 +209,6 @@ void MavLinkConnectionImpl::sendMessage(const MavLinkMessage& m) {
     ::memcpy(&msg, &m, sizeof(MavLinkMessage));
     prepareForSending(msg);
 
-    if (sendLog_ != nullptr) {
-      sendLog_->write(msg);
-    }
-
     mavlink_message_t message;
     message.compid = msg.compid;
     message.sysid = msg.sysid;
@@ -226,16 +223,20 @@ void MavLinkConnectionImpl::sendMessage(const MavLinkMessage& m) {
     ::memcpy(message.payload64, msg.payload64, PayloadSize * sizeof(uint64_t));
 
     std::lock_guard<std::mutex> guard(buffer_mutex);
+    if (closed) return;
+    if (sendLog_ != nullptr) sendLog_->write(msg);
     unsigned len = mavlink_msg_to_send_buffer(message_buf, &message);
 
     try {
       port->write(message_buf, len);
     } catch (std::exception& e) {
+      if (closed) return;
       throw std::runtime_error(
           Utils::stringf("MavLinkConnectionImpl: Error sending message on "
                          "connection '%s', details: %s",
                          name.c_str(), e.what()));
     } catch (...) {
+      if (closed) return;
       throw std::runtime_error(Utils::stringf(
           "MavLinkConnectionImpl: Unknown exception while sending message on "
           "connection '%s'.",

@@ -1,6 +1,7 @@
 // Copyright (C) 2026 IAMAI CONSULTING CORP
 // MIT License. All rights reserved.
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <future>
@@ -76,6 +77,28 @@ TEST(MavLinkConnection, AnswersWhoeverSpokeFirst) {
 
   px4->close();
   us->close();
+}
+
+TEST(MavLinkConnection, CanBeClosedWhileOthersSend) {
+  const auto listener =
+      MavLinkConnection::connectLocalUdp("listener", "127.0.0.1", 14593);
+  for (int i = 0; i < 200; ++i) {
+    const auto sender = MavLinkConnection::connectRemoteUdp(
+        "sender", "127.0.0.1", "127.0.0.1", 14593);
+    std::atomic<int> sent{0};
+    std::atomic<bool> is_over{false};
+    auto sending = std::async(std::launch::async, [&] {
+      while (!is_over) {
+        sender->sendMessage(mavlinkcom::MavLinkHeartbeat());
+        ++sent;
+      }
+    });
+    while (sent < 5) std::this_thread::yield();
+    sender->close();
+    is_over = true;
+    EXPECT_NO_THROW(sending.get());
+  }
+  listener->close();
 }
 
 // Connects to the simulator as PX4 does: over TCP for the sensors and over UDP
@@ -246,6 +269,44 @@ TEST(MavLinkApi, ServesTheNextPx4AfterOneThatEndedSoon) {
       "tcp-port": 14598, "control-port-local": 14597, "gimbal-port": 14595,
       "parameters": {"MNT_MODE_IN": 4}})");
   other->close();
+}
+
+constexpr const char* kImu = R"([{"id": "IMU", "type": "imu", "enabled": true,
+                                  "parent-link": "body"}])";
+
+// The flight controller may not be plugged in, whether its port has a name or
+// has to be found
+TEST(MavLinkApi, EndsAlthoughItNeverFindsItsSerialPort) {
+  projectairsim::SimClock::Get(std::make_shared<ManualClock>());
+  for (const char* port : {"/dev/not-there", "*"}) {
+    SCOPED_TRACE(port);
+    const auto settings =
+        std::string(R"({"use-serial": true, "serial-port": ")") + port + "\"}";
+    auto robot = projectairsim::Scene::MakePathTestRobot(
+        "{}", "quadrotor-x", 0.055f, 1, 0, 0, kImu, settings.c_str());
+    RobotFrames frames(robot);
+    robot.BeginUpdate();
+    projectairsim::MavLinkApi api(robot, &frames);
+    api.BeginUpdate();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const auto start = std::chrono::steady_clock::now();
+    api.EndUpdate();
+    EXPECT_LT(std::chrono::steady_clock::now() - start,
+              std::chrono::milliseconds(500));
+    robot.EndUpdate();
+  }
+}
+
+TEST(MavLinkApi, NeedsABaudRateForASerialPort) {
+  const auto load = [](const char* settings) {
+    auto robot = projectairsim::Scene::MakePathTestRobot(
+        "{}", "quadrotor-x", 0.055f, 1, 0, 0, kImu, settings);
+    RobotFrames frames(robot);
+    projectairsim::MavLinkApi api(robot, &frames);
+  };
+  EXPECT_THROW(load(R"({"use-serial": true, "serial-baud-rate": 0})"),
+               projectairsim::Error);
+  EXPECT_NO_THROW(load(R"({"use-serial": false, "serial-baud-rate": 0})"));
 }
 
 // A heading of 0 means north and 90 degrees means east.

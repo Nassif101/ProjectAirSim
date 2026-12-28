@@ -259,6 +259,8 @@ class MavLinkApi : public VTOLFWApiBase {
   void CloseAllConnections();
   void Connect();
   void ConnectThread();
+  // Returns false as soon as nobody wants to be connected any more
+  bool WaitToTryAgain() const;
   bool HasLostConnection();  // while the rest is still being connected
   void Disconnect();
   void ResetState();

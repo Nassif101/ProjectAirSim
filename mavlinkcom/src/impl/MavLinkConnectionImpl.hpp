@@ -6,6 +6,7 @@
 #ifndef MavLinkCom_MavLinkConnectionImpl_hpp
 #define MavLinkCom_MavLinkConnectionImpl_hpp
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <queue>
@@ -109,7 +110,7 @@ class MavLinkConnectionImpl {
   uint8_t message_buf[300];  // must be bigger than sizeof(mavlink_message_t),
                              // which is currently 292.
   std::mutex buffer_mutex;
-  bool closed;
+  std::atomic<bool> closed;
   std::thread publish_thread_;
   std::queue<MavLinkMessage> msg_queue_;
   std::mutex msg_queue_mutex_;
