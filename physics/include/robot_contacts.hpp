@@ -58,6 +58,15 @@ class RobotContacts {
   // Another robot pushes this one there in this step
   void AddTouch(const CollisionStepper::Touch& touch);
 
+  // How the robot goes on after all of these pushes, as seen in the world. If
+  // it is squeezed, there is no room for it and the others, so nothing else can
+  // move it.
+  struct Motion {
+    Eigen::Vector3d speed, spin;
+    bool is_squeezed;
+  };
+  void SetEnd(const Motion& end) { end_ = end; }
+
   // Has something that moves pushed the robot since its last step or in it?
   bool IsPushed() const;
 
@@ -78,6 +87,7 @@ class RobotContacts {
   void Forget() {
     stepper_.Forget();
     plan_.reset();
+    end_.reset();
     others_.clear();
     was_moved_ = true;
   }
@@ -87,9 +97,12 @@ class RobotContacts {
   void Report(const Vector3& position, Robot* robot);
 
  private:
+  bool IsPushedByMovers() const;  // other than robots
+
   const Obstacles* obstacles_ = nullptr;
   CollisionStepper stepper_;
   std::optional<Kinematics> plan_;
+  std::optional<Motion> end_;
   std::vector<CollisionStepper::Touch> others_;  // robots that push it
   std::map<int, TimeNano> touched_;  // which obstacles, and when the last time
   bool was_moved_ = false;           // by somebody else since the last report

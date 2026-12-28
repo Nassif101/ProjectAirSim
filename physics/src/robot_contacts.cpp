@@ -111,18 +111,22 @@ void RobotContacts::AddTouch(const CollisionStepper::Touch& touch) {
 }
 
 bool RobotContacts::IsPushed() const {
+  return !others_.empty() || IsPushedByMovers();
+}
+
+bool RobotContacts::IsPushedByMovers() const {
   const auto& touches = stepper_.GetTouches();
-  return !others_.empty() ||
-         std::any_of(touches.begin(), touches.end(), [&](const auto& touch) {
-           return !touch.push.isZero(0.0) &&
-                  obstacles_->IsMoving(touch.obstacle);
-         });
+  return std::any_of(touches.begin(), touches.end(), [&](const auto& touch) {
+    return !touch.push.isZero(0.0) && obstacles_->IsMoving(touch.obstacle);
+  });
 }
 
 bool RobotContacts::Step(const BasePhysicsBody& body, const Kinematics& cur,
                          TimeSec dt_sec, Kinematics* next) {
   plan_.reset();
-  if (others_.empty())
+  const std::optional<Motion> end = std::exchange(end_, std::nullopt);
+  const bool is_squeezed = end && end->is_squeezed;
+  if (others_.empty() && !is_squeezed)
     return stepper_.Step(*obstacles_, body, cur, dt_sec, next);
 
   // Other robots push it. As after every contact, it goes on with the speed
@@ -154,7 +158,37 @@ bool RobotContacts::Step(const BasePhysicsBody& body, const Kinematics& cur,
                           next);
   };
   set_accels();
+  const std::vector<Contact>& supports = GetSupports();
+  const bool has_met_movers = std::any_of(
+      supports.begin(), supports.end(),
+      [](const Contact& support) { return !support.velocity.isZero(0.0); });
   if (stepper_.Step(*obstacles_, body, cur, dt_sec, next)) set_accels();
+  if (!end) return true;
+
+  // The others have already counted on what holds the robot. Obstacles may hold
+  // it a bit differently here, but it must not win energy by that. Only
+  // somebody who comes just now gives it some that the others do not know of
+  // yet.
+  if (!is_squeezed && !has_met_movers && IsPushedByMovers()) return true;
+  const Vector3 spin_at_end =
+      cur.pose.orientation.conjugate() * end->spin.cast<float>();
+  const auto get_energy = [&](const Vector3& speed, const Vector3& spin) {
+    return body.GetMass() * speed.squaredNorm() +
+           spin.dot(body.GetInertia() * spin);
+  };
+  const float most = get_energy(end->speed.cast<float>(), spin_at_end);
+  const float now = get_energy(next->twist.linear, next->twist.angular);
+  if (is_squeezed) {
+    next->twist.linear = end->speed.cast<float>();
+    next->twist.angular = spin_at_end;
+  } else if (now > 1.001f * most + body.GetMass() * kStill * kStill) {
+    next->twist.linear *= std::sqrt(most / now);
+    next->twist.angular *= std::sqrt(most / now);
+  } else {
+    return true;
+  }
+  next->pose = MovePose(cur.pose, next->twist, dt_sec);
+  set_accels();
   return true;
 }
 

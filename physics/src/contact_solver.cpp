@@ -442,8 +442,12 @@ Motion Bounce(const Motion& start, const Motion& free, const Motion& way,
 
 Vector GetOwnTurn(const Matrix3& inertia, const Matrix3& inertia_inv,
                   const Vector& spin, double dt_sec) {
-  // In parts in which it turns only a little
-  const int parts = 1 + static_cast<int>(4.0 * spin.norm() * dt_sec);
+  // In parts in which it turns only a little. This is no longer possible if
+  // something spins as fast as nothing real does, or is not even a number.
+  constexpr double kMostAngle = 250.0;  // rad
+  const double angle = spin.norm() * dt_sec;
+  if (!(angle < kMostAngle)) return Vector::Zero();
+  const int parts = 1 + static_cast<int>(4.0 * angle);
   Vector now = spin;
   for (int part = 0; part < parts; ++part) {
     // The mean of the spins before and after that keeps the energy

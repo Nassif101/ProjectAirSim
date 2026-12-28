@@ -8,6 +8,7 @@
 #include <cmath>
 #include <memory>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -60,13 +61,41 @@ class RobotsThatMeet : public ::testing::Test {
         std::make_shared<projectairsim::SteppableClock>());
   }
 
+  // The same robot as large as this, with the same mass
+  static void Resize(double size, nlohmann::json* robot) {
+    const auto resize = [size](nlohmann::json& text) {
+      std::istringstream numbers(text.get<std::string>());
+      std::string smaller;
+      for (double number; numbers >> number;)
+        smaller += std::to_string(size * number) + " ";
+      text = smaller;
+    };
+    for (const char* parts : {"links", "actuators"}) {
+      for (auto& part : (*robot)[parts]) {
+        if (part.contains("/origin/xyz"_json_pointer))
+          resize(part["origin"]["xyz"]);
+        if (part.contains("rotor-settings")) {
+          auto& width = part["rotor-settings"]["propeller-diameter"];
+          width = size * width.get<double>();
+        }
+        if (!part.contains("inertial")) continue;
+        if (part["inertial"].contains("/origin/xyz"_json_pointer))
+          resize(part["inertial"]["origin"]["xyz"]);
+        for (auto& value : part["inertial"]["inertia"])
+          if (value.is_number()) value = size * size * value.get<double>();
+      }
+    }
+  }
+
   // Robots with these masses and the names Drone1, Drone2, ... The one with the
   // number `rover` has a wheel, and the one with the number `landed` is held
   // where it starts.
   void Load(const std::vector<double>& masses, int rover = -1, int landed = -1,
-            const nlohmann::json& actors = nlohmann::json::array()) {
+            const nlohmann::json& actors = nlohmann::json::array(),
+            double size = 1.0) {
     auto config = nlohmann::json::parse(physics_test_config);
     config["environment-actors"] = actors;
+    if (size != 1.0) Resize(size, &config["actors"][0]["robot-config"]);
     const auto drone = config["actors"][0];
     config["actors"].clear();
     for (size_t i = 0; i < masses.size(); ++i) {
@@ -479,6 +508,123 @@ TEST_F(RobotsThatMeet, WinNoEnergyAtAWall) {
   }
 }
 
+// Racing drones that hit each other turn a lot in every step
+TEST_F(RobotsThatMeet, WinNoEnergyIfTheyAreSmallAndFast) {
+  constexpr double kSize = 0.3;
+  Load({0.5, 0.5}, -1, -1, nlohmann::json::array(), kSize);
+  SetBodies(kSize * Vector3d(0.3, 0.2, 0.1));
+  for (int i : {0, 1}) GetEnvironment(i).env_info.gravity.setZero();
+  double reach = 0.0;
+  for (const Vector3d& point : shapes_[0].points)
+    reach = std::max(reach, point.norm());
+  EXPECT_LT(reach, 0.15);
+
+  std::mt19937 random(1);
+  std::uniform_real_distribution<double> any(-1.0, 1.0);
+  const auto get_any = [&]() {
+    const double x = any(random), y = any(random), z = any(random);
+    return Vector3d(x, y, z);
+  };
+  const auto get_energy = [&]() {
+    return Energy(0, {0, 0, 0}) + Energy(1, {0, 0, 0});
+  };
+  int met = 0;
+  for (int scene = 0; scene < 300; ++scene) {
+    const double speed = 45.0 + 15.0 * any(random);  // m/s
+    SCOPED_TRACE(testing::Message() << "scene " << scene << ", " << speed);
+    const Vector3d way = get_any().normalized();
+    for (int i : {0, 1}) {
+      const Vector3d place = Vector3d(0, 0, -100) + i * way;
+      const Vector3d axis = get_any().normalized();
+      const Quaterniond attitude(AngleAxisd(3.0 * any(random), axis));
+      Put(i, place, (0.5 - i) * speed * way, 20.0 * get_any(), attitude);
+      robots_[i]->DrainStepEvents();
+    }
+    double energy = get_energy();
+    for (int step = 0; step < 100; ++step) {
+      Fly(kStep);
+      ASSERT_LT(get_energy(), 1.02 * energy) << step;
+      energy = std::min(energy, get_energy());
+    }
+    EXPECT_GT(Room(0, 1), 0.0) << "They do not stay in each other";
+    met += robots_[0]->DrainStepEvents().empty() ? 0 : 1;
+  }
+  EXPECT_GT(met, 250);
+}
+
+// The ground holds the light one while the heavy one comes down on it. In these
+// scenes there is no push that keeps all of them out of each other.
+TEST_F(RobotsThatMeet, WinNoEnergyUnderAHeavyOne) {
+  Load({1, 10});
+  AddBox("Floor", {-90, -90, 0}, {90, 90, 1});
+  SetBodies({0.3, 0.2, 0.1});
+  struct Start {
+    Vector3d place, turn, speed, spin;
+  };
+  const std::vector<Start> starts{{{0.32, 0.14, -0.7},
+                                   {0.15, 0.27, 0.2},
+                                   {1.71, 0.85, 4.75},
+                                   {0.64, -0.89, -1.71}},
+                                  {{-0.08, -0.09, -0.7},
+                                   {0.01, -0.11, -0.09},
+                                   {-0.84, -1.09, 1.03},
+                                   {0.61, 1.56, -0.63}},
+                                  {{0.03, 0.02, -0.7},
+                                   {-0.06, 0.1, -0.14},
+                                   {1.77, 1.25, 1.23},
+                                   {-0.87, -0.92, 1.51}},
+                                  {{0.16, -0.03, -0.7},
+                                   {-0.19, -0.29, 0.27},
+                                   {-1.53, -0.95, 1.05},
+                                   {1.1, -1.88, -0.62}},
+                                  {{-0.1, 0, -0.7},
+                                   {0.02, -0.49, 0.03},
+                                   {-0.58, -0.33, 0.84},
+                                   {-1.8, 0.13, -1.24}},
+                                  {{0.03, -0.1, -0.7},
+                                   {0.04, 0.12, -0.19},
+                                   {1.66, -1.18, 1.55},
+                                   {0.73, -0.81, 0.42}},
+                                  {{0.11, 0.22, -0.7},
+                                   {-0.05, 0.32, 0.15},
+                                   {-1.08, 0.73, 3.57},
+                                   {0.71, 0.44, -1.06}},
+                                  {{-0.24, 0.12, -0.7},
+                                   {0.04, -0.02, 0.03},
+                                   {-1.02, -1.49, 1.83},
+                                   {-1.27, -1.51, -1.67}},
+                                  {{0.26, -0.03, -0.7},
+                                   {-0.23, 0.27, 0.09},
+                                   {1.39, -1.28, 3.97},
+                                   {0.13, 0.21, 1.79}},
+                                  {{-0.15, -0.02, -0.7},
+                                   {-0.02, -0.03, -0.08},
+                                   {0.77, -1.61, 1.33},
+                                   {-0.94, 1.55, 0.09}}};
+  const auto get_energy = [&]() {
+    double energy = 0.0;
+    for (int i : {0, 1})
+      energy += Energy(i, {0, 0, 0}) - Mass(i) * kGravity * Place(i).z();
+    return energy;
+  };
+  for (const Start& start : starts) {
+    SCOPED_TRACE(start.speed.transpose());
+    Put(1, {50, 50, -1});
+    Put(0, {0, 0, -0.102});
+    Fly(0.09);
+    const Quaterniond attitude(
+        AngleAxisd(start.turn.norm(), start.turn.normalized()));
+    Put(1, start.place, start.speed, start.spin, attitude);
+    double energy = get_energy();
+    for (int step = 0; step < 300; ++step) {
+      Fly(kStep);
+      EXPECT_LT(get_energy(), 1.02 * energy) << step;
+      energy = std::min(energy, get_energy());
+    }
+    EXPECT_GT(Room(0, 1), -0.001) << "They do not stay in each other";
+  }
+}
+
 // One stands on the ground and another one flies into its side
 TEST_F(RobotsThatMeet, PushOneThatStands) {
   Load({1, 1});
@@ -620,6 +766,44 @@ TEST_F(RobotsThatMeet, ChangeNothingForOthers) {
   EXPECT_EQ(ends[0].twist.linear, ends[1].twist.linear);
 }
 
+// Somebody walks into two of them at a wall and goes on. Then there is not
+// enough room for all, so they stay where they are and get out behind.
+TEST_F(RobotsThatMeet, AreNotThrownAwayWhereTheyAreSqueezed) {
+  std::mt19937 random(1);
+  std::uniform_real_distribution<double> any(-1.0, 1.0);
+  const auto person =
+      MakePerson({0, 4, 8}, {-3, 3, -3}, {99.1, 99.1, 99.1});  // 1.5 m/s
+  for (int scene = 0; scene < 12; ++scene) {
+    SCOPED_TRACE(scene);
+    const double wall = scene % 2 == 0 ? 1.5 : 2.0;  // m to the north
+    Load({1, 1}, -1, -1, person);
+    AddBox("Floor", {-90, -90, 0}, {90, 90, 1});
+    AddBox("Wall", {wall, -90, -5}, {wall + 1, 90, 1});
+    SetBodies({0.3, 0.2, 0.1});
+    ASSERT_TRUE(
+        world_.SetActorBody("Person1", {Box(Vector3d(0.25, 0.25, 0.88))}));
+    for (int i : {0, 1}) {
+      const double heading = 3.1 * any(random), east = 0.25 * any(random);
+      const Quaterniond attitude(AngleAxisd(heading, Vector3d::UnitZ()));
+      Put(i, {wall - 1.5 + 0.98 * i, east, -0.103}, {0, 0, 0}, {0, 0, 0},
+          attitude);
+    }
+    ASSERT_GT(Room(0, 1), 0.0);
+    double fastest = 0.0;
+    for (int step = 0; step < 2600; ++step) {
+      Fly(kStep);
+      for (int i : {0, 1}) {
+        fastest = std::max(fastest, Speed(i).norm());
+        ASSERT_LT(Place(i).x(), wall) << step;
+        ASSERT_GT(Place(i).z(), -1.5) << step;
+      }
+      ASSERT_LT(fastest, 6.0) << step;
+    }
+    EXPECT_GT(fastest, 1.0);
+    EXPECT_GT(Room(0, 1), -0.005) << "They do not stay in each other";
+  }
+}
+
 // People and all others who move on their own path go on whatever is there
 TEST_F(RobotsThatMeet, ArePushedByThoseWhoGoTheirOwnWay) {
   Load({1}, -1, -1, MakePerson({0, 4, 8}, {-3, 3, -3}));
@@ -640,6 +824,32 @@ TEST_F(RobotsThatMeet, ArePushedByThoseWhoGoTheirOwnWay) {
   const auto events = robots_[0]->DrainStepEvents();
   ASSERT_EQ(events.size(), 1u);
   EXPECT_EQ(events[0]["object_name"], "Person1");
+}
+
+// One stands on the other one, so both already push each other when somebody
+// walks or drives into them
+TEST_F(RobotsThatMeet, ArePushedByThoseWhoGoTheirOwnWayWhereverTheyAre) {
+  for (double speed : {1.5, 12.0}) {
+    SCOPED_TRACE(speed);
+    Load({1, 1}, -1, -1,
+         MakePerson({0, 4}, {-1.5, 4 * speed - 1.5}, {99.1, 99.1}));
+    AddBox("Floor", {-90, -90, 0}, {90, 90, 1});
+    SetBodies({0.5, 0.5, 0.2});
+    ASSERT_TRUE(world_.SetActorBody("Person1", {Box({0.25, 0.25, 0.9})}));
+    Put(0, {0, 0, -0.201});
+    Put(1, {0, 0, -0.602});
+    double nearest = 1.0;
+    for (int step = 0; step * kStep * speed < 1.5; ++step) {
+      Fly(kStep);
+      const double person = actors_[0]->GetKinematics().pose.position.x();
+      for (int i : {0, 1})
+        nearest = std::min(nearest, Place(i).x() - person - 0.75);
+    }
+    EXPECT_GT(nearest, -0.001) << "They never get into each other";
+    EXPECT_LT(nearest, 0.01) << "They have met";
+    EXPECT_GT(Speed(0).x(), 0.9 * speed);
+    EXPECT_GT(Speed(1).x(), 0.9 * speed);
+  }
 }
 
 TEST_F(RobotsThatMeet, BounceOffThoseWhoGoTheirOwnWay) {

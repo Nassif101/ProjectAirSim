@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -270,6 +271,29 @@ TEST_F(ContactSolver, TellsHowTheNewSpinTurns) {
   ASSERT_TRUE(Solve(&contacts, &next));
   ASSERT_GT((accel(next) - accel(free)).norm(), 5.0);
   EXPECT_LT((next.accels.angular.cast<double>() - accel(next)).norm(), 1e-3);
+}
+
+// Without a torque a body keeps its energy and the momentum of its spin. And
+// however fast it spins, this has to be fast as well.
+TEST_F(ContactSolver, TurnsItsOwnAxes) {
+  constexpr double kStep = 0.003;  // s
+  const Matrix3 inertia_inv = inertia_.inverse();
+  for (double speed : {1.0, 30.0, 1e3, 5e4}) {
+    const Vector spin = speed * Vector(0.6, -0.48, 0.64);
+    const Vector end =
+        spin + projectairsim::GetOwnTurn(inertia_, inertia_inv, spin, kStep);
+    EXPECT_NEAR(end.dot(inertia_ * end) / spin.dot(inertia_ * spin), 1.0, 1e-3);
+    EXPECT_NEAR((inertia_ * end).norm() / (inertia_ * spin).norm(), 1.0, 1e-3);
+    EXPECT_GT((end - spin).norm(), 1e-4 * speed);
+  }
+  const std::clock_t start = std::clock();
+  const double infinity = std::numeric_limits<double>::infinity();
+  for (double speed : {1e9, 1e12, 1e300, infinity, std::nan("")}) {
+    const Vector turn = projectairsim::GetOwnTurn(
+        inertia_, inertia_inv, speed * Vector::UnitX(), kStep);
+    EXPECT_EQ(turn, Vector::Zero()) << speed;
+  }
+  EXPECT_LT(static_cast<double>(std::clock() - start) / CLOCKS_PER_SEC, 0.1);
 }
 
 TEST_F(ContactSolver, BouncesOffWhenItIsFast) {

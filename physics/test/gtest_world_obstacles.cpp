@@ -7,6 +7,8 @@
 #include <cmath>
 #include <set>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "convex_shape.hpp"
@@ -106,9 +108,65 @@ double GetDistance(const Vector3d& place, const std::vector<WorldMesh>& look,
   return distance;
 }
 
-GeneratedWorld Make(const std::string& type, int seed, double difficulty) {
-  return projectairsim::MakeWorld(
-      {{"type", type}, {"seed", seed}, {"difficulty", difficulty}}, {}, 0.94);
+GeneratedWorld Make(const std::string& type, int seed, double difficulty,
+                    const nlohmann::json& more = nlohmann::json::object()) {
+  nlohmann::json settings = {
+      {"type", type}, {"seed", seed}, {"difficulty", difficulty}};
+  settings.update(more);
+  return projectairsim::MakeWorld(settings, {}, 0.94);
+}
+
+// From some points around a place to the closest solid thing
+double GetRoom(const std::vector<Vector3d>& around, double radius,
+               const Vector3d& place, const Obstacles& obstacles,
+               bool with_ground, std::string* what) {
+  std::vector<Vector3d> points;
+  for (const Vector3d& point : around) points.push_back(place + point);
+  const auto shape = projectairsim::MakeConvexShape(points);
+  AlignedBox3d region = shape.GetBox();
+  region.min().array() -= 0.5 + radius;
+  region.max().array() += 0.5 + radius;
+  double closest = 0.5;
+  for (const auto& piece : obstacles.Find(region)) {
+    const std::string name = obstacles.GetName(piece.obstacle);
+    if (!with_ground && name == "Ground") continue;
+    projectairsim::Separation separation;
+    const double gap =
+        projectairsim::FindSeparation(shape, piece.GetShape(),
+                                      Vector3d::UnitX(), &separation)
+            ? separation.gap - piece.GetShape().radius - radius
+            : -radius;
+    if (gap >= closest) continue;
+    closest = gap;
+    *what = name;
+  }
+  return closest;
+}
+
+// How much room a disc as wide as the drone has on the route
+double GetRoomOnRoute(const GeneratedWorld& world, std::string* what) {
+  Obstacles obstacles;
+  projectairsim::AddWorld(world, &obstacles);
+  std::vector<Vector3d> disc;
+  for (int i = 0; i < 12; ++i) {
+    const double angle = M_PI * i / 6.0;
+    disc.emplace_back(0.47 * std::cos(angle), 0.47 * std::sin(angle), 0.0);
+  }
+  double closest = 1.0;
+  for (size_t i = 1; i < world.route.size(); ++i) {
+    const Vector3d from = world.route[i - 1], way = world.route[i] - from;
+    const int parts = 1 + static_cast<int>(way.norm() / 0.1);
+    for (int part = 0; part <= parts; ++part) {
+      std::string name;
+      const double room =
+          GetRoom(disc, 0.0, from + static_cast<double>(part) / parts * way,
+                  obstacles, true, &name);
+      if (room >= closest) continue;
+      closest = room;
+      *what = name;
+    }
+  }
+  return closest;
 }
 
 }  // namespace
@@ -220,45 +278,73 @@ TEST_P(ObstaclesOfWorld, HaveTheGroundOfTheWorld) {
   EXPECT_LT(ground.depth, 20.0);
 }
 
-// A disc as wide as the drone gets to the goal without touching anything
 TEST_P(ObstaclesOfWorld, LeaveTheRouteFree) {
   for (int seed = 0; seed < 6; ++seed) {
+    std::string what;
     const GeneratedWorld world = Make(GetParam(), seed, 0.2 * seed);
-    Obstacles obstacles;
-    projectairsim::AddWorld(world, &obstacles);
-    std::vector<Vector3d> disc;
-    for (int i = 0; i < 12; ++i) {
-      const double angle = M_PI * i / 6.0;
-      disc.emplace_back(0.47 * std::cos(angle), 0.47 * std::sin(angle), 0.0);
+    EXPECT_GT(GetRoomOnRoute(world, &what), 0.0)
+        << what << " with seed " << seed;
+  }
+}
+
+TEST(ObstaclesOfWorlds, LeaveTheRouteFreeOnTheHighestHills) {
+  for (const auto& [type, height, seeds] :
+       std::vector<std::tuple<std::string, double, int>>{
+           {"forest", 30.0, 20},
+           {"field", 40.0, 4},
+           {"countryside", 60.0, 1}}) {
+    for (int seed = 0; seed < seeds; ++seed) {
+      std::string what;
+      const GeneratedWorld world =
+          Make(type, seed, 0.5, {{"hill-height", height}});
+      EXPECT_GT(GetRoomOnRoute(world, &what), 0.0)
+          << what << " with seed " << seed << " of " << type;
     }
+  }
+}
+
+// Neither people nor vehicles or drones touch anything on their paths
+void ExpectNobodyTouchesAnything(const GeneratedWorld& world) {
+  Obstacles obstacles;
+  projectairsim::AddWorld(world, &obstacles);
+  for (const auto& mover : world.movers) {
+    // People step over what is not higher than 0.1 m
+    std::vector<projectairsim::WorldSolid> body = {
+        {{{0.0, 0.0, -0.4}, {0.0, 0.0, -1.5}}, 0.3}};
+    if (mover.name.compare(0, 6, "Person") != 0)
+      body = world.models[mover.model].solids;
     double closest = 1.0;
     std::string what;
-    for (size_t i = 1; i < world.route.size(); ++i) {
-      const Vector3d from = world.route[i - 1], way = world.route[i] - from;
-      const int parts = 1 + static_cast<int>(way.norm() / 0.1);
-      for (int part = 0; part <= parts; ++part) {
-        const Vector3d place = from + static_cast<double>(part) / parts * way;
-        std::vector<Vector3d> points;
-        for (const Vector3d& point : disc) points.push_back(place + point);
-        const auto shape = projectairsim::MakeConvexShape(points);
-        AlignedBox3d region = shape.GetBox();
-        region.min().array() -= 0.5;
-        region.max().array() += 0.5;
-        for (const auto& piece : obstacles.Find(region)) {
-          projectairsim::Separation separation;
-          const double gap =
-              projectairsim::FindSeparation(shape, piece.GetShape(),
-                                            Vector3d::UnitX(), &separation)
-                  ? separation.gap - piece.GetShape().radius
-                  : 0.0;
-          if (gap >= closest) continue;
-          closest = gap;
-          what = obstacles.GetName(piece.obstacle);
-        }
+    for (size_t i = 0; i < mover.places.size(); ++i) {
+      const auto turn = Eigen::AngleAxisd(mover.headings[i], Vector3d::UnitZ());
+      for (const auto& solid : body) {
+        std::vector<Vector3d> around;
+        for (const Vector3d& point : solid.points)
+          around.push_back(turn * point);
+        std::string name;
+        const double room = GetRoom(around, solid.radius, mover.places[i],
+                                    obstacles, false, &name);
+        if (room >= closest) continue;
+        closest = room;
+        what = name;
       }
     }
-    EXPECT_GT(closest, 0.0) << what << " with seed " << seed;
+    EXPECT_GT(closest, 0.0)
+        << mover.name << " and " << what << " in " << world.settings.dump();
   }
+}
+
+TEST_P(ObstaclesOfWorld, AreNotInTheWayOfOthers) {
+  for (int seed = 0; seed < 6; ++seed)
+    ExpectNobodyTouchesAnything(Make(GetParam(), seed, 1.0 - 0.1 * seed));
+}
+
+TEST(ObstaclesOfWorlds, AreSeenByPeopleOnSlopes) {
+  // Here a log lies along a hill
+  ExpectNobodyTouchesAnything(Make("forest", 9, 1.0));
+  ExpectNobodyTouchesAnything(Make("forest", 53, 0.75));
+  ExpectNobodyTouchesAnything(Make("forest", 64, 1.0));
+  ExpectNobodyTouchesAnything(Make("forest", 103, 0.75));
 }
 
 TEST(AddWorld, PutsSolidsWhereTheirThingsAre) {

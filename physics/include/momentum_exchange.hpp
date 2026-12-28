@@ -69,6 +69,13 @@ class MomentumExchange {
   std::vector<Hit> Solve();
 
   const Body& GetBody(size_t i) const { return bodies_[i]; }
+
+  // Is there no room for it and the others because something that nobody can
+  // push goes on into them? Then they do not make way for it, and it goes
+  // through them.
+  bool IsSqueezed(size_t i) const {
+    return i < eases_.size() && eases_[i] == kStill;
+  }
   std::vector<Rest> GetRests() const;
 
  private:
@@ -77,6 +84,14 @@ class MomentumExchange {
     std::optional<Separation> separation;  // if they are apart
     double range;  // how far their points can move towards each other
     bool has_contacts = false;
+  };
+
+  // Not all goals can be reached together. What makes them easier, each one
+  // includes those before it:
+  enum Ease {
+    kExact,     // nothing
+    kStraight,  // points that turn go on straight ahead
+    kStill      // nobody bounces, and whatever pushes stands still
   };
 
   // Where two bodies touch, or one of them and what holds it
@@ -91,6 +106,7 @@ class MomentumExchange {
     Eigen::Vector3d turning = Eigen::Vector3d::Zero();
     double goal = 0.0;    // how fast they have to part, in m/s
     double bounce = 0.0;  // the same with a bounce
+    Ease ease = kExact;   // what is in these goals already
     double friction;
     double give[3];  // the change of their speed there by 1 N s, in the
                      // direction of the normal and across
@@ -114,18 +130,24 @@ class MomentumExchange {
   // them
   void SetGoals(double gap, double room, Spot* spot) const;
 
+  // A group are bodies that touch each other, directly or over others
+  void FindGroups(const Motions& free);
+  void EaseGroup(size_t group);
+  void EaseSpots();
+
   // The ends of all without their own turns, which change with their spins.
   // `free` is the same without impulses. This looks where the points where they
-  // touch really get to.
-  Motions SolveWithRealWays(const Motions& free);
+  // touch really get to. Returns false if it has made the goals of a group
+  // easier because they cannot be reached. Then it has to begin again.
+  bool SolveWithRealWays(const Motions& free, Motions* motions);
 
   // Changes the impulses until all part as fast as they have to. `motions` are
-  // those with the impulses.
-  void SolveImpulses(double Spot::* goal, Motions* motions);
+  // those with the impulses. Returns false like above.
+  bool SolveImpulses(double Spot::* goal, Motions* motions);
   void ImproveImpulse(double goal, Spot* spot, Motions* motions) const;
 
   // The same with as much of the bounce as there is energy for
-  Motions SolveWithBounce(const Motions& free);
+  bool SolveWithBounce(const Motions& free, Motions* motions);
 
   std::vector<Hit> GetHits() const;
 
@@ -140,6 +162,11 @@ class MomentumExchange {
   std::vector<Body> bodies_;
   std::vector<Pair> pairs_;
   std::vector<Spot> spots_;
+  // For each body: the number of the first one in its group, and what is easier
+  // for this group
+  std::vector<size_t> groups_;
+  std::vector<Ease> eases_;
+  std::vector<double> most_pushes_;  // N s, in each group
   Motions starts_;
   std::vector<Eigen::Vector3d> own_turns_;  // see GetOwnTurn()
 };

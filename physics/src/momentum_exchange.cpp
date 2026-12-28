@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 
 #include "contact_finder.hpp"
 #include "contact_solver.hpp"
@@ -109,6 +110,7 @@ std::vector<MomentumExchange::Hit> MomentumExchange::Solve() {
   FindPairs();
   if (pairs_.empty()) return {};
   bodies_.emplace_back();  // stands for everything that holds the others
+  eases_.assign(bodies_.size(), kExact);
   Motions free;
   std::vector<Affine3d> free_ways;
   for (const Body& body : bodies_) {
@@ -119,7 +121,10 @@ std::vector<MomentumExchange::Hit> MomentumExchange::Solve() {
   }
   for (int search = 0; search < kMaxSearches && FindNewSpots(); ++search) {
     if (search == 0) AddSupports();
-    const Motions motions = SolveWithRealWays(free);
+    FindGroups(free);
+    Motions motions;
+    do EaseSpots();
+    while (!SolveWithRealWays(free, &motions));
     // As after every contact, those who were pushed go on with the speed that
     // they have at the end
     std::vector<bool> is_pushed(bodies_.size(), false);
@@ -137,48 +142,119 @@ std::vector<MomentumExchange::Hit> MomentumExchange::Solve() {
   return GetHits();
 }
 
-MomentumExchange::Motions MomentumExchange::SolveWithRealWays(
-    const Motions& free) {
+void MomentumExchange::FindGroups(const Motions& free) {
+  groups_.resize(bodies_.size());
+  std::iota(groups_.begin(), groups_.end(), size_t{0});
+  for (bool is_any_new = true; is_any_new;) {
+    is_any_new = false;
+    for (const Spot& spot : spots_) {
+      size_t &a = groups_[spot.a], &b = groups_[spot.b];
+      if (spot.pair < 0 || a == b) continue;
+      a = b = std::min(a, b);
+      is_any_new = true;
+    }
+  }
+
+  // Whoever stops all others of a group, or moves them all, needs a push that
+  // is about as large as their mass times the highest speed. If it takes much
+  // more, there is no room for all of them.
+  constexpr double kMuch = 2.0;
+  constexpr double kSlow = 1.0;  // m/s, gravity and motors give less in a step
+  std::vector<double> masses(bodies_.size(), 0.0);
+  std::vector<double> speeds(bodies_.size(), kSlow);
+  for (size_t i = 0; i + 1 < bodies_.size(); ++i) {
+    const size_t group = groups_[i];
+    eases_[group] = std::max(eases_[group], eases_[i]);
+    masses[group] += 1.0 / bodies_[i].mass_inv;
+    for (const Motion& motion : {starts_[i], free[i]}) {
+      const double turning = bodies_[i].reach * motion.spin.norm();
+      speeds[group] = std::max(speeds[group], motion.speed.norm() + turning);
+    }
+  }
+  for (const Spot& spot : spots_) {
+    double& speed = speeds[groups_[spot.a]];
+    speed = std::max(speed, spot.velocity.norm());
+  }
+  most_pushes_.clear();
+  for (size_t i = 0; i < bodies_.size(); ++i) {
+    eases_[i] = eases_[groups_[i]];
+    most_pushes_.push_back(kMuch * masses[i] * speeds[i]);
+  }
+}
+
+void MomentumExchange::EaseGroup(size_t group) {
+  const bool is_straight =
+      std::all_of(spots_.begin(), spots_.end(), [&](const Spot& spot) {
+        return groups_[spot.a] != group || spot.turning.isZero(0.0);
+      });
+  for (size_t i = 0; i < bodies_.size(); ++i)
+    if (groups_[i] == group) eases_[i] = is_straight ? kStill : kStraight;
+}
+
+void MomentumExchange::EaseSpots() {
+  for (Spot& spot : spots_) {
+    if (spot.ease == eases_[spot.a]) continue;
+    spot.ease = eases_[spot.a];
+    spot.impulse.setZero();
+    spot.turning.setZero();
+    if (spot.ease != kStill) continue;
+    spot.goal = std::min(spot.goal, 0.0);
+    spot.bounce = spot.goal;
+    spot.velocity.setZero();
+  }
+}
+
+bool MomentumExchange::SolveWithRealWays(const Motions& free,
+                                         Motions* motions) {
   constexpr int kMostTries = 10;
   constexpr double kClose = 1e-4;  // m/s
-  Motions motions;
-  double most_change = 1.0;
-  for (int i = 0; i < kMostTries && most_change > kClose; ++i) {
-    motions = SolveWithBounce(free);
+  constexpr double kFar = 1e-2;    // m/s
+  for (int i = 1;; ++i) {
+    if (!SolveWithBounce(free, motions)) return false;
     std::vector<Affine3d> ways;
     for (size_t j = 0; j < bodies_.size(); ++j) {
       const Body& body = bodies_[j];
-      const Vector3d change = motions[j].spin - free[j].spin;
+      const Motion& motion = (*motions)[j];
+      const Vector3d change = motion.spin - free[j].spin;
       own_turns_[j] = FindOwnTurn(body, starts_[j].spin + change, dt_sec_);
-      const Motion end{motions[j].speed, motions[j].spin + own_turns_[j]};
+      const Motion end{motion.speed, motion.spin + own_turns_[j]};
       ways.push_back(GetWay(body.center, end, dt_sec_));
     }
-    most_change = 0.0;
+    std::vector<double> changes(bodies_.size(), 0.0);  // of each group
     for (Spot& spot : spots_) {
+      if (spot.ease != kExact) continue;
       const Vector3d place = bodies_[spot.a].center + spot.arm_a;
       const Vector3d way = ways[spot.b].inverse() * (ways[spot.a] * place) -
                            place - dt_sec_ * spot.velocity;
-      const Vector3d turning = way / dt_sec_ - GetSpeed(spot, motions);
-      most_change = std::max(most_change, (turning - spot.turning).norm());
+      const Vector3d turning = way / dt_sec_ - GetSpeed(spot, *motions);
+      double& change = changes[groups_[spot.a]];
+      change = std::max(change, (turning - spot.turning).norm());
       spot.turning = turning;
     }
+    const double most_change =
+        *std::max_element(changes.begin(), changes.end());
+    if (most_change <= kClose) return true;
+    if (i < kMostTries) continue;
+    if (most_change <= kFar) return true;
+    for (size_t group = 0; group < changes.size(); ++group)
+      if (changes[group] > kFar) EaseGroup(group);
+    return false;
   }
-  return motions;
 }
 
-MomentumExchange::Motions MomentumExchange::SolveWithBounce(
-    const Motions& free) {
-  Motions stopped = free;
+bool MomentumExchange::SolveWithBounce(const Motions& free, Motions* motions) {
+  *motions = free;
+  Motions& stopped = *motions;
   for (const Spot& spot : spots_) Push(spot, spot.impulse, &stopped);
-  SolveImpulses(&Spot::goal, &stopped);
+  if (!SolveImpulses(&Spot::goal, &stopped)) return false;
   if (std::none_of(spots_.begin(), spots_.end(),
                    [](const Spot& spot) { return spot.bounce > spot.goal; })) {
-    return stopped;
+    return true;
   }
   std::vector<Vector3d> stops;
   for (const Spot& spot : spots_) stops.push_back(spot.impulse);
   Motions bounced = stopped;
-  SolveImpulses(&Spot::bounce, &bounced);
+  if (!SolveImpulses(&Spot::bounce, &bounced)) return false;
 
   // Off-centre hits with friction could win energy. So this takes as much of
   // the bounce as does not. Their own turns never win any.
@@ -208,7 +284,7 @@ MomentumExchange::Motions MomentumExchange::SolveWithBounce(
     stopped[i].speed += part * (bounced[i].speed - stopped[i].speed);
     stopped[i].spin += part * (bounced[i].spin - stopped[i].spin);
   }
-  return stopped;
+  return true;
 }
 
 std::vector<MomentumExchange::Hit> MomentumExchange::GetHits() const {
@@ -426,7 +502,7 @@ void MomentumExchange::SetGoals(double gap, double room, Spot* spot) const {
   spot->bounce = std::max(spot->goal, -restitution * speed);
 }
 
-void MomentumExchange::SolveImpulses(double Spot::* goal, Motions* motions) {
+bool MomentumExchange::SolveImpulses(double Spot::* goal, Motions* motions) {
   // Every round over all spots gets closer to the solution. When some bodies
   // stand on others that takes very long, so each round also goes on where the
   // last ones went. This is the method of conjugate gradients in the form of
@@ -444,6 +520,13 @@ void MomentumExchange::SolveImpulses(double Spot::* goal, Motions* motions) {
           std::max(most_change, std::sqrt(change) * spots_[i].give[0]);
       length += change;
     }
+    for (const Spot& spot : spots_) {
+      const size_t group = groups_[spot.a];
+      if (spot.ease == kStill || spot.impulse.norm() <= most_pushes_[group])
+        continue;
+      EaseGroup(group);
+      return false;
+    }
     if (most_change < kAccuracy || round + 1 == kMaxRounds) break;
     const double part = length / last_length;
     last_length = length;
@@ -454,6 +537,7 @@ void MomentumExchange::SolveImpulses(double Spot::* goal, Motions* motions) {
       spots_[i].impulse += further;
     }
   }
+  return true;
 }
 
 void MomentumExchange::ImproveImpulse(double goal, Spot* spot,

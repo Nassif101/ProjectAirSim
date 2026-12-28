@@ -27,6 +27,12 @@ Affine3d GetPlace(const Pose& pose) {
          pose.orientation.cast<double>().normalized();
 }
 
+// A copy, because a script can put the robot to another place at any time
+Kinematics GetKinematics(const Robot& robot) {
+  uint64_t version;
+  return robot.GetKinematicsForStep(&version);
+}
+
 }  // namespace
 
 void Movers::AddRobot(const Robot& robot,
@@ -111,7 +117,7 @@ void Movers::Meet(TimeSec dt_sec) {
   std::vector<const MovingRobot*> those_in_it;
   for (MovingRobot& robot : robots_) {
     if (!UpdateShape(&robot)) continue;
-    const Kinematics& now = robot.robot.GetKinematics();
+    const Kinematics now = GetKinematics(robot.robot);
     robot.start = GetPlace(now.pose);
     robot.can_be_pushed =
         robot.contacts != nullptr && robot.contacts->GetPlan();
@@ -139,6 +145,11 @@ void Movers::Meet(TimeSec dt_sec) {
     b.contacts->AddTouch({a.number, hit.place, -hit.normal, hit.impulse,
                           hit.push_b.speed, hit.push_b.spin});
   }
+  for (size_t i = 0; i < those_in_it.size(); ++i) {
+    const MomentumExchange::Motion& end = exchange.GetBody(i).end;
+    those_in_it[i]->contacts->SetEnd(
+        {end.speed, end.spin, exchange.IsSqueezed(i)});
+  }
   rests_ = exchange.GetRests();
 }
 
@@ -147,7 +158,7 @@ void Movers::FinishStepOf(const BasePhysicsBody& body) {
   for (const MovingRobot& robot : robots_) {
     if (robot.body.get() == &body && !robot.can_be_pushed)
       SetMotion(robot.number, robot.shape.GetReach(), robot.start,
-                GetPlace(robot.robot.GetKinematics().pose));
+                GetPlace(GetKinematics(robot.robot).pose));
   }
 }
 
