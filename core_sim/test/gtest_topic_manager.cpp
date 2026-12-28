@@ -8,11 +8,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <future>
+#include <memory>
 #include <string>
 #include <thread>
 
 #include "core_sim/message/pose_stamped_message.hpp"
 #include "gtest/gtest.h"
+#include "message/message_impl.hpp"
 #include "msgpack.hpp"
 #include "nng/nng.h"
 #include "nng/protocol/pair0/pair.h"
@@ -55,6 +57,72 @@ std::string PackTopicFrame(projectairsim::FrameType type,
   projectairsim::detail::PackTopicFrame(buffer, type, topic, body);
   return std::string(buffer.data(), buffer.size());
 }
+
+// A program that listens to a topic
+class Listener {
+ public:
+  Listener(int port, const std::string& topic) : topic_(topic) {
+    EXPECT_EQ(nng_pair0_open(&socket_), 0);
+    nng_socket_set_ms(socket_, NNG_OPT_RECVTIMEO, 300);
+    const std::string address = "tcp://127.0.0.1:" + std::to_string(port);
+    EXPECT_EQ(nng_dial(socket_, address.c_str(), nullptr, 0), 0);
+  }
+
+  ~Listener() { nng_close(socket_); }
+
+  void Tell(projectairsim::FrameType type) {
+    std::string frame = PackTopicFrame(type, topic_, "");
+    EXPECT_EQ(nng_send(socket_, frame.data(), frame.size(), 0), 0);
+  }
+
+  // The next message as it was sent, or nothing if none comes
+  std::string Receive() {
+    void* data = nullptr;
+    size_t size = 0;
+    if (nng_recv(socket_, &data, &size, NNG_FLAG_ALLOC) != 0) return "";
+    const std::string frame(static_cast<const char*>(data), size);
+    nng_free(data, size);
+    return frame;
+  }
+
+ private:
+  const std::string topic_;
+  nng_socket socket_ = NNG_SOCKET_INITIALIZER;
+};
+
+// A message that is counted while it exists and when it is packed
+class CountedMessage : public projectairsim::Message {
+ public:
+  struct Counts {
+    std::atomic<int> existing{0};
+    std::atomic<int> packed{0};
+  };
+
+  CountedMessage(const std::string& body, Counts& counts)
+      : Message(std::make_shared<Impl>(body, counts)) {}
+
+ private:
+  class Impl : public projectairsim::MessageImpl {
+   public:
+    Impl(const std::string& body, Counts& counts)
+        : MessageImpl(projectairsim::MessageType::kPosestamped),
+          body_(body),
+          counts_(counts) {
+      ++counts_.existing;
+    }
+
+    ~Impl() override { --counts_.existing; }
+
+    std::string Serialize() override {
+      ++counts_.packed;
+      return body_;
+    }
+
+   private:
+    const std::string body_;
+    Counts& counts_;
+  };
+};
 
 }  // namespace
 
@@ -317,23 +385,8 @@ TEST(TopicManager, StartsASubscriptionWithTheLastValueUnlessItIsOld) {
   projectairsim::TopicManager manager(logger);
   manager.Load(nlohmann::json{{"ip", "127.0.0.1"}, {"port", 18987}});
   manager.Start();
-  nng_socket client = NNG_SOCKET_INITIALIZER;
-  ASSERT_EQ(nng_pair0_open(&client), 0);
-  nng_socket_set_ms(client, NNG_OPT_RECVTIMEO, 300);
-  ASSERT_EQ(nng_dial(client, "tcp://127.0.0.1:18987", nullptr, 0), 0);
   const auto topic = projectairsim::Scene::MakeLifecycleTopic();
-  const auto tell = [&](projectairsim::FrameType type) {
-    const std::string frame = PackTopicFrame(type, topic.GetPath(), "");
-    EXPECT_EQ(
-        nng_send(client, const_cast<char*>(frame.data()), frame.size(), 0), 0);
-  };
-  const auto gets_a_value = [&] {
-    void* data = nullptr;
-    size_t size = 0;
-    if (nng_recv(client, &data, &size, NNG_FLAG_ALLOC) != 0) return false;
-    nng_free(data, size);
-    return true;
-  };
+  Listener listener(18987, topic.GetPath());
   projectairsim::PoseStampedMessage value(
       1, projectairsim::Vector3::Zero(), projectairsim::Quaternion::Identity());
 
@@ -341,18 +394,71 @@ TEST(TopicManager, StartsASubscriptionWithTheLastValueUnlessItIsOld) {
     SCOPED_TRACE(keeps_last_value);
     manager.RegisterTopic(
         topic, [](const projectairsim::Topic&, bool) {}, keeps_last_value);
-    tell(projectairsim::FrameType::kSubscribe);
-    EXPECT_FALSE(gets_a_value());
+    listener.Tell(projectairsim::FrameType::kSubscribe);
+    EXPECT_EQ(listener.Receive(), "");
     manager.PublishTopic(topic, value);
-    EXPECT_TRUE(gets_a_value());
+    EXPECT_NE(listener.Receive(), "");
 
-    tell(projectairsim::FrameType::kUnsubscribe);
-    tell(projectairsim::FrameType::kSubscribe);
-    EXPECT_EQ(gets_a_value(), keeps_last_value);
+    listener.Tell(projectairsim::FrameType::kUnsubscribe);
+    listener.Tell(projectairsim::FrameType::kSubscribe);
+    EXPECT_EQ(!listener.Receive().empty(), keeps_last_value);
     manager.PublishTopic(topic, value);
-    EXPECT_TRUE(gets_a_value());
+    EXPECT_NE(listener.Receive(), "");
     manager.UnregisterTopic(topic);
   }
-  nng_close(client);
+  manager.Stop();
+}
+
+// People, cars and drones tell their places at every step, and mostly nobody
+// wants to know. If all of that had to wait until it is packed, a simulator
+// that runs as fast as it can would fill the memory.
+TEST(TopicManager, KeepsOnlyTheNewestOfWhatNobodyListensTo) {
+  projectairsim::Logger logger(
+      [](const std::string&, projectairsim::LogLevel, const std::string&) {});
+  CountedMessage::Counts counts;
+  projectairsim::TopicManager manager(logger);
+  manager.Load(nlohmann::json{{"ip", "127.0.0.1"}, {"port", 18987}});
+  manager.Start();
+  const auto topic = projectairsim::Scene::MakeLifecycleTopic();
+  Listener listener(18987, topic.GetPath());
+  const auto publish = [&](const std::string& body) {
+    manager.PublishTopic(topic, CountedMessage(body, counts));
+  };
+  const auto sent = [&](const std::string& body) {
+    return PackTopicFrame(projectairsim::FrameType::kMessage, topic.GetPath(),
+                          body);
+  };
+
+  for (const bool keeps_last_value : {true, false}) {
+    SCOPED_TRACE(keeps_last_value);
+    std::promise<void> unsubscribed;
+    manager.RegisterTopic(
+        topic,
+        [&](const projectairsim::Topic&, bool is_subscribed) {
+          if (!is_subscribed) unsubscribed.set_value();
+        },
+        keeps_last_value);
+    counts.packed = 0;
+    for (int i = 1; i <= 1000; ++i) publish(std::to_string(i));
+    EXPECT_LE(counts.existing, 1);
+    EXPECT_EQ(counts.packed, 0);
+
+    // Who starts to listen gets the newest at once, and then everything
+    listener.Tell(projectairsim::FrameType::kSubscribe);
+    EXPECT_EQ(listener.Receive(), keeps_last_value ? sent("1000") : "");
+    for (const char* body : {"a", "b", "c"}) publish(body);
+    for (const char* body : {"a", "b", "c"}) {
+      EXPECT_EQ(listener.Receive(), sent(body));
+    }
+
+    // The same again after somebody stopped listening
+    listener.Tell(projectairsim::FrameType::kUnsubscribe);
+    ASSERT_EQ(unsubscribed.get_future().wait_for(std::chrono::seconds(2)),
+              std::future_status::ready);
+    for (const char* body : {"d", "e"}) publish(body);
+    listener.Tell(projectairsim::FrameType::kSubscribe);
+    EXPECT_EQ(listener.Receive(), keeps_last_value ? sent("e") : "");
+    manager.UnregisterTopic(topic);
+  }
   manager.Stop();
 }

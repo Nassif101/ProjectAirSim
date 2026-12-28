@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <sstream>
 #include <stdexcept>
@@ -177,9 +178,12 @@ class TopicManager::Impl {
 
   struct TopicBlock {
     Topic topic;
-    bool is_subscribed = false;
+    std::atomic<bool> is_subscribed{false};
     int message_count = 0;
     std::string last_value;
+    // The newest message, if nobody has wanted it yet. It needs
+    // registration_lock_.
+    std::optional<Message> unpacked_value;
     std::function<void(const Topic&, const Message&)> callback;
     std::function<void(const Topic&, bool is_subscribed)> callback_subscribed;
     bool keeps_last_value = true;
@@ -244,7 +248,7 @@ class TopicManager::Impl {
                      const std::string&)>
       topic_published_callback_;
   // TODO Configure a set of topic paths to have the topic callback enabled for
-  bool enable_topic_published_callback_;
+  std::atomic<bool> enable_topic_published_callback_;
 
   // Members are destroyed in reverse declaration order. Join the dispatchers
   // before releasing the topic table, callbacks, or other state they access.
@@ -576,7 +580,18 @@ void TopicManager::Impl::PublishTopic(const Topic& topic,
   {
     std::lock_guard<std::mutex> lock(registration_lock_);
     auto iter = topic_table_.find(topic.GetPath());
-    if (iter != topic_table_.end()) block = iter->second;
+    if (iter != topic_table_.end()) {
+      block = iter->second;
+      block->unpacked_value.reset();
+
+      // If nobody waits for this message, only keep it for those who start to
+      // listen before the next one comes. A simulator that runs as fast as it
+      // can would otherwise fill the queue faster than messages are packed.
+      if (!block->is_subscribed && !enable_topic_published_callback_) {
+        if (block->keeps_last_value) block->unpacked_value.emplace(message);
+        return;
+      }
+    }
   }
   if (!block) {
     log_.LogError(name_, "Cannot send message to unregistered topic '%s'",
@@ -714,7 +729,13 @@ void TopicManager::Impl::Subscribe(const Topic& topic) {
     const bool is_last_value_old =
         !block->keeps_last_value && !block->is_subscribed;
 
-    block->is_subscribed = true;
+    std::optional<Message> unpacked_value;
+    {
+      std::lock_guard<std::mutex> lock(registration_lock_);
+      block->is_subscribed = true;
+      unpacked_value.swap(block->unpacked_value);
+    }
+    if (unpacked_value) block->last_value = unpacked_value->Serialize();
 
     if (!block->last_value.empty() && !is_last_value_old) {
       Send(block);
