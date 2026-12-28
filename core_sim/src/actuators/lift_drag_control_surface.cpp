@@ -207,14 +207,18 @@ void LiftDragControlSurface::Impl::UpdateActuatorOutput(const ControlSignals& co
   if (!settings_.jsbsim_cmd.empty() &&
       jsbsim_model_ != nullptr &&
       !settings_.jsbsim_state.empty()) {
-    jsbsim_model_->SetPropertyValue(settings_.jsbsim_cmd,
-                                    static_cast<double>(control_signal));
+    // If it is stuck, JSBSim keeps the last command
+    if (!is_fault_injected_) {
+      jsbsim_model_->SetPropertyValue(settings_.jsbsim_cmd,
+                                      static_cast<double>(control_signal));
+    }
 
     float state = GetJSBSimState();
     if (std::isfinite(state)) {
       control_signal_effective = state;
     }
   } else {
+    if (is_fault_injected_) return;  // It is stuck where it is
     first_order_filter_.SetInput(control_signal);
     first_order_filter_.UpdateOutput(SimClock::Get()->NanosToSec(sim_dt_nanos));
     control_signal_effective = first_order_filter_.GetOutput();

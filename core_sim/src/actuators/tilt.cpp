@@ -226,15 +226,20 @@ void Tilt::Impl::UpdateActuatorOutput(const ControlSignals& control_signals,
   float control_signal_filtered = 0.0f;
 
   if (!settings_.jsbsim_cmd.empty() && jsbsim_model_ != nullptr) {
-    jsbsim_model_->SetPropertyValue(settings_.jsbsim_cmd,
-                                    static_cast<double>(control_signal_mapped));
+    // If it is stuck, JSBSim keeps the last command
+    if (!is_fault_injected_) {
+      jsbsim_model_->SetPropertyValue(
+          settings_.jsbsim_cmd, static_cast<double>(control_signal_mapped));
+    }
 
     float state = GetJSBSimState();
     if (state < 0.0f) {
+      if (is_fault_injected_) return;  // It is stuck where it is
       state = control_signal_mapped;
     }
     control_signal_filtered = std::clamp(state, 0.0f, 1.0f);
   } else {
+    if (is_fault_injected_) return;  // It is stuck where it is
     first_order_filter_.SetInput(control_signal_mapped);
     first_order_filter_.UpdateOutput(dt_sec);
     control_signal_filtered = first_order_filter_.GetOutput();

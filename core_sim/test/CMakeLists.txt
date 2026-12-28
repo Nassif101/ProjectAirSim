@@ -57,6 +57,7 @@ add_executable(
     gtest_earth_utils.cpp
     gtest_battery.cpp
     gtest_actuator.cpp
+    gtest_actuator_fault.cpp
     gtest_gimbal.cpp
     gtest_tilt.cpp
     gtest_rotor_setting.cpp

@@ -49,6 +49,7 @@ class Actuator {
   virtual void UpdateActuatorOutput(const ControlSignals& control_signals,
                                     const TimeNano sim_dt_nanos) = 0;
 
+  // Makes it fail, see docs/faults.md. Returns whether it can do that.
   bool UpdateFaultInjectionEnabledState(bool enabled);
 
  protected:

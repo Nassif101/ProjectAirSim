@@ -6,6 +6,7 @@
 #ifndef CORE_SIM_SRC_ACTUATORS_ACTUATOR_IMPL_HPP_
 #define CORE_SIM_SRC_ACTUATORS_ACTUATOR_IMPL_HPP_
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -67,7 +68,12 @@ class ActuatorImpl : public ComponentWithTopicsAndServiceMethods {
     signal_indices_.at(signal_offset) = signal_index;
   }
 
+  // Makes it fail, see docs/faults.md. Returns whether it can do that.
   bool UpdateFaultInjectionEnabledState(bool enabled) {
+    if (type_ == ActuatorType::kWheel ||
+        type_ == ActuatorType::kUnrealVehicle) {
+      return false;
+    }
     is_fault_injected_ = enabled;
     return true;
   };
@@ -273,7 +279,7 @@ class ActuatorImpl : public ComponentWithTopicsAndServiceMethods {
 
  protected:
   ActuatorType type_;
-  bool is_fault_injected_ = false;
+  std::atomic<bool> is_fault_injected_ = false;
   bool enabled_;
   std::string parent_link_;
   std::string child_link_;

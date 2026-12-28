@@ -356,7 +356,7 @@ void Rotor::Impl::UpdateActuatorOutput(const ControlSignals& control_signals,
       jsbsim_model_ != nullptr && 
       !rotor_settings_.jsbsim_state.empty()) {
     const float clamped_cmd =
-        std::clamp(control_signal, 0.0f, 1.0f);
+        is_fault_injected_ ? 0.0f : std::clamp(control_signal, 0.0f, 1.0f);
 
     // send throttle command to JSBSim
     jsbsim_model_->SetPropertyValue(

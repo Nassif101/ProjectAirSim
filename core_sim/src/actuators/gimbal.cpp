@@ -160,6 +160,12 @@ const IController::GimbalState& Gimbal::Impl::GetGimbalState() const {
 
 void Gimbal::Impl::UpdateGimbal(IController::GimbalState& new_state,
                                 const TimeNano sim_dt_nanos) {
+  if (is_fault_injected_) {  // It is stuck where it is
+    gimbal_state_.roll_vel = 0;
+    gimbal_state_.pitch_vel = 0;
+    gimbal_state_.yaw_vel = 0;
+    return;
+  }
   TimeSec dt = SimClock::Get()->NanosToSec(sim_dt_nanos);
   auto roll =
       calcSetpoint(dt, gimbal_state_.roll, new_state.roll, new_state.roll_vel);
