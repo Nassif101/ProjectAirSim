@@ -20,6 +20,8 @@ namespace projectairsim {
 class SensorImpl;
 class ConfigJson;
 class logger;
+class MovingPlace;
+class Surroundings;
 
 enum class SensorType {
   kCamera = 0,
@@ -55,6 +57,17 @@ class Sensor {
   virtual void Initialize(const Kinematics&, const Environment&) = 0;
 
   virtual void Update(const TimeNano, const TimeNano) = 0;
+
+  // Whether it shoots rays to find out what is around it
+  virtual bool LooksAround() const { return false; }
+
+  // Lets a sensor that looks around do that here by itself, on this robot.
+  // Until then, the program that shows the scene has to do it.
+  virtual void LookAt(Surroundings* /*surroundings*/,
+                      const std::string& /*robot*/) {}
+
+  // How its robot moved in the step that its next update is for
+  virtual void SetRobotWay(const MovingPlace& /*way*/) {}
 
  protected:
   explicit Sensor(const std::shared_ptr<SensorImpl>& pimpl);

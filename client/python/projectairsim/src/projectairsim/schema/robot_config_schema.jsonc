@@ -283,6 +283,12 @@
           //Distance Params
           "min-distance": { "type": "number" },
           "max-distance": { "type": "number" },
+          "beam-angle-deg": {
+            "type": "number",
+            "minimum": 0.0,
+            "maximum": 120.0,
+            "description": "From one edge of the beam of a distance sensor to the other. The nearest thing in it counts"
+          },
           //Radar Params
           "fov": { "$ref": "#/definitions/fov" },
           "masks": { "$ref": "#/definitions/masks" },

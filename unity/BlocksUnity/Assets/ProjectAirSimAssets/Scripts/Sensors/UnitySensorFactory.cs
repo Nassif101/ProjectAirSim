@@ -60,11 +60,10 @@ namespace UnityProjectAirSim.Sensors
                     return true;
 
                 default:
-                    // The simulator makes all others itself, except for these two
-                    if (sensorConfig.Type == "radar" || sensorConfig.Type == "distance-sensor")
+                    // The simulator makes all others itself, except for this one
+                    if (sensorConfig.Type == "radar")
                     {
-                        Debug.LogWarning($"{id} sends nothing: there is no " +
-                                         $"{sensorConfig.Type} in Unity yet.");
+                        Debug.LogWarning($"{id} sends nothing: there is no radar in Unity yet.");
                     }
                     return false;
             }

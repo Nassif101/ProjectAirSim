@@ -4,6 +4,8 @@
 // MIT License. All rights reserved.
 // Tests for DistanceSensor sensors
 
+#include <cmath>
+
 #include "core_sim/config_json.hpp"
 #include "core_sim/logger.hpp"
 #include "core_sim/sensors/distance_sensor.hpp"
@@ -178,4 +180,41 @@ TEST(DistanceSensor, DistanceSensorSetting) {
   EXPECT_EQ(DistanceSensor_settings.min_distance, 0.5);
   EXPECT_EQ(DistanceSensor_settings.max_distance, 50.0);
   EXPECT_EQ(DistanceSensor_settings.draw_debug_points, false);
+}
+
+TEST(DistanceSensor, LoadsTheErrorsOfARealSensor) {
+  auto config = projectairsim::Robot::GetBasicDistanceSensorConfig();
+  auto sensor =
+      projectairsim::Robot::MakeDistanceSensor("ID123", true, "ParentLink");
+  projectairsim::Robot::LoadDistanceSensor(sensor, config);
+  const auto& settings = sensor.GetDistanceSensorSettings();
+  EXPECT_EQ(settings.beam_angle_deg, 0.0f);
+  EXPECT_EQ(settings.range_at_10_percent, 0.0f);
+  EXPECT_EQ(settings.range_noise_sigma, 0.0f);
+  EXPECT_EQ(settings.range_noise_sigma_max, 0.0f);
+  EXPECT_EQ(settings.noise_seed, 0u);
+
+  config["beam-angle-deg"] = 3.5;
+  config["range-at-10-percent"] = 20.5;
+  config["range-noise-sigma"] = 0.25;
+  config["range-noise-sigma-max"] = 0.5;
+  config["noise-seed"] = 7;
+  projectairsim::Robot::LoadDistanceSensor(sensor, config);
+  EXPECT_EQ(settings.beam_angle_deg, 3.5f);
+  EXPECT_EQ(settings.range_at_10_percent, 20.5f);
+  EXPECT_EQ(settings.range_noise_sigma, 0.25f);
+  EXPECT_EQ(settings.range_noise_sigma_max, 0.5f);
+  EXPECT_EQ(settings.noise_seed, 7u);
+
+  // Dark surfaces cannot be seen farther than bright ones, up to 50 m here.
+  config["range-at-10-percent"] = 60;
+  projectairsim::Robot::LoadDistanceSensor(sensor, config);
+  EXPECT_EQ(settings.range_at_10_percent, 0.0f);
+}
+
+TEST(DistanceSensor, HasNothingToTellAtFirst) {
+  auto sensor =
+      projectairsim::Robot::MakeDistanceSensor("ID123", true, "ParentLink");
+  EXPECT_EQ(sensor.getOutput().GetTimeStamp(), 0);
+  EXPECT_EQ(sensor.getOutput().GetCurrentDistance(), INFINITY);
 }

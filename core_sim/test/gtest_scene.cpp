@@ -21,12 +21,14 @@
 #include "core_sim/environment.hpp"
 #include "core_sim/error.hpp"
 #include "core_sim/logger.hpp"
+#include "core_sim/message/distance_sensor_message.hpp"
 #include "core_sim/message/lidar_message.hpp"
 #include "core_sim/message/request_message.hpp"
 #include "core_sim/message/response_success_message.hpp"
 #include "core_sim/rays/surroundings.hpp"
 #include "core_sim/runtime_components.hpp"
 #include "core_sim/scene.hpp"
+#include "core_sim/sensors/distance_sensor.hpp"
 #include "core_sim/service_manager.hpp"
 #include "core_sim/world/world_generator.hpp"
 #include "gtest/gtest.h"
@@ -1056,20 +1058,22 @@ json MakeScanner() {
   })"_json;
 }
 
-// Lets a scene run for some steps and gathers what its scanners tell
-std::vector<projectairsim::LidarMessage> GetScans(
-    projectairsim::Scene* scene, int steps, size_t expected,
+// Lets a scene run for some steps and gathers what one of its sensors tells
+template <typename TMessage>
+std::vector<TMessage> GetMessages(
+    projectairsim::Scene* scene, const std::string& sensor_topic, int steps,
+    size_t expected,
     const std::function<void(TimeNano)>& physics_step = [](TimeNano) {}) {
   std::mutex mutex;
-  std::vector<projectairsim::LidarMessage> scans;
+  std::vector<TMessage> messages;
   scene->SetCallbackTopicPublished([&](const std::string& topic,
                                        const projectairsim::MessageType&,
                                        const std::string& body) {
-    if (topic.find("/sensors/Lidar1/lidar") == std::string::npos) return;
-    projectairsim::LidarMessage scan;
-    scan.Deserialize(body);
+    if (topic.find("/sensors/" + sensor_topic) == std::string::npos) return;
+    TMessage message;
+    message.Deserialize(body);
     std::lock_guard<std::mutex> lock(mutex);
-    scans.push_back(scan);
+    messages.push_back(message);
   });
   scene->SetCallbackPhysicsStep(physics_step);
   scene->SetCallbackPhysicsSetWrenches([]() {});
@@ -1079,11 +1083,33 @@ std::vector<projectairsim::LidarMessage> GetScans(
   for (int i = 0; i < 100; ++i) {
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     std::lock_guard<std::mutex> lock(mutex);
-    if (scans.size() >= expected && i >= 5) break;
+    if (messages.size() >= expected && i >= 5) break;
   }
   projectairsim::Simulator::StopScene(*scene);
   scene->SetCallbackTopicPublished(nullptr);
-  return scans;
+  return messages;
+}
+
+std::vector<projectairsim::LidarMessage> GetScans(
+    projectairsim::Scene* scene, int steps, size_t expected,
+    const std::function<void(TimeNano)>& physics_step = [](TimeNano) {}) {
+  return GetMessages<projectairsim::LidarMessage>(scene, "Lidar1/lidar", steps,
+                                                  expected, physics_step);
+}
+
+// Looks straight down
+json MakeAltimeter() {
+  return R"({
+    "id": "Altimeter",
+    "type": "distance-sensor",
+    "enabled": true,
+    "parent-link": "Frame",
+    "report-frequency": 50,
+    "min-distance": 0.5,
+    "max-distance": 30,
+    "beam-angle-deg": 5,
+    "origin": {"xyz": "0 0 0.25", "rpy-deg": "0 -90 0"}
+  })"_json;
 }
 
 }  // namespace
@@ -1206,7 +1232,46 @@ TEST(Scene, LeavesTheLookingToOthersUnlessItIsTold) {
   EXPECT_TRUE(GetScans(&scene, 100, 0).empty());
 }
 
+TEST(Scene, LetsItsDistanceSensorsMeasure) {
+  using projectairsim::DistanceSensorMessage;
+  auto scene = LoadSceneWithSensors(json::array({MakeAltimeter()}));
+  ASSERT_NE(scene.LetSensorsLookAround(), nullptr);
+
+  const auto measured = GetMessages<DistanceSensorMessage>(
+      &scene, "Altimeter/distance_sensor", 34, 5);
+
+  ASSERT_EQ(measured.size(), 5u);  // in 102 ms
+  for (int i = 0; i < 5; ++i) {
+    EXPECT_EQ(measured[i].GetTimeStamp(), (i + 1) * 20000000);
+    EXPECT_NEAR(measured[i].GetCurrentDistance(), 1.75, 0.01);
+    EXPECT_NEAR(measured[i].GetPose().position.z(), -1.75, 1e-5);
+  }
+}
+
+// Flight controllers ask for the latest measurement instead of listening.
+TEST(Scene, MeasuresDistancesForFlightControllersToo) {
+  using projectairsim::DistanceSensorMessage;
+  auto scene = LoadSceneWithSensors(json::array({MakeAltimeter()}), false);
+  scene.LetSensorsLookAround();
+  auto& robot = static_cast<projectairsim::Robot&>(scene.GetActors()[0].get());
+  auto sensor =
+      static_cast<projectairsim::DistanceSensor&>(robot.GetSensors()[0].get());
+  EXPECT_EQ(sensor.getOutput().GetTimeStamp(), 0);
+
+  EXPECT_TRUE(GetMessages<DistanceSensorMessage>(
+                  &scene, "Altimeter/distance_sensor", 34, 0)
+                  .empty());
+
+  EXPECT_EQ(sensor.getOutput().GetTimeStamp(), 100000000);
+  EXPECT_NEAR(sensor.getOutput().GetCurrentDistance(), 1.75, 0.01);
+}
+
 TEST(Scene, LooksAroundOnlyIfASensorNeedsIt) {
   auto scene = LoadSceneWithSensors(json::array());
   EXPECT_EQ(scene.LetSensorsLookAround(), nullptr);
+
+  auto altimeter = MakeAltimeter();
+  altimeter["enabled"] = false;
+  auto other_scene = LoadSceneWithSensors(json::array({altimeter}));
+  EXPECT_EQ(other_scene.LetSensorsLookAround(), nullptr);
 }

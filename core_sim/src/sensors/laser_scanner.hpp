@@ -16,6 +16,7 @@
 #include "core_sim/rays/surroundings.hpp"
 #include "core_sim/sensors/lidar.hpp"
 #include "core_sim/sensors/noise_model_utils.hpp"
+#include "sensors/laser_echoes.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -79,11 +80,6 @@ class LaserScanner {
 
   void AddPoint(const Laser& laser, const Beam& beam, const RayHit& hit,
                 double echo, const VisibleThings& things);
-  // How strong an echo has to be from this distance, so that it sees it nine
-  // times out of ten
-  double GetNeededEcho(double distance) const;
-  // The standard deviation of a range, in m
-  double GetRangeNoise(double distance, double echo) const;
 
   // The points of the scan so far, as they stand in the message
   struct Points {
@@ -98,8 +94,7 @@ class LaserScanner {
   LidarSettings settings_;
   ScanPattern pattern_;
   TimeNano interval_ = 0;    // ns, between two reports
-  double weakening_ = 2.0;   // how fast an echo gets weaker with the distance
-  double dark_range_ = 1.0;  // m, for surfaces that give back 10 %
+  LaserEchoes echoes_;
   Eigen::Isometry3d origin_ = Eigen::Isometry3d::Identity();  // on the robot
   Eigen::Matrix3d scan_turn_ = Eigen::Matrix3d::Identity();
   HiddenThings hidden_;

@@ -115,10 +115,12 @@ add_library(
     sensors/airspeed.cpp
     sensors/sensor.cpp
     sensors/camera.cpp
+    sensors/distance_meter.cpp
     sensors/distance_sensor.cpp
     sensors/imu.cpp
     sensors/barometer.cpp
     sensors/magnetometer.cpp
+    sensors/laser_echoes.cpp
     sensors/laser_scanner.cpp
     sensors/lidar.cpp
     sensors/gps.cpp

@@ -18,16 +18,6 @@ constexpr TimeNano kSecond = 1000000000;
 constexpr TimeNano kRosetteSpreadTime = 20000000;  // ns, see AddRosette()
 constexpr TimeNano kShortestInterval = 20000000;   // ns, between two reports
 
-// How much light the surfaces give back for which data sheets tell the range
-constexpr double kBrightSurface = 0.8;
-constexpr double kDarkSurface = 0.1;
-
-// No two echoes are the same, so there is no sharp limit: a scanner sees 90 %
-// of the echoes that have the needed strength, which is what data sheets mean
-// by a range, and 50 % of those that have kHalfSeen of it.
-constexpr double kEchoNoise = 0.22;
-constexpr double kHalfSeen = 1.0 - 1.2816 * kEchoNoise;
-
 double ToRadians(double degrees) { return degrees * kPi / 180.0; }
 
 // The same direction between 0 and 360 degrees
@@ -40,13 +30,6 @@ double GetWithinOneTurn(double degrees) {
 // Where something points that turns so many times per second, in degrees
 double GetTurn(double frequency, TimeNano time) {
   return GetWithinOneTurn(360.0 * frequency * time / kSecond);
-}
-
-// What comes back of the light, 0 to 1. Less if it falls on something flatly.
-double GetEcho(const Ray& ray, const RayHit& hit) {
-  if (hit.thing < 0) return 0.0;
-  const double straightness = -ray.direction.dot(hit.normal.cast<double>());
-  return hit.reflectivity * std::max(0.0, std::min(1.0, straightness));
 }
 
 }  // namespace
@@ -168,14 +151,12 @@ LaserScanner::LaserScanner(const LidarSettings& settings,
   interval_ = settings.report_frequency < 0.01f
                   ? kShortestInterval
                   : static_cast<TimeNano>(kSecond / settings.report_frequency);
-  if (settings.range_at_10_percent > 0.0f &&
-      settings.range_at_10_percent < settings.range) {
-    weakening_ = std::log(kBrightSurface / kDarkSurface) /
-                 std::log(settings.range / settings.range_at_10_percent);
-  }
-  dark_range_ = settings.range_at_10_percent > 0.0f
-                    ? settings.range_at_10_percent
-                    : settings.range * std::sqrt(kDarkSurface / kBrightSurface);
+  LaserEchoes::Settings echoes;
+  echoes.range = settings.range;
+  echoes.range_at_10_percent = settings.range_at_10_percent;
+  echoes.noise_sigma = settings.range_noise_sigma;
+  echoes.noise_sigma_max = settings.range_noise_sigma_max;
+  echoes_ = LaserEchoes(echoes);
   origin_ = Eigen::Translation3d(settings.origin.translation_.cast<double>()) *
             settings.origin.rotation_.cast<double>().normalized();
   scan_turn_ =
@@ -238,7 +219,8 @@ std::vector<LidarMessage> LaserScanner::Scan(TimeNano start, TimeNano end,
   };
   for (size_t i = 0; i < lasers.size(); ++i) {
     while (lasers[i].time >= scan_end_) finish_scan();
-    AddPoint(lasers[i], beams[i], hits[i], GetEcho(rays[i], hits[i]),
+    AddPoint(lasers[i], beams[i], hits[i],
+             LaserEchoes::GetStrength(rays[i], hits[i]),
              surroundings->GetThings());
   }
   while (scan_end_ <= end) finish_scan();
@@ -272,20 +254,12 @@ LaserScanner::Beam LaserScanner::GetBeam(const Laser& laser) {
 void LaserScanner::AddPoint(const Laser& laser, const Beam& beam,
                             const RayHit& hit, double echo,
                             const VisibleThings& things) {
-  const double needed = GetNeededEcho(hit.distance);
-  bool is_seen = hit.thing >= 0 && hit.distance >= settings_.min_range;
-  double distance = hit.distance;
   // Every laser takes its random numbers, whether it gets to something or not.
   // So its errors don't depend on what the others get to.
-  if (settings_.range_at_10_percent > 0.0f) {
-    const double noise = kEchoNoise * std::min(echo, needed) * noise_.Next();
-    if (echo + noise < needed * kHalfSeen) is_seen = false;
-  }
-  if (settings_.range_noise_sigma > 0.0f ||
-      settings_.range_noise_sigma_max > 0.0f) {
-    const double sigma = GetRangeNoise(hit.distance, echo);
-    distance = std::max(0.0, distance + sigma * noise_.Next());
-  }
+  const bool is_strong = echoes_.IsSeen(hit.distance, echo, &noise_);
+  const double distance = echoes_.AddError(hit.distance, echo, &noise_);
+  const bool is_seen =
+      is_strong && hit.thing >= 0 && hit.distance >= settings_.min_range;
   if (!is_seen && !settings_.report_no_return_points) return;
 
   const Eigen::Vector3f point =
@@ -309,20 +283,6 @@ void LaserScanner::AddPoint(const Laser& laser, const Beam& beam,
     points_.times.push_back(static_cast<float>(
         static_cast<double>(laser.time - scan_end_) / kSecond));
   }
-}
-
-double LaserScanner::GetNeededEcho(double distance) const {
-  return kBrightSurface * std::pow(distance / settings_.range, weakening_);
-}
-
-double LaserScanner::GetRangeNoise(double distance, double echo) const {
-  // Four times as much at twice the distance, and half as much if a surface
-  // gives back twice as much. That fits the curves in data sheets.
-  const double part = distance / dark_range_;
-  const double weakness = std::min(1.0, part * part * kDarkSurface / echo);
-  return settings_.range_noise_sigma +
-         (settings_.range_noise_sigma_max - settings_.range_noise_sigma) *
-             weakness;
 }
 
 }  // namespace projectairsim

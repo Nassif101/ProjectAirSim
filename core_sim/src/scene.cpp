@@ -1194,7 +1194,7 @@ Surroundings* Scene::Impl::LetSensorsLookAround() {
     if (actor->GetType() != ActorType::kRobot) continue;
     auto& robot = static_cast<Robot&>(*actor);
     for (const Sensor& sensor : robot.GetSensors()) {
-      if (sensor.IsEnabled() && sensor.GetType() == SensorType::kLidar) {
+      if (sensor.IsEnabled() && sensor.LooksAround()) {
         robots.push_back(&robot);
         break;
       }

@@ -17,6 +17,7 @@
 #include "core_sim/rays/surroundings.hpp"
 #include "core_sim/sensors/lidar.hpp"
 #include "gtest/gtest.h"
+#include "ray_targets.hpp"
 #include "sensors/laser_scanner.hpp"
 
 namespace microsoft {
@@ -44,32 +45,6 @@ LidarSettings MakeSmallScanner() {
   return settings;
 }
 
-// Endless and upright, seen from both sides. Moves north by `way` in each step.
-class Wall : public RayTarget {
- public:
-  Wall(int thing, double north, float reflectivity, double way = 0.0)
-      : thing_(thing), north_(north), reflectivity_(reflectivity), way_(way) {}
-
-  void Find(const Ray& ray, const HiddenThings& hidden,
-            RayHit* hit) const override {
-    if (hidden.Has(thing_)) return;
-    const double north = north_ - way_ * ray.still_to_come;
-    const double distance = (north - ray.from.x()) / ray.direction.x();
-    if (!(distance > 0.0 && distance < hit->distance)) return;
-    hit->distance = distance;
-    hit->normal =
-        Eigen::Vector3f::UnitX() * (ray.direction.x() > 0 ? -1.0f : 1.0f);
-    hit->thing = thing_;
-    hit->reflectivity = reflectivity_;
-  }
-
- private:
-  int thing_;
-  double north_;
-  float reflectivity_;
-  double way_;
-};
-
 // Notes down the rays that it gets
 class Witness : public RayTarget {
  public:
@@ -90,12 +65,6 @@ class Witness : public RayTarget {
   mutable std::mutex mutex_;
   mutable std::vector<Ray> rays_;
 };
-
-Pose MakePose(double x, double y, double z, double yaw_deg = 0.0) {
-  const double half = yaw_deg * kPi / 360.0;
-  return Pose(Vector3(x, y, z),
-              Quaternion(std::cos(half), 0.0f, 0.0f, std::sin(half)));
-}
 
 // A scanner in a place where there is something to see
 class LaserScannerTest : public ::testing::Test {

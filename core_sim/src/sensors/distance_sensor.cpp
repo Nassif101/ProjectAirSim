@@ -13,7 +13,9 @@
 #include "algorithms.hpp"
 #include "constant.hpp"
 #include "core_sim/logger.hpp"
+#include "core_sim/rays/moving_place.hpp"
 #include "sensor_impl.hpp"
+#include "sensors/distance_meter.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -48,6 +50,10 @@ class DistanceSensor::Impl : public SensorImpl {
 
   void Update(const TimeNano, const TimeNano);
 
+  void LookAt(Surroundings* surroundings, const std::string& robot);
+
+  void SetRobotWay(const MovingPlace& way) { robot_way_ = way; }
+
   void CreateTopics();
 
   const DistanceSensorSettings& GetDistanceSensorSetting() const;
@@ -74,6 +80,11 @@ class DistanceSensor::Impl : public SensorImpl {
 
   Topic distance_sensor_topic;
   std::vector<Topic> topics;
+
+  // Only if it measures here by itself
+  std::unique_ptr<DistanceMeter> meter_;
+  Surroundings* surroundings_ = nullptr;
+  MovingPlace robot_way_;  // during the last step
 };
 
 // class DistanceSensor
@@ -106,6 +117,15 @@ void DistanceSensor::Update(const TimeNano sim_time,
                             const TimeNano sim_dt_nanos) {
   static_cast<DistanceSensor::Impl*>(pimpl.get())
       ->Update(sim_time, sim_dt_nanos);
+}
+
+void DistanceSensor::LookAt(Surroundings* surroundings,
+                            const std::string& robot) {
+  static_cast<DistanceSensor::Impl*>(pimpl.get())->LookAt(surroundings, robot);
+}
+
+void DistanceSensor::SetRobotWay(const MovingPlace& way) {
+  static_cast<DistanceSensor::Impl*>(pimpl.get())->SetRobotWay(way);
 }
 
 const DistanceSensorSettings& DistanceSensor::GetDistanceSensorSettings()
@@ -161,9 +181,18 @@ void DistanceSensor::Impl::Initialize(const Kinematics& kinematics,
 
 void DistanceSensor::Impl::Update(const TimeNano sim_time,
                                   const TimeNano sim_dt_nanos) {
-  //! DistanceSensor updates on render ticks from the Rendering engine
-  //! and therefore does not execute any op specifically at scene/physics
-  //! ticks
+  if (meter_ == nullptr) return;  // the program that shows the scene does it
+  for (const auto& message : meter_->Measure(sim_time - sim_dt_nanos, sim_time,
+                                             robot_way_, surroundings_)) {
+    PublishDistanceSensorMsg(message);
+  }
+}
+
+void DistanceSensor::Impl::LookAt(Surroundings* surroundings,
+                                  const std::string& robot) {
+  surroundings_ = surroundings;
+  meter_ = std::make_unique<DistanceMeter>(distance_sensor_settings,
+                                           topic_path_, robot);
 }
 
 void DistanceSensor::Impl::CreateTopics() {
@@ -236,9 +265,32 @@ void DistanceSensor::Loader::LoadDistanceSensorSettings(
       JsonUtils::GetNumber(json, Constant::Config::max_distance,
                            impl.distance_sensor_settings.max_distance);
 
-  impl.distance_sensor_settings.draw_debug_points =
-      JsonUtils::GetInteger(json, Constant::Config::draw_debug_points,
-                            impl.distance_sensor_settings.draw_debug_points);
+  auto& settings = impl.distance_sensor_settings;
+  settings.draw_debug_points = JsonUtils::GetInteger(
+      json, Constant::Config::draw_debug_points, settings.draw_debug_points);
+
+  settings.beam_angle_deg = JsonUtils::GetNumber<float>(
+      json, Constant::Config::beam_angle_deg, settings.beam_angle_deg);
+  settings.range_at_10_percent =
+      JsonUtils::GetNumber<float>(json, Constant::Config::range_at_10_percent,
+                                  settings.range_at_10_percent);
+  settings.range_noise_sigma = JsonUtils::GetNumber<float>(
+      json, Constant::Config::range_noise_sigma, settings.range_noise_sigma);
+  settings.range_noise_sigma_max =
+      JsonUtils::GetNumber<float>(json, Constant::Config::range_noise_sigma_max,
+                                  settings.range_noise_sigma_max);
+  settings.noise_seed = JsonUtils::GetNumber<uint32_t>(
+      json, Constant::Config::noise_seed, settings.noise_seed);
+
+  if (settings.range_at_10_percent > settings.max_distance) {
+    impl.logger_.LogError(
+        impl.name_,
+        "[%s] 'range-at-10-percent' (%g m) is more than 'max-distance' (%g m), "
+        "which is for bright surfaces. The sensor now sees dark surfaces as "
+        "far as bright ones.",
+        impl.id_.c_str(), settings.range_at_10_percent, settings.max_distance);
+    settings.range_at_10_percent = 0.0f;
+  }
 }
 
 void DistanceSensor::Loader::LoadOriginSetting(const nlohmann::json& json) {

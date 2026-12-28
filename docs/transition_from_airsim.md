@@ -191,7 +191,7 @@ SensorTypes are now denoted with string values instead of enum values:
 | 2 | imu |
 | 3 | gps |
 | 4 | magnetometer |
-| 5 | (distance sensor isn't implemented yet) |
+| 5 | distance-sensor |
 | 6 | lidar |
 
 Make sure to add: `"parent-link": "Frame"` to all sensor configurations.

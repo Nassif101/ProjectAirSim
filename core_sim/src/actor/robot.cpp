@@ -1808,10 +1808,9 @@ void Robot::Impl::UpdateSensors(const TimeNano sim_time,
           }
           static_cast<Imu&>(*sensor).SetMotorSpeeds(motor_speeds);
         }
-        if (sensor->GetType() == SensorType::kLidar) {
+        if (sensor->LooksAround()) {
           const Way way = GetLastWay();
-          static_cast<Lidar&>(*sensor).SetRobotWay(
-              MovingPlace(way.start, way.end));
+          sensor->SetRobotWay(MovingPlace(way.start, way.end));
         }
         // Maybe we need to make this Update method more generalized?
         sensor->Update(sim_time, sim_dt_nanos);
@@ -1823,9 +1822,7 @@ void Robot::Impl::UpdateSensors(const TimeNano sim_time,
 void Robot::Impl::LetSensorsLookAt(Surroundings* surroundings) {
   std::lock_guard<std::mutex> lock(update_lock_);
   for (auto& sensor : sensors_) {
-    if (sensor->GetType() == SensorType::kLidar) {
-      static_cast<Lidar&>(*sensor).LookAt(surroundings, id_);
-    }
+    if (sensor->LooksAround()) sensor->LookAt(surroundings, id_);
   }
 }
 

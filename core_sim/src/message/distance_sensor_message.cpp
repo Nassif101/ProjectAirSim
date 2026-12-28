@@ -5,6 +5,7 @@
 
 #include "core_sim/message/distance_sensor_message.hpp"
 
+#include <limits>
 #include <memory>
 #include <sstream>
 
@@ -22,9 +23,12 @@ class DistanceSensorMessage::Impl : public MessageImpl {
  public:
   Impl();
 
-  Impl(TimeNano time_stamp_val, float current_distance, Pose pose_val);
+  Impl(TimeNano time_stamp_val, float current_distance_val, Pose pose_val,
+       float min_distance_val, float max_distance_val, float beam_angle_val);
 
   ~Impl() override {}
+
+  TimeNano GetTimeStamp() const { return time_stamp; }
 
   const float GetCurrentDistance() const;
 
@@ -34,14 +38,16 @@ class DistanceSensorMessage::Impl : public MessageImpl {
 
   void Deserialize(const std::string& buffer) override;
 
-  MSGPACK_DEFINE_MAP(time_stamp, current_distance, pose);
+  MSGPACK_DEFINE_MAP(time_stamp, current_distance, pose, min_distance,
+                     max_distance, beam_angle);
 
  private:
-  TimeNano time_stamp;
-  float current_distance;
-  float max_distance;
-  float min_distance;
-  PoseMsgpack pose;
+  TimeNano time_stamp = 0;
+  float current_distance = std::numeric_limits<float>::infinity();
+  PoseMsgpack pose = PoseMsgpack(Pose());
+  float min_distance = 0.0f;
+  float max_distance = 0.0f;
+  float beam_angle = 0.0f;
 };
 
 // -----------------------------------------------------------------------------
@@ -50,13 +56,19 @@ class DistanceSensorMessage::Impl : public MessageImpl {
 DistanceSensorMessage::DistanceSensorMessage()
     : Message(std::make_shared<DistanceSensorMessage::Impl>()) {}
 
-DistanceSensorMessage::DistanceSensorMessage(TimeNano time_stamp_val,
-                                             float current_distance_val,
-                                             Pose pose_val)
+DistanceSensorMessage::DistanceSensorMessage(
+    TimeNano time_stamp_val, float current_distance_val, Pose pose_val,
+    float min_distance_val, float max_distance_val, float beam_angle_val)
     : Message(std::make_shared<DistanceSensorMessage::Impl>(
-          time_stamp_val, current_distance_val, pose_val)) {}
+          time_stamp_val, current_distance_val, pose_val, min_distance_val,
+          max_distance_val, beam_angle_val)) {}
 
 DistanceSensorMessage::~DistanceSensorMessage() {}
+
+TimeNano DistanceSensorMessage::GetTimeStamp() const {
+  return static_cast<DistanceSensorMessage::Impl*>(pimpl_.get())
+      ->GetTimeStamp();
+}
 
 const float DistanceSensorMessage::GetCurrentDistance() const {
   return static_cast<DistanceSensorMessage::Impl*>(pimpl_.get())
@@ -82,11 +94,16 @@ DistanceSensorMessage::Impl::Impl()
     : MessageImpl(MessageType::kDistanceSensor) {}
 
 DistanceSensorMessage::Impl::Impl(TimeNano time_stamp_val,
-                                  float current_distance_val, Pose pose_val)
+                                  float current_distance_val, Pose pose_val,
+                                  float min_distance_val,
+                                  float max_distance_val, float beam_angle_val)
     : MessageImpl(MessageType::kDistanceSensor),
       time_stamp(time_stamp_val),
       current_distance(current_distance_val),
-      pose(pose_val) {}
+      pose(pose_val),
+      min_distance(min_distance_val),
+      max_distance(max_distance_val),
+      beam_angle(beam_angle_val) {}
 
 const float DistanceSensorMessage::Impl::GetCurrentDistance() const {
   return current_distance;

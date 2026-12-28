@@ -397,6 +397,7 @@ class Constant {
     static constexpr const char* distance_sensor = "distance-sensor";
     static constexpr const char* min_distance = "min-distance";
     static constexpr const char* max_distance = "max-distance";
+    static constexpr const char* beam_angle_deg = "beam-angle-deg";
     // Segmentation ID config parameters
     static constexpr const char* segmentation = "segmentation";
     static constexpr const char* initialize_ids = "initialize-ids";

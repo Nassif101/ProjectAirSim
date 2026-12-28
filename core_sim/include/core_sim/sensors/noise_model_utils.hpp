@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "core_sim/clock.hpp"
+#include "core_sim/math_utils.hpp"
 
 namespace microsoft {
 namespace projectairsim {

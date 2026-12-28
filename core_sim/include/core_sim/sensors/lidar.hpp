@@ -173,13 +173,9 @@ class Lidar : public Sensor {
 
   const LidarSettings& GetLidarSettings() const;
 
-  // From now on it looks around here by itself. Without this, the program that
-  // shows the scene has to do it and publish what it finds. `robot` is the name
-  // of its robot.
-  void LookAt(Surroundings* surroundings, const std::string& robot);
-
-  // Where its robot was before the last step and where it is now
-  void SetRobotWay(const MovingPlace& way);
+  bool LooksAround() const override { return true; }
+  void LookAt(Surroundings* surroundings, const std::string& robot) override;
+  void SetRobotWay(const MovingPlace& way) override;
 
   void BeginUpdate();
 

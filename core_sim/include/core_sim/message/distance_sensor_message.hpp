@@ -20,11 +20,20 @@ namespace projectairsim {
 
 class DistanceSensorMessage : public Message {
  public:
-  DistanceSensorMessage(TimeNano time_stamp_val, float current_distance, Pose pose_val);
+  // The distance is in m, 0 if something is closer than the sensor can measure,
+  // and infinite if nothing is there. The beam angle is in rad, from one edge
+  // to the other.
+  DistanceSensorMessage(TimeNano time_stamp_val, float current_distance,
+                        Pose pose_val, float min_distance_val = 0.0f,
+                        float max_distance_val = 0.0f,
+                        float beam_angle_val = 0.0f);
 
+  // Nothing measured yet: the time is 0, and the distance infinite
   DistanceSensorMessage();
 
   ~DistanceSensorMessage() override;
+
+  TimeNano GetTimeStamp() const;
 
   const float GetCurrentDistance() const;
 
