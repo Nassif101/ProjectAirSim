@@ -110,6 +110,12 @@ class NavigationFilterTest : public ::testing::Test {
   double barometer_noise = 0, barometer_offset = 0;  // m, down
   double barometer_drift = 0;                        // m/s
 
+  // Another program that finds out where the drone is
+  bool has_program = false;
+  int steps_for_answer = 17;
+  double steps_until_answer_comes = 0;
+  double program_noise = 0, program_heading_noise = 0;  // m and rad
+
   bool has_compass = false;
   double compass_noise = 0;  // rad
 
@@ -127,6 +133,9 @@ class NavigationFilterTest : public ::testing::Test {
     if (steps_ % steps_for_reading == 0) Move();
     const int fix = steps_ - steps_until_fix_comes;
     if (has_gps && fix >= 0 && fix % steps_for_fix == 0) Fix(fix * step);
+    if (has_program && steps_ >= steps_until_answer_comes &&
+        steps_ % steps_for_answer == 0)
+      Answer((steps_ - steps_until_answer_comes) * step);
     if (has_barometer)
       filter.AddBarometerHeight(GetNanos(time_),
                                 GetTruth(time_).position.z() +
@@ -168,10 +177,23 @@ class NavigationFilterTest : public ::testing::Test {
                             GetNoise(gps_noise);
     const TimeNano when = GetNanos(measured);
     const double noise = std::max(gps_noise, 0.01);
-    filter.AddGpsPosition(when, position.x(), position.y(), noise);
+    filter.AddPosition(when, position.x(), position.y(), noise);
     filter.AddGpsHeight(when, position.z(), noise);
     filter.AddVelocity(when, truth.velocity + GetNoise(gps_noise),
                        std::max(gps_noise, 0.02));
+  }
+
+  void Answer(double measured) {
+    const State truth = GetTruth(measured);
+    const Vector position = truth.position + GetNoise(program_noise);
+    const TimeNano when = GetNanos(measured);
+    const double noise = std::max(program_noise, 0.01);
+    filter.AddPosition(when, position.x(), position.y(), noise);
+    filter.AddHeight(when, position.z(), noise);
+    filter.AddHeading(when,
+                      GetHeading(truth.orientation) +
+                          GetNoise(program_heading_noise).x() + 2 * M_PI,
+                      std::max(program_heading_noise, 0.01));
   }
 
   std::mt19937 random_{1};
@@ -388,6 +410,112 @@ TEST_F(NavigationFilterStop, IsNoticedSoonEvenIfTheImuDidNotFeelIt) {
   EXPECT_LT(later.tilt, 3);
 }
 
+// It gets no height from a GPS and nothing from a compass
+TEST_F(NavigationFilterTest, FollowsPositionsFromAnotherProgram) {
+  acceleration_bias = Vector(0.05, -0.04, 0.06);
+  turn_rate_bias = Vector(0.003, -0.002, 0.004);
+  acceleration_noise = 6e-4;
+  turn_rate_noise = 5e-4;
+  has_program = has_barometer = true;
+  program_noise = 0.03;
+  program_heading_noise = 0.02;
+  steps_until_answer_comes = 50;
+  barometer_noise = 0.1;
+  barometer_offset = 5;
+  errors.acceleration_bias = 0.05;
+  errors.turn_rate_bias = 0.003;
+  errors.longest_delay = 0.2;
+  filter = Filter(errors);
+  Begin();
+  Fly(60);
+  const Difference worst = Fly(60);
+  EXPECT_LT(worst.place, 0.08);
+  EXPECT_LT(worst.height, 0.05);
+  EXPECT_LT(worst.velocity, 0.12);
+  EXPECT_LT(worst.tilt, 0.3);
+  EXPECT_LT(worst.heading, 1);
+}
+
+// The drone turns by 5 degrees until an answer comes
+TEST_F(NavigationFilterTest, KnowsHowOldAnAnswerIs) {
+  has_program = true;
+  steps_until_answer_comes = 100;
+  errors.longest_delay = 0.3;
+  filter = Filter(errors);
+  Begin();
+  const Difference worst = Fly(30);
+  EXPECT_LT(worst.place, 0.02);
+  EXPECT_LT(worst.height, 0.02);
+  EXPECT_LT(worst.heading, 0.1);
+}
+
+TEST_F(NavigationFilterTest, KnowsWhereItWasBetweenTwoSteps) {
+  has_program = true;
+  steps_for_answer = 1;
+  steps_until_answer_comes = 10.5;
+  errors.longest_delay = 0.3;
+  filter = Filter(errors);
+  Begin();
+  const Difference worst = Fly(30);  // It turns through all directions
+  EXPECT_LT(worst.place, 1e-3);
+  EXPECT_LT(worst.height, 1e-3);
+  EXPECT_LT(worst.heading, 1e-3);
+}
+
+// More answers are on their way when the first one changes everything
+TEST_F(NavigationFilterTest, CountsAnErrorOnceAlthoughAnswersComeLate) {
+  has_program = true;
+  steps_for_answer = 5;
+  steps_until_answer_comes = 50;
+  errors.longest_delay = 0.3;
+  filter = Filter(errors);
+  State wrong = GetTruth(0);
+  wrong.position += Vector(7, -5, 3);
+  wrong.orientation = Eigen::AngleAxisd(2, Vector::UnitZ()) * wrong.orientation;
+  filter.Start(0, wrong);
+  Fly(0.15);
+  const Difference worst = Fly(1);
+  EXPECT_LT(worst.place, 0.2);
+  EXPECT_LT(worst.height, 0.05);
+  EXPECT_LT(worst.heading, 1);
+}
+
+// The program may count from another place and not know where north is
+TEST_F(NavigationFilterTest, TakesOverThePlaceThatAnotherProgramTells) {
+  has_barometer = true;
+  Begin();
+  Fly(2);
+  const TimeNano now = 2'001'000'000;
+  const State before = filter.GetState(now);
+  const Vector place = before.position + Vector(7, -5, 3);
+  const double heading = GetHeading(before.orientation) + 2;
+  filter.AddPosition(now, place.x(), place.y(), 0.1);
+  filter.AddHeight(now, place.z(), 0.1);
+  filter.AddHeading(now, heading, 0.1);
+  const auto expect_place = [&](double error) {
+    const State state = filter.GetState(now);
+    EXPECT_LT((state.position - place).norm(), error);
+    EXPECT_NEAR(
+        std::remainder(GetHeading(state.orientation) - heading, 2 * M_PI), 0,
+        error);
+  };
+  expect_place(0.01);
+  // The barometer does not pull it back to the old height
+  for (int i = 0; i < 100; ++i)
+    filter.AddBarometerHeight(now, before.position.z(), 0.05);
+  expect_place(0.01);
+  // But a single odd answer later is not worth more than its noise
+  for (int i = 0; i < 20; ++i) {
+    filter.AddPosition(now, place.x(), place.y(), 0.1);
+    filter.AddHeight(now, place.z(), 0.1);
+    filter.AddHeading(now, heading, 0.1);
+  }
+  filter.AddPosition(now, place.x() + 1, place.y(), 0.1);
+  filter.AddHeight(now, place.z() + 1, 0.1);
+  filter.AddHeading(now, heading + 1, 0.1);
+  expect_place(0.12);
+}
+
 TEST_F(NavigationFilterTest, CanStartAnewElsewhere) {
   has_gps = has_compass = true;
   gps_offset = Vector(3, 0, 0);
@@ -402,7 +530,7 @@ TEST_F(NavigationFilterTest, CanStartAnewElsewhere) {
   EXPECT_EQ(now.position, elsewhere.position);
   EXPECT_EQ(now.velocity, elsewhere.velocity);
   // The next position from the GPS counts fully again
-  filter.AddGpsPosition(5'000'000'000, 104, -50, 0.05);
+  filter.AddPosition(5'000'000'000, 104, -50, 0.05);
   EXPECT_NEAR(filter.GetState(5'000'000'000).position.x(), 104, 0.01);
 }
 

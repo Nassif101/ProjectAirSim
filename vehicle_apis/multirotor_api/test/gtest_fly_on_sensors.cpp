@@ -3,8 +3,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <limits>
 #include <memory>
+#include <random>
 #include <string>
+#include <vector>
 
 #include "core_sim/error.hpp"
 #include "flown_drone.hpp"
@@ -77,15 +81,21 @@ json GetRtkSensors() {
 
 class SensorDrone : public FlownDrone {
  public:
-  // It hovers at `start`
+  using Program = std::function<void(FlownDrone&)>;
+
+  // It hovers at `start`. The program does something in every step.
   SensorDrone(ManualClock& clock, const json& sensors, const json& settings,
-              const Vector3& wind = Vector3::Zero())
+              const Vector3& wind = Vector3::Zero(),
+              const Program& program = nullptr)
       : FlownDrone(projectairsim::Scene::MakePathTestRobot(
                        settings.dump().c_str(), "quadrotor-x", 0.055f, 1, 0, 0,
                        sensors.dump().c_str()),
-                   clock, wind),
+                   clock, wind, 1, program),
         now_(clock.now) {
-    on_step = [this] { Compare(); };
+    on_step = [this, program] {
+      if (program) program(*this);
+      Compare();
+    };
   }
 
   using SimpleFlightApi::GetGpsLocationEstimated;
@@ -564,6 +574,311 @@ TEST_F(FlyOnSensors, IgnoresSensorsThatHaveStopped) {
       EXPECT_LT(drone.worst_place, 8) << stopped;
       EXPECT_LT(drone.worst_height, 0.3f) << stopped;
       EXPECT_LT(drone.worst_heading, 5) << stopped;
+    }
+  }
+}
+
+// Finds out where a drone is, but takes a while for it, like a SLAM
+class OtherProgram {
+ public:
+  explicit OtherProgram(const ManualClock& clock, double noise = 0.03,
+                        int delay = 33)
+      : clock_(clock), noise_(noise), delay_(delay) {}
+
+  void operator()(FlownDrone& drone) {
+    const auto& pose = drone.body.state.pose;
+    seen_.push_back({clock_.now, ToMap(pose.position),
+                     TransformUtils::ToRPY(pose.orientation).z() + turn});
+    if (static_cast<int>(seen_.size()) <= delay_) return;
+    const Seen& seen = seen_[seen_.size() - 1 - delay_];
+    if (is_off || seen_.size() % 17 != 0) return;
+    std::vector<double> position;
+    for (int axis = 0; axis < (knows_height ? 3 : 2); ++axis)
+      position.push_back(seen.position[axis] + noise_ * normal_(random_));
+    std::vector<double> heading;
+    if (knows_heading) heading = {seen.heading + noise_ * normal_(random_)};
+    was_useful = drone.SendExternalPosition(position, heading, seen.time,
+                                            noise_, noise_);
+  }
+
+  // Where a place is on the map of the program
+  Eigen::Vector3d ToMap(const Vector3& place) const {
+    return Eigen::AngleAxisd(turn, Eigen::Vector3d::UnitZ()) *
+               place.cast<double>() +
+           offset;
+  }
+
+  // Where its map begins, and how far it is turned
+  Eigen::Vector3d offset = Eigen::Vector3d::Zero();
+  double turn = 0;  // rad
+  bool knows_height = true, knows_heading = true, is_off = false;
+  bool was_useful = false;
+
+ private:
+  struct Seen {
+    TimeNano time;
+    Eigen::Vector3d position;
+    double heading;
+  };
+
+  const ManualClock& clock_;
+  const double noise_;
+  const int delay_;  // steps
+  std::vector<Seen> seen_;
+  std::mt19937 random_{1};
+  std::normal_distribution<double> normal_;
+};
+
+json GetSensorsForIndoors(int seed = 1) {
+  const json sensors = GetRealSensors(seed);
+  return {sensors[0], sensors[2]};  // IMU and barometer
+}
+
+const json kExternal = {{"fly-on-sensors", true},
+                        {"precise-control", true},
+                        {"position-source", "external"}};
+
+TEST_F(FlyOnSensors, FliesOnPositionsFromAnotherProgram) {
+  for (const int seed : {1, 3, 5}) {
+    for (const bool knows_height : {true, false}) {
+      for (const bool knows_heading : {true, false}) {
+        SCOPED_TRACE(std::to_string(seed) + (knows_height ? " height" : "") +
+                     (knows_heading ? " heading" : ""));
+        OtherProgram program(*clock);
+        program.knows_height = knows_height;
+        program.knows_heading = knows_heading;
+        SensorDrone drone(*clock, GetSensorsForIndoors(seed), kExternal,
+                          Vector3::Zero(), std::ref(program));
+        EXPECT_TRUE(program.was_useful);
+        EXPECT_TRUE(drone.GetReadyState().ReadyVal);
+        drone.Forget();
+        EXPECT_TRUE(drone.FlyAround());
+        EXPECT_LT(drone.worst_place, 0.08f);
+        EXPECT_LT(drone.worst_height, knows_height ? 0.05f : 0.4f);
+        EXPECT_LT(drone.worst_speed, knows_heading ? 0.15f : 0.3f);
+        EXPECT_LT(drone.worst_tilt, 1.5f);
+        EXPECT_LT(drone.worst_heading, knows_heading ? 1.2f : 8);
+      }
+    }
+  }
+}
+
+// It does not know where the drone has started, and draws a map of its own. A
+// GPS and a compass would tell the drone something else.
+TEST_F(FlyOnSensors, FliesOnTheMapOfTheOtherProgram) {
+  for (const double turn : {-3.0, -1.0, 0.0, 2.0}) {
+    OtherProgram program(*clock);
+    program.offset = Eigen::Vector3d(10, -7, 5);
+    program.turn = turn;
+    SensorDrone drone(*clock,
+                      turn < 0 ? GetRealSensors() : GetSensorsForIndoors(),
+                      kExternal, Vector3::Zero(), std::ref(program));
+    EXPECT_TRUE(drone.FlyTo({5, 8, -22}, 3));
+    drone.Wait(5);
+    const Eigen::Vector3d goal(5, 8, -22);
+    EXPECT_LT((program.ToMap(drone.body.Position()) - goal).norm(), 0.1);
+    const auto pose = drone.Estimate().pose;
+    EXPECT_LT((pose.position.cast<double>() - goal).norm(), 0.1);
+    const double turned =
+        TransformUtils::ToRPY(pose.orientation).z() -
+        TransformUtils::ToRPY(drone.body.state.pose.orientation).z();
+    EXPECT_NEAR(std::remainder(turned - turn, 2 * M_PI), 0, 0.03) << turn;
+  }
+}
+
+// The simulated IMU knows its heading better than a real one could
+TEST_F(FlyOnSensors, DoesNotUseTheHeadingOfTheImuWithoutAGps) {
+  float headings[2];
+  for (const bool is_wrong : {false, true}) {
+    json sensors = GetSensorsForIndoors();
+    sensors[0]["orientation"]["heading-error-deg"] = is_wrong ? 40 : 0;
+    clock->now = 0;
+    OtherProgram program(*clock);
+    program.knows_heading = false;
+    SensorDrone drone(*clock, sensors, kExternal, Vector3::Zero(),
+                      std::ref(program));
+    drone.Wait(10);
+    headings[is_wrong] = drone.worst_heading;
+  }
+  EXPECT_EQ(headings[0], headings[1]);
+}
+
+TEST_F(FlyOnSensors, TakesTheHeadingOfItsCompassIfTheProgramTellsNone) {
+  json sensors = GetRealSensors();
+  sensors[0]["gyroscope"]["turn-on-bias-sigma"] = 0.02;
+  OtherProgram program(*clock);
+  program.knows_heading = false;
+  SensorDrone drone(*clock, sensors, kExternal, Vector3::Zero(),
+                    std::ref(program));
+  drone.Forget();
+  drone.Wait(20);
+  EXPECT_LT(drone.worst_heading, 3);
+
+  // Until the program tells one, and again after somebody has moved the drone
+  program.knows_heading = true;
+  drone.Wait(1);
+  drone.body.state = Kinematics();
+  drone.body.state.pose.position = Vector3(0, 0, -50);
+  drone.Wait(0.003f);
+  program.knows_heading = false;
+  drone.Forget();
+  drone.Wait(20);
+  EXPECT_LT(drone.worst_heading, 3);
+}
+
+TEST_F(FlyOnSensors, BelievesAsMuchAsTheOtherProgramDoes) {
+  for (const double noise : {0.001, 1.0}) {
+    OtherProgram program(*clock);
+    SensorDrone drone(*clock, GetSensorsForIndoors(), kExternal,
+                      Vector3::Zero(), std::ref(program));
+    program.is_off = true;
+    const auto before = drone.Estimate().pose;
+    const float heading = TransformUtils::ToRPY(before.orientation).z();
+    EXPECT_TRUE(drone.SendExternalPosition(
+        {before.position.x() + 0.2, before.position.y()}, {heading + 0.2}, -1,
+        noise, noise));
+    drone.Wait(0.3f);
+    const auto after = drone.Estimate().pose;
+    const float moved = after.position.x() - before.position.x();
+    const float turned = TransformUtils::ToRPY(after.orientation).z() - heading;
+    if (noise < 0.1) {
+      EXPECT_NEAR(moved, 0.2, 0.06);
+      EXPECT_NEAR(turned, 0.2, 0.03);
+    } else {
+      EXPECT_NEAR(moved, 0, 0.03);
+      EXPECT_NEAR(turned, 0, 0.03);
+    }
+  }
+}
+
+TEST_F(FlyOnSensors, TrustsPositionsThatAreNearlyExact) {
+  for (const double noise : {1e-3, 1e-9}) {
+    OtherProgram program(*clock, noise, 0);
+    SensorDrone drone(*clock, GetSensorsForIndoors(), kExternal,
+                      Vector3::Zero(), std::ref(program));
+    drone.Forget();
+    EXPECT_TRUE(drone.FlyAround());
+    EXPECT_LT(drone.worst_place, 0.02f);
+    EXPECT_LT(drone.worst_height, 0.02f);
+    EXPECT_LT(drone.worst_heading, 1.2f);
+  }
+}
+
+TEST_F(FlyOnSensors, SurvivesWhenTheOtherProgramLosesTrackForAWhile) {
+  OtherProgram program(*clock);
+  SensorDrone drone(*clock, GetSensorsForIndoors(), kExternal, Vector3::Zero(),
+                    std::ref(program));
+  drone.Wait(20);
+  drone.Forget();
+  program.is_off = true;
+  drone.Wait(3);
+  EXPECT_LT(drone.worst_place, 0.5f);
+  EXPECT_TRUE(drone.GetReadyState().ReadyVal);
+  program.is_off = false;
+  drone.Wait(3);
+  drone.Forget();
+  drone.Wait(10);
+  EXPECT_LT(drone.worst_place, 0.06f);
+}
+
+TEST_F(FlyOnSensors, TellsWhichPositionsItDoesNotUse) {
+  SensorDrone drone(*clock, GetSensorsForIndoors(), kExternal);
+  EXPECT_FALSE(drone.GetReadyState().ReadyVal);
+  EXPECT_FALSE(drone.GetReadyState().ReadyMessage.empty());
+  constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
+  constexpr double kInfinity = std::numeric_limits<double>::infinity();
+  using Numbers = std::vector<double>;
+  const TimeNano now = clock->now;
+  const auto send = [&](const Numbers& position, const Numbers& heading = {},
+                        TimeNano time = -1, double position_noise = 0.1,
+                        double heading_noise = 0.1) {
+    return drone.SendExternalPosition(position, heading, time, position_noise,
+                                      heading_noise);
+  };
+  using projectairsim::Error;
+  EXPECT_THROW(send({}), Error);
+  EXPECT_THROW(send({1}), Error);
+  EXPECT_THROW(send({1, 2, 3, 4}), Error);
+  EXPECT_THROW(send({1, kNan}), Error);
+  EXPECT_THROW(send({1, 2, kInfinity}), Error);
+  EXPECT_THROW(send({1, 2}, {1, 2}), Error);
+  EXPECT_THROW(send({1, 2}, {kNan}), Error);
+  for (const double noise : {0.0, -1.0, kNan, kInfinity}) {
+    EXPECT_THROW(send({1, 2}, {}, -1, noise), Error) << noise;
+    EXPECT_THROW(send({1, 2}, {}, -1, 0.1, noise), Error) << noise;
+  }
+  EXPECT_THROW(send({1, 2}, {}, now + 1), Error);
+  drone.Wait(0.1f);
+  EXPECT_FALSE(drone.GetReadyState().ReadyVal);
+
+  drone.Wait(2);
+  const TimeNano later = clock->now;
+  EXPECT_FALSE(send({0, 0}, {}, later - 1'010'000'000));
+  drone.Wait(0.1f);
+  EXPECT_FALSE(drone.GetReadyState().ReadyVal);
+  EXPECT_TRUE(send({0, 0}, {}, later - 800'000'000));
+  EXPECT_TRUE(send({0, 0}));
+  drone.Wait(0.1f);
+  EXPECT_TRUE(drone.GetReadyState().ReadyVal);
+}
+
+// What the program saw before says nothing about the new place
+TEST_F(FlyOnSensors, ForgetsOldPositionsAfterSetPose) {
+  OtherProgram program(*clock);
+  SensorDrone drone(*clock, GetSensorsForIndoors(), kExternal, Vector3::Zero(),
+                    std::ref(program));
+  const TimeNano before = clock->now;
+  program.is_off = true;
+  // This one is still waiting for the next step
+  EXPECT_TRUE(drone.SendExternalPosition({50, 50, 50}, {}, before, 0.1, 0.1));
+  const Vector3 there(-30, 40, -25);
+  drone.body.state = Kinematics();
+  drone.body.state.pose.position = there;
+  drone.Forget();
+  drone.Wait(0.1f);
+  EXPECT_FALSE(drone.SendExternalPosition({0, 0, 0}, {}, before, 0.1, 0.1));
+  EXPECT_LT(drone.worst_place, 0.1f);
+  EXPECT_LT(drone.worst_height, 0.1f);
+  program.is_off = false;
+  drone.Wait(5);
+  EXPECT_LT((drone.body.Position() - there).norm(), 0.3f)
+      << drone.body.Position().transpose();
+  EXPECT_LT(drone.worst_place, 0.2f);
+}
+
+TEST_F(FlyOnSensors, NeedsAnImuButNoGpsForPositionsFromAnotherProgram) {
+  for (const json& sensors : {json::array(), json::array({GetSensor("gps")})}) {
+    const auto robot = projectairsim::Scene::MakePathTestRobot(
+        kExternal.dump().c_str(), "quadrotor-x", 0.055f, 1, 0, 0,
+        sensors.dump().c_str());
+    try {
+      projectairsim::SimpleFlightApi api(robot, nullptr);
+      ADD_FAILURE() << "accepts " << sensors;
+    } catch (const projectairsim::Error& error) {
+      const std::string message = error.what();
+      EXPECT_NE(message.find("no enabled IMU"), std::string::npos) << message;
+      EXPECT_EQ(message.find("GPS"), std::string::npos) << message;
+    }
+  }
+}
+
+TEST_F(FlyOnSensors, OnlyTakesPositionsIfItIsToldTo) {
+  SensorDrone drone(*clock, GetRealSensors(), kPrecise);
+  EXPECT_THROW(drone.SendExternalPosition({0, 0}, {}, -1, 0.1, 0.1),
+               projectairsim::Error);
+  for (const json& settings :
+       {json{{"position-source", "external"}},  // It knows the truth
+        json{{"position-source", "slam"}, {"fly-on-sensors", true}},
+        json{{"position-source", ""}}}) {
+    const auto robot = projectairsim::Scene::MakePathTestRobot(
+        settings.dump().c_str(), "quadrotor-x", 0.055f, 1, 0, 0,
+        GetRealSensors().dump().c_str());
+    try {
+      projectairsim::SimpleFlightApi api(robot, nullptr);
+      ADD_FAILURE() << "accepts " << settings;
+    } catch (const projectairsim::Error& error) {
+      const std::string message = error.what();
+      EXPECT_NE(message.find("position-source"), std::string::npos) << message;
     }
   }
 }

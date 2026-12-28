@@ -149,6 +149,16 @@ class MultirotorApiBase : public IController,
   bool RequestControl(int64_t /*command_start_time_nanos*/) override;
   bool SetMissionMode(int64_t command_start_time_nanos) override;
 
+  // Tells the controller where another program believes the robot is, in the
+  // frame of the scene: north, east, and maybe down (m), and maybe the heading
+  // (rad), at `time_stamp`, or now if that is negative. The noise is a standard
+  // deviation. Returns false if this is too old. Throws an Error if it makes no
+  // sense, or if the controller does not use such positions.
+  virtual bool SendExternalPosition(const std::vector<double>& position,
+                                    const std::vector<double>& heading,
+                                    int64_t time_stamp, double position_noise,
+                                    double heading_noise);
+
   // controller configs
   void SetAngleLevelControllerGains(const std::vector<float>& kp,
                                     const std::vector<float>& ki,

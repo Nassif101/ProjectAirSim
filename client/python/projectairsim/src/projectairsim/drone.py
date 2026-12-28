@@ -11,7 +11,7 @@ import math
 from projectairsim import ProjectAirSimClient, World
 from projectairsim.robot import Robot
 from projectairsim.utils import projectairsim_log, geo_to_ned_coordinates
-from typing import List, Dict
+from typing import List, Dict, Optional
 from projectairsim.types import LandedState
 
 
@@ -151,6 +151,44 @@ class Drone(Robot):
         landed_state = self.client.request(landed_state_req)
         return landed_state
 
+
+    def send_external_position(
+        self,
+        position: List[float],
+        heading: Optional[float] = None,
+        time_stamp: Optional[int] = None,
+        position_noise: float = 0.1,
+        heading_noise: float = 0.1,
+    ) -> bool:
+        """Tells Simple Flight where another program, such as a SLAM, believes that the
+        drone is. Its 'position-source' has to be 'external' for that, see
+        docs/controllers/simple_flight.md
+
+        Args:
+            position (List[float]): north, east, and down in m, in the frame of the
+                scene. Leave down out if it is not known.
+            heading (float): rad to the right of north, or None if it is not known
+            time_stamp (int): the simulated time in ns when the drone was there, such as
+                the time stamp of the picture or scan that shows it. None means now.
+            position_noise (float): the standard deviation of the errors in m
+            heading_noise (float): the standard deviation of the errors in rad
+
+        Returns:
+            bool: False if this came too late, because the drone was there more than
+                1 s ago, or somebody has moved it with set_pose() since then
+        """
+        send_external_position_req: Dict = {
+            "method": f"{self.parent_topic}/SendExternalPosition",
+            "params": {
+                "position": [float(number) for number in position],
+                "heading": [] if heading is None else [float(heading)],
+                "time_stamp": -1 if time_stamp is None else int(time_stamp),
+                "position_noise": float(position_noise),
+                "heading_noise": float(heading_noise),
+            },
+            "version": 1.0,
+        }
+        return self.client.request(send_external_position_req)
 
     async def takeoff_async(
         self, timeout_sec=20, callback: callable = None

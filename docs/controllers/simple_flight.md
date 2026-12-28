@@ -83,6 +83,45 @@ Gains that work with the exact state can still be too nervous, above all those t
 
 The estimate comes from an error-state Kalman filter, as in PX4 and ArduPilot.  It only gets the true state at the start, after `set_pose()`, and for what a real IMU feels but the simulated one does not: that the drone becomes level when it touches the ground, and that it stands still.
 
+## Flying without GPS
+
+Inside a building, a real drone has no GPS.  Something else has to find out where it is, such as a SLAM that looks at the pictures of a camera or the scans of a laser scanner, or cameras on the walls that watch the drone.  With `position-source` set to `external`, a drone that flies on its sensors gets its position from such a program, and needs no `gps`:
+
+``` json
+"simple-flight-api-settings": {
+  "fly-on-sensors": true,
+  "position-source": "external",
+  "precise-control": true,
+  "actuator-order": [
+    ...
+  ]
+}
+```
+
+The program sends what it finds out with `send_external_position()` in Python or `SendExternalPosition()` in C++:
+
+``` python
+def on_scan(topic, scan):
+    north, east, heading = find_the_place_of(scan)  # your SLAM
+    drone.send_external_position(
+        [north, east],
+        heading,
+        scan["time_stamp"],
+        position_noise=0.03,
+        heading_noise=0.02,
+    )
+```
+
+- The position is in meters: north, east, and maybe down.  The heading is in rad to the right of north.  What the program does not know, it leaves out.  Then the height comes from the barometer, and the heading from the magnetometer.  Without a magnetometer, the drone only notices its heading from how it moves, and can be several degrees off.
+- The time stamp says when the drone was there, not when the program has found out.  It is the one of the scan or picture that the program looked at.  Without it, the drone takes the position for its present one, and swings if that is too late.
+- The noise says how much the drone shall trust a position, compared to its motion sensor.  It is the standard deviation of the errors in m and rad.
+- The first position tells the drone where it is.  From then on, `get_ready_state()` says that it is ready, and you can take off.
+- All commands use the map of the program.  So a SLAM can begin at 0, 0 and look along its own north, without knowing where the drone has started in the scene.  The drone does not use its magnetometer any more as soon as the program sends headings.
+- Send at least a few positions per second.  Without them, the drone only feels how it accelerates, and is soon far away from where it believes it is.
+- The call returns `False` for a position that is of no use any more, because it is older than 1 s, or somebody has moved the drone with `set_pose()` since then.
+
+PX4 and ArduPilot do not take these positions from the simulator.  Send them to PX4 as you would on a real drone, with the MAVLink messages `ODOMETRY` or `VISION_POSITION_ESTIMATE`, or through ROS 2.  See [its guide](https://docs.px4.io/main/en/ros/external_position_estimation) for the parameters that it needs.
+
 ## Commanding lean, turn rates, or motors
 
 Simple Flight works in stages.  It turns a position error into a speed, a speed error into a lean, a lean error into a turn rate, and that into the power of the rotors.  A program that does the first stages itself, such as your own position controller, can command a later one:

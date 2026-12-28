@@ -344,6 +344,16 @@ TEST(MavLinkApi, TellsPx4NothingOfSensorsThatHaveStopped) {
       std::make_shared<projectairsim::RealTimeClock>());
 }
 
+// PX4 gets them from the other program itself
+TEST(MavLinkApi, TakesNoPositionsFromOtherPrograms) {
+  const auto robot = projectairsim::Scene::MakePathTestRobot(
+      "{}", "quadrotor-x", 0.055f, 1, 0, 0, "[]", FakePx4::kSettings);
+  RobotFrames frames(robot);
+  projectairsim::MavLinkApi api(robot, &frames);
+  EXPECT_THROW(api.SendExternalPosition({0, 0}, {}, -1, 0.1, 0.1),
+               projectairsim::Error);
+}
+
 TEST(MavLinkApi, TellsPx4HowFarAwayThingsAre) {
   using mavlinkcom::MAV_SENSOR_ORIENTATION;
   auto clock = std::make_shared<ManualClock>();

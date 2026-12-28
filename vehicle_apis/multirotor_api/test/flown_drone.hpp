@@ -111,12 +111,16 @@ class RobotFrames : public projectairsim::TransformTree {
 // Flies the moves of the API with the real controller in a real quadcopter
 class FlownDrone : private RobotFrames, public projectairsim::SimpleFlightApi {
  public:
+  // `on_step` is called from the first step on, and can be replaced later
   FlownDrone(const projectairsim::Robot& robot, ManualClock& clock,
-             const projectairsim::Vector3& wind, float strength = 1)
+             const projectairsim::Vector3& wind, float strength = 1,
+             const std::function<void(FlownDrone&)>& on_first_steps = nullptr)
       : RobotFrames(robot),
         SimpleFlightApi(robot, this),
         robot_(robot),
         clock_(clock) {
+    if (on_first_steps)
+      on_step = [this, on_first_steps] { on_first_steps(*this); };
     body.wind = wind;
     body.strength = strength;
     body.state.pose.position = start;

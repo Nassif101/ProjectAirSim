@@ -61,6 +61,10 @@ class SimpleFlightApi : public VTOLFWApiBase {
   bool Disarm() override;
   bool CanArm() const override;
   ReadyState GetReadyState() const override;
+  bool SendExternalPosition(const std::vector<double>& position,
+                            const std::vector<double>& heading,
+                            int64_t time_stamp, double position_noise,
+                            double heading_noise) override;
   Kinematics GetKinematicsEstimated() const override;
   LandedState GetLandedState() const override;
 
@@ -182,6 +186,7 @@ class SimpleFlightApi : public VTOLFWApiBase {
   std::unique_ptr<AirSimSimpleFlightEstimatorFW> estimator_fw_;
   // Only if it flies on its sensors. Otherwise it knows the truth.
   std::unique_ptr<SensorEstimator> sensor_estimator_;
+  bool takes_external_positions_ = false;
   const Kinematics* true_kinematics_ = nullptr;
   std::unique_ptr<simple_flight::IFirmware> firmware_;
   uint64_t millis_rc_input_last_update_ =

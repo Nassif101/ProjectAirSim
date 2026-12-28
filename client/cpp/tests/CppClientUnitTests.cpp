@@ -3,6 +3,7 @@
 #include <ProjectAirSimMessage/request_message.hpp>
 #include <ProjectAirSimMessage/response_message.hpp>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -1109,6 +1110,29 @@ bool TestDroneAPIsUseExpectedServiceMethods() {
        [](const json& p) {
          return p["fault"] == "drift" && p["seconds"] == 2.5f &&
                 p["drift"] == json::array({1.0f, 0.5f});
+       }},
+      {"SendExternalPosition",
+       [&]() {
+         return env.drone->SendExternalPosition(asc::Vector3(1.0f, 2.0f, -3.0f),
+                                                0.5f, 3000000, 0.25f, 0.125f,
+                                                &bool_out);
+       },
+       "/Sim/SceneUnit/robots/Drone1/SendExternalPosition",
+       [](const json& p) {
+         return p["position"] == json::array({1.0f, 2.0f, -3.0f}) &&
+                p["heading"] == json::array({0.5f}) &&
+                p["time_stamp"] == 3000000 && p["position_noise"] == 0.25f &&
+                p["heading_noise"] == 0.125f;
+       }},
+      {"SendExternalPosition without height and heading",
+       [&]() {
+         return env.drone->SendExternalPosition(asc::Vector3(1.0f, 2.0f, NAN),
+                                                NAN, -1, 0.1f, 0.1f, &bool_out);
+       },
+       "/Sim/SceneUnit/robots/Drone1/SendExternalPosition",
+       [](const json& p) {
+         return p["position"] == json::array({1.0f, 2.0f}) &&
+                p["heading"] == json::array() && p["time_stamp"] == -1;
        }},
       {"SetExternalForce",
        [&]() {

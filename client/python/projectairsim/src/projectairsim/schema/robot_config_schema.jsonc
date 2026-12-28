@@ -118,6 +118,7 @@
             "actuator-order": { "$ref": "#/definitions/actuator-order" },
             "precise-control": { "type": "boolean", "default": false },
             "fly-on-sensors": { "type": "boolean", "default": false },
+            "position-source": { "type": "string", "enum": [ "gps", "external" ], "default": "gps" },
             "parameters": {
               "type": "object",
               "additionalProperties": { "type": "number" }

@@ -5,6 +5,9 @@
 #define MULTIROTOR_API_INCLUDE_SENSOR_ESTIMATOR_HPP_
 
 #include <atomic>
+#include <mutex>
+#include <optional>
+#include <vector>
 
 #include "core_sim/actor/robot.hpp"
 #include "core_sim/earth_utils.hpp"
@@ -19,13 +22,25 @@ namespace microsoft {
 namespace projectairsim {
 
 // Works out the state of a robot from the readings of its own sensors, for a
-// controller that shall not know the truth. It needs an IMU and a GPS. The
-// height comes from the barometer too, if there is one, and the heading from
-// the magnetometer instead of the IMU.
+// controller that shall not know the truth. It needs an IMU, and either a GPS
+// or another program that finds out where the robot is. The height comes from
+// the barometer too, if there is one, and the heading from the magnetometer
+// instead of the IMU, unless the other program tells the heading.
 class SensorEstimator {
  public:
+  enum class PositionSource { kGps, kExternal };
+
+  // Where the robot was according to another program, such as a SLAM
+  struct ExternalPosition {
+    TimeNano time;
+    std::vector<double> position;   // m to the north and east, maybe also down
+    std::optional<double> heading;  // rad to the right of north
+    double position_noise = 0.1;    // m, the standard deviation
+    double heading_noise = 0.1;     // rad
+  };
+
   // Throws an Error if the robot does not have the sensors that it needs
-  explicit SensorEstimator(const Robot& robot);
+  SensorEstimator(const Robot& robot, PositionSource source);
 
   // Begins at the true state
   void Start(const Kinematics& truth);
@@ -35,9 +50,13 @@ class SensorEstimator {
   // and NoticeRest().
   void Update(const Kinematics& truth);
 
+  // Takes it in with the next Update(). Returns false if it is too old. Another
+  // thread may call this. Throws an Error if the time is in the future.
+  bool AddExternalPosition(const ExternalPosition& position);
+
   const Kinematics& GetKinematics() const { return estimate_; }
 
-  // False until the GPS knows where the robot is
+  // False until the first position from the GPS or from another program
   bool IsReady() const { return is_ready_; }
 
  private:
@@ -46,6 +65,7 @@ class SensorEstimator {
   void ReadImu();
   void SmoothTurnRate(const NavigationFilter::Vector& turn_rate, double dt);
   void ReadGps();
+  void ReadExternalPositions();
   void ReadBarometer();
   void ReadMagnetometer();
   void NoticeRest(const Kinematics& truth);
@@ -53,7 +73,7 @@ class SensorEstimator {
 
   const Robot& robot_;
   const Imu* imu_ = nullptr;
-  const Gps* gps_ = nullptr;
+  const Gps* gps_ = nullptr;  // Missing if another program tells the position
   const Barometer* barometer_ = nullptr;        // Can be missing
   const Magnetometer* magnetometer_ = nullptr;  // Can be missing
 
@@ -64,7 +84,12 @@ class SensorEstimator {
   Kinematics estimate_;
   std::atomic<bool> is_ready_{false};  // Other threads ask for it
 
+  std::mutex external_lock_;                          // for these two
+  std::vector<ExternalPosition> external_positions_;  // The new ones
+  // Then it is that on the map of the other program, which can be turned
+  bool is_told_heading_ = false;
   TimeNano start_time_ = 0;
+
   TimeNano now_ = 0, step_ = 0;  // The time of this step, and its length
   Kinematics last_truth_;
   TimeNano moved_at_ = 0;

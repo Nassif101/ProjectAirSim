@@ -66,13 +66,19 @@ class NavigationFilter {
   void AddUnfeltMotion(const Vector& velocity_change, const Rotation& turn);
 
   // What the other sensors have measured at `time`, and the standard deviation
-  // of their noise. Until the first position from the GPS, the filter stays
-  // with the place where it has started. Heights are always seen from there.
-  void AddGpsPosition(TimeNano time, double north, double east, double noise);
+  // of their noise. Until the first position, the filter stays with the place
+  // where it has started. The GPS and the barometer only tell how the height
+  // changes. AddHeight() is for something that knows it, and from then on
+  // counts instead of the height of the start.
+  void AddPosition(TimeNano time, double north, double east, double noise);
+  void AddHeight(TimeNano time, double down, double noise);
   void AddGpsHeight(TimeNano time, double down, double noise);
   void AddBarometerHeight(TimeNano time, double down, double noise);
   void AddVelocity(TimeNano time, const Vector& velocity, double noise);
-  // How much further to the right the robot really faces, in rad
+  // Where the robot faced at `time`, in rad to the right of north. The first
+  // one counts instead of the heading at the start.
+  void AddHeading(TimeNano time, double heading, double noise);
+  // How much further to the right the robot really faces now, in rad
   void AddHeadingError(double heading_error, double noise);
 
   // The last reading of the IMU also tells what has happened since then
@@ -88,12 +94,15 @@ class NavigationFilter {
   struct Past {
     TimeNano time;
     Vector position, velocity;
+    double heading;  // rad
   };
 
   void Remember();
   Past GetPast(TimeNano time) const;
   // The uncertainty grows with the time since the last call
   void GrowUncertainty();
+  // From now on this state can be anything, about so far from where it is
+  void Forget(int state, double uncertainty);
   // Something that is the sum of these states is off by `error`
   void Correct(std::initializer_list<int> states, double error, double noise);
 
@@ -102,7 +111,7 @@ class NavigationFilter {
   State state_;
   Vector acceleration_bias_, turn_rate_bias_;
   double barometer_offset_ = 0, gps_height_offset_ = 0;
-  bool has_gps_position_ = false;
+  bool has_position_ = false, has_height_ = false, has_heading_ = false;
   StateMatrix covariance_;  // of the errors of all these
 
   // What the IMU has told since the last GrowUncertainty()
@@ -112,6 +121,7 @@ class NavigationFilter {
 
   std::deque<Past> past_;  // oldest first
   Vector position_corrections_, velocity_corrections_;
+  double heading_corrections_ = 0;
 };
 
 }  // namespace projectairsim

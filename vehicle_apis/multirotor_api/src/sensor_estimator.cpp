@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 #include "core_sim/error.hpp"
 
@@ -38,6 +39,9 @@ constexpr double kFarOff = 1;        // m, then it jumps after all
 // another heading takes the most power for the least effect and is slow anyway.
 constexpr double kTurnRateCutoff[] = {40, 40, 10};  // Hz
 
+// So old a position from another program may be
+constexpr double kLongestDelay = 1;  // s
+
 // What the IMU does not feel is told to the filter if it is more than this
 constexpr float kUnfeltSpeed = 0.05f;           // m/s
 constexpr double kUnfeltTurn = 0.5 * kDegrees;  // rad
@@ -65,15 +69,17 @@ Rotation ToRotation(const Vector& turn) {
 
 }  // namespace
 
-SensorEstimator::SensorEstimator(const Robot& robot)
+SensorEstimator::SensorEstimator(const Robot& robot, PositionSource source)
     : robot_(robot), filter_(NavigationFilter::Errors()) {
+  const bool needs_gps = source == PositionSource::kGps;
   for (const auto& sensor_ref : robot.GetSensors()) {
     const Sensor& sensor = sensor_ref.get();
     if (!sensor.IsEnabled()) continue;
     // The first one of each kind
     if (sensor.GetType() == SensorType::kImu && imu_ == nullptr)
       imu_ = static_cast<const Imu*>(&sensor);
-    else if (sensor.GetType() == SensorType::kGps && gps_ == nullptr)
+    else if (sensor.GetType() == SensorType::kGps && gps_ == nullptr &&
+             needs_gps)
       gps_ = static_cast<const Gps*>(&sensor);
     else if (sensor.GetType() == SensorType::kBarometer &&
              barometer_ == nullptr)
@@ -82,8 +88,9 @@ SensorEstimator::SensorEstimator(const Robot& robot)
              magnetometer_ == nullptr)
       magnetometer_ = static_cast<const Magnetometer*>(&sensor);
   }
-  if (imu_ == nullptr || gps_ == nullptr) {
-    throw Error("'fly-on-sensors' needs an IMU and a GPS, but robot '" +
+  if (imu_ == nullptr || (gps_ == nullptr && needs_gps)) {
+    throw Error(std::string("'fly-on-sensors' needs an IMU") +
+                (needs_gps ? " and a GPS" : "") + ", but robot '" +
                 robot.GetID() + "' has no enabled " +
                 (imu_ == nullptr ? "IMU" : "GPS") + " in its 'sensors'.");
   }
@@ -116,12 +123,15 @@ NavigationFilter::Errors SensorEstimator::GetErrors() const {
   at_least(errors.turn_rate_bias_walk,
            gyro.bias_stability / std::sqrt(gyro.tau));
 
-  const auto& gps = gps_->GetGpsSettings();
-  at_least(errors.gps_walk, GetWalk(gps.horizontal_drift_sigma,
-                                    gps.horizontal_drift_time_constant));
-  errors.gps_height_drift = gps.vertical_drift_sigma;
-  errors.gps_height_drift_time = gps.vertical_drift_time_constant;
-  errors.longest_delay = gps.update_latency + 0.1;
+  errors.longest_delay = kLongestDelay + 0.1;
+  if (gps_ != nullptr) {
+    const auto& gps = gps_->GetGpsSettings();
+    at_least(errors.gps_walk, GetWalk(gps.horizontal_drift_sigma,
+                                      gps.horizontal_drift_time_constant));
+    errors.gps_height_drift = gps.vertical_drift_sigma;
+    errors.gps_height_drift_time = gps.vertical_drift_time_constant;
+    errors.longest_delay = gps.update_latency + 0.1;
+  }
 
   if (barometer_ != nullptr) {
     const auto& barometer = barometer_->GetBarometerSettings();
@@ -134,9 +144,14 @@ NavigationFilter::Errors SensorEstimator::GetErrors() const {
 }
 
 void SensorEstimator::Start(const Kinematics& truth) {
-  now_ = SimClock::Get()->NowSimNanos();
-  start_time_ = moved_at_ = now_;
+  now_ = moved_at_ = SimClock::Get()->NowSimNanos();
   last_truth_ = truth;
+  {
+    std::lock_guard<std::mutex> lock(external_lock_);
+    start_time_ = now_;
+    external_positions_.clear();
+  }
+  is_told_heading_ = false;
 
   NavigationFilter::State state;
   state.position = truth.pose.position.cast<double>();
@@ -178,9 +193,10 @@ void SensorEstimator::Update(const Kinematics& truth) {
   last_truth_ = truth;
 
   ReadImu();
-  ReadGps();
+  if (gps_ != nullptr) ReadGps();
+  ReadExternalPositions();
   if (barometer_ != nullptr) ReadBarometer();
-  if (magnetometer_ != nullptr) ReadMagnetometer();
+  if (magnetometer_ != nullptr && !is_told_heading_) ReadMagnetometer();
   NoticeRest(truth);
   WriteEstimate(false);
 }
@@ -220,7 +236,9 @@ void SensorEstimator::ReadImu() {
     last_turn_time_ = measured;
   }
 
-  if (magnetometer_ == nullptr) {
+  // The simulated IMU knows its heading. That would be too good to be true for
+  // a robot that flies on what another program sees.
+  if (magnetometer_ == nullptr && gps_ != nullptr) {
     const Rotation error = reading.GetOrientation().cast<double>() *
                            filter_.GetState(measured).orientation.conjugate();
     const Eigen::AngleAxisd turn(error);
@@ -260,7 +278,7 @@ void SensorEstimator::ReadGps() {
       EarthUtils::GeodeticToNed(fix.GetGeoPoint(),
                                 robot_.GetEnvironment().home_geo_point)
           .cast<double>();
-  filter_.AddGpsPosition(
+  filter_.AddPosition(
       measured, position.x(), position.y(),
       std::max<double>(kGpsNoise, settings.horizontal_noise_sigma));
   filter_.AddGpsHeight(
@@ -270,6 +288,37 @@ void SensorEstimator::ReadGps() {
       measured, fix.GetVelocity().cast<double>(),
       std::max<double>(kGpsSpeedNoise, settings.velocity_noise_sigma));
   is_ready_ = true;
+}
+
+bool SensorEstimator::AddExternalPosition(const ExternalPosition& position) {
+  const TimeNano now = SimClock::Get()->NowSimNanos();
+  if (position.time > now) {
+    throw Error("This position is from " + std::to_string(position.time) +
+                " ns, but the simulated time is only " + std::to_string(now) +
+                " ns. Use the time stamp of what it was worked out from.");
+  }
+  std::lock_guard<std::mutex> lock(external_lock_);
+  const TimeNano oldest = now - std::llround(kLongestDelay * 1e9);
+  if (position.time < std::max(start_time_, oldest)) return false;
+  external_positions_.push_back(position);
+  return true;
+}
+
+void SensorEstimator::ReadExternalPositions() {
+  std::vector<ExternalPosition> positions;
+  {
+    std::lock_guard<std::mutex> lock(external_lock_);
+    positions.swap(external_positions_);
+  }
+  for (const auto& [time, position, heading, position_noise, heading_noise] :
+       positions) {
+    filter_.AddPosition(time, position.at(0), position.at(1), position_noise);
+    if (position.size() > 2)
+      filter_.AddHeight(time, position[2], position_noise);
+    if (heading) filter_.AddHeading(time, *heading, heading_noise);
+    is_told_heading_ |= heading.has_value();
+    is_ready_ = true;
+  }
 }
 
 void SensorEstimator::ReadBarometer() {

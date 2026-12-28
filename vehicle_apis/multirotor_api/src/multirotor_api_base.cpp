@@ -11,6 +11,7 @@
 #include <iostream>
 #include <vector>
 
+#include "core_sim/error.hpp"
 #include "core_sim/math_utils.hpp"
 #include "core_sim/message/flight_control_setpoint_message.hpp"
 #include "core_sim/physics_common_utils.hpp"
@@ -313,6 +314,14 @@ void MultirotorApiBase::RegisterServiceMethods() {
   method_handler =
       method.CreateMethodHandler(&MultirotorApiBase::SetMissionMode, *this);
   sim_robot_.RegisterServiceMethod(method, method_handler);
+
+  // Register SendExternalPosition
+  method = ServiceMethod(
+      "SendExternalPosition",
+      {"position", "heading", "time_stamp", "position_noise", "heading_noise"});
+  method_handler = method.CreateMethodHandler(
+      &MultirotorApiBase::SendExternalPosition, *this);
+  sim_robot_.RegisterServiceMethod(method, method_handler);
 }
 
 bool MultirotorApiBase::TakeoffServiceMethod(
@@ -508,6 +517,14 @@ bool MultirotorApiBase::CancelLastTask() {
 
 bool MultirotorApiBase::RequestControl(int64_t /*command_start_time_nanos*/) {
   return false;
+}
+
+bool MultirotorApiBase::SendExternalPosition(const std::vector<double>&,
+                                             const std::vector<double>&,
+                                             int64_t, double, double) {
+  throw Error(
+      "This flight controller takes no positions through the simulator. Only "
+      "Simple Flight does.");
 }
 
 bool MultirotorApiBase::SetMissionMode(int64_t /*command_start_time_nanos*/) {

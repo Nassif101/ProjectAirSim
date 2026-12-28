@@ -81,6 +81,22 @@ class Drone {
   ASC_DECL Status GetReadyState(ReadyState* pready_state_out) const;
   ASC_DECL Status GetLandedState(LandedState* planded_state_out) const;
 
+  // Tells Simple Flight where another program, such as a SLAM, believes that
+  // the drone is. Its "position-source" has to be "external" for that, see
+  // docs/controllers/simple_flight.md.
+  // The position is in m in the frame of the scene, and the heading in rad to
+  // the right of north. Position.z and the heading can be NaN if they are not
+  // known. The time is the simulated one when the drone was there, such as the
+  // time stamp of the picture or scan that shows it, or negative for now. The
+  // noise is the standard deviation of the errors in m and rad. The result is
+  // false if this came too late, because the drone was there more than 1 s ago,
+  // or somebody has moved it with SetPose() since then.
+  ASC_DECL Status SendExternalPosition(const Vector3& position, float heading,
+                                       TimeNano time_stamp,
+                                       float position_noise,
+                                       float heading_noise,
+                                       bool* pf_success_out);
+
   // Topic names
   ASC_DECL size_t GetRobotInfoCount(void) const;
   ASC_DECL const char* GetRobotInfoName(int iname) const;

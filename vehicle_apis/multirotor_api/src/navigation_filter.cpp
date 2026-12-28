@@ -31,6 +31,8 @@ constexpr double kVelocityAtStart = 0.05;  // m/s
 constexpr double kPositionAtStart = 0.01;  // m
 constexpr double kUnknown = 1000;          // m
 
+constexpr double kUnknownHeading = M_PI;  // rad
+
 // The uncertainty does not have to grow in every step
 constexpr double kGrowthInterval = 0.01;  // s
 
@@ -41,6 +43,11 @@ Rotation ToRotation(const Vector& turn) {
 }
 
 double Square(double value) { return value * value; }
+
+double GetHeading(const Rotation& rotation) {
+  const Vector ahead = rotation * Vector::UnitX();
+  return std::atan2(ahead.y(), ahead.x());
+}
 
 // a.cross(b) = GetCrossMatrix(a) * b
 Eigen::Matrix3d GetCrossMatrix(const Vector& a) {
@@ -61,7 +68,7 @@ void NavigationFilter::Start(TimeNano time, const State& state) {
   acceleration_bias_.setZero();
   turn_rate_bias_.setZero();
   barometer_offset_ = gps_height_offset_ = 0;
-  has_gps_position_ = false;
+  has_position_ = has_height_ = has_heading_ = false;
 
   StateVector uncertainty;
   uncertainty << kTiltAtStart, kTiltAtStart, kHeadingAtStart,
@@ -77,6 +84,7 @@ void NavigationFilter::Start(TimeNano time, const State& state) {
 
   position_corrections_.setZero();
   velocity_corrections_.setZero();
+  heading_corrections_ = 0;
   past_.clear();
   Remember();
 }
@@ -113,20 +121,26 @@ void NavigationFilter::AddUnfeltMotion(const Vector& velocity_change,
   Remember();
 }
 
-void NavigationFilter::AddGpsPosition(TimeNano time, double north, double east,
-                                      double noise) {
-  if (!has_gps_position_) {
-    // From now on only the GPS tells where the robot is
-    has_gps_position_ = true;
-    for (const int state : {kPosition, kPosition + 1}) {
-      covariance_.row(state).setZero();
-      covariance_.col(state).setZero();
-      covariance_(state, state) = Square(kUnknown);
-    }
+void NavigationFilter::AddPosition(TimeNano time, double north, double east,
+                                   double noise) {
+  if (!has_position_) {
+    has_position_ = true;
+    Forget(kPosition, kUnknown);
+    Forget(kPosition + 1, kUnknown);
   }
   const Vector past = GetPast(time).position;
   Correct({kPosition}, north - past.x() - position_corrections_.x(), noise);
   Correct({kPosition + 1}, east - past.y() - position_corrections_.y(), noise);
+}
+
+void NavigationFilter::AddHeight(TimeNano time, double down, double noise) {
+  if (!has_height_) {
+    has_height_ = true;
+    Forget(kPosition + 2, kUnknown);
+    Forget(kBarometerOffset, kUnknown);  // It was relative to the old height
+  }
+  const double past = GetPast(time).position.z() + position_corrections_.z();
+  Correct({kPosition + 2}, down - past, noise);
 }
 
 void NavigationFilter::AddGpsHeight(TimeNano time, double down, double noise) {
@@ -150,6 +164,15 @@ void NavigationFilter::AddVelocity(TimeNano time, const Vector& velocity,
             velocity[axis] - past[axis] - velocity_corrections_[axis], noise);
 }
 
+void NavigationFilter::AddHeading(TimeNano time, double heading, double noise) {
+  if (!has_heading_) {
+    has_heading_ = true;
+    Forget(kTurn + 2, kUnknownHeading);
+  }
+  const double past = GetPast(time).heading + heading_corrections_;
+  AddHeadingError(std::remainder(heading - past, 2 * M_PI), noise);
+}
+
 void NavigationFilter::AddHeadingError(double heading_error, double noise) {
   Correct({kTurn + 2}, heading_error, noise);
 }
@@ -168,7 +191,8 @@ NavigationFilter::State NavigationFilter::GetState(TimeNano now) const {
 
 void NavigationFilter::Remember() {
   past_.push_back({time_, state_.position - position_corrections_,
-                   state_.velocity - velocity_corrections_});
+                   state_.velocity - velocity_corrections_,
+                   GetHeading(state_.orientation) - heading_corrections_});
   // One of them has to be as old as the oldest measurement
   const TimeNano oldest = time_ - std::llround(errors_.longest_delay * 1e9);
   while (past_.size() > 1 && past_[1].time <= oldest) past_.pop_front();
@@ -178,7 +202,8 @@ NavigationFilter::Past NavigationFilter::GetPast(TimeNano time) const {
   if (time >= time_) {
     const State state = GetState(time);
     return {time, state.position - position_corrections_,
-            state.velocity - velocity_corrections_};
+            state.velocity - velocity_corrections_,
+            GetHeading(state.orientation) - heading_corrections_};
   }
   auto after = past_.end() - 1;
   while (after != past_.begin() && (after - 1)->time >= time) --after;
@@ -186,8 +211,16 @@ NavigationFilter::Past NavigationFilter::GetPast(TimeNano time) const {
   const Past& before = *(after - 1);
   const double share = static_cast<double>(time - before.time) /
                        static_cast<double>(after->time - before.time);
+  const double turn = std::remainder(after->heading - before.heading, 2 * M_PI);
   return {time, before.position + share * (after->position - before.position),
-          before.velocity + share * (after->velocity - before.velocity)};
+          before.velocity + share * (after->velocity - before.velocity),
+          before.heading + share * turn};
+}
+
+void NavigationFilter::Forget(int state, double uncertainty) {
+  covariance_.row(state).setZero();
+  covariance_.col(state).setZero();
+  covariance_(state, state) = Square(uncertainty);
 }
 
 void NavigationFilter::GrowUncertainty() {
@@ -243,6 +276,7 @@ void NavigationFilter::Correct(std::initializer_list<int> states, double error,
   state_.position += change.segment<3>(kPosition);
   velocity_corrections_ += change.segment<3>(kVelocity);
   position_corrections_ += change.segment<3>(kPosition);
+  heading_corrections_ += change[kTurn + 2];
   turn_rate_bias_ += change.segment<3>(kTurnRateBias);
   acceleration_bias_ += change.segment<3>(kAccelerationBias);
   barometer_offset_ += change[kBarometerOffset];

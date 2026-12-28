@@ -5,16 +5,17 @@
 
 #include "Drone.h"
 
+#include <cmath>
 #include <exception>
 #include <limits>
 #include <regex>
 #include <unordered_set>
 
-#include "ProjectAirsimClient.h"
-#include "ProjectAirSimMessage/response_message.hpp"
 #include "AsyncResultInternal.h"
 #include "Common.h"
 #include "JSONUtils.h"
+#include "ProjectAirSimMessage/response_message.hpp"
+#include "ProjectAirsimClient.h"
 #include "pch.h"
 
 namespace microsoft {
@@ -34,6 +35,9 @@ class Drone::Impl {
   Status EnableAPIControl(bool* pf_is_enabled_out);
   Status GetLandedState(LandedState* planded_state_out) const;
   Status GetReadyState(ReadyState* pready_state_out) const;
+  Status SendExternalPosition(const Vector3& position, float heading,
+                              TimeNano time_stamp, float position_noise,
+                              float heading_noise, bool* pf_success_out);
   Status GetCameraRay(const std::string& str_camera_name, ImageType image_type,
                       int x, int y, Pose* ppose_out);
   Status GetIMUData(const std::string& str_sensor_name, json* pjson_out) const;
@@ -274,6 +278,16 @@ ASC_DECL Status Drone::CanArm(bool* pf_can_be_armed_out) const {
 
 ASC_DECL Status Drone::GetReadyState(ReadyState* pready_state_out) const {
   RETURN_CATCH_STATUS(pimpl_->GetReadyState(pready_state_out));
+}
+
+ASC_DECL Status Drone::SendExternalPosition(const Vector3& position,
+                                            float heading, TimeNano time_stamp,
+                                            float position_noise,
+                                            float heading_noise,
+                                            bool* pf_success_out) {
+  RETURN_CATCH_STATUS(pimpl_->SendExternalPosition(
+      position, heading, time_stamp, position_noise, heading_noise,
+      pf_success_out));
 }
 
 ASC_DECL Status Drone::GetLandedState(LandedState* planded_state_out) const {
@@ -736,6 +750,24 @@ Status Drone::Impl::GetReadyState(ReadyState* pready_state_out) const {
     *pready_state_out = json_response;
 
   return (status);
+}
+
+Status Drone::Impl::SendExternalPosition(const Vector3& position, float heading,
+                                         TimeNano time_stamp,
+                                         float position_noise,
+                                         float heading_noise,
+                                         bool* pf_success_out) {
+  std::vector<float> known_position = {position.x, position.y};
+  if (!std::isnan(position.z)) known_position.push_back(position.z);
+  std::vector<float> known_heading;
+  if (!std::isnan(heading)) known_heading.push_back(heading);
+  return (RequestDrone("SendExternalPosition",
+                       json{{"position", known_position},
+                            {"heading", known_heading},
+                            {"time_stamp", time_stamp},
+                            {"position_noise", position_noise},
+                            {"heading_noise", heading_noise}},
+                       pf_success_out));
 }
 
 Status Drone::Impl::GetLandedState(LandedState* planded_state_out) const {

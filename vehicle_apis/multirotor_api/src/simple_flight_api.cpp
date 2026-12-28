@@ -11,9 +11,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <mutex>
 
 #include "core_sim/actuators/rotor.hpp"
+#include "core_sim/error.hpp"
 #include "core_sim/message/flight_control_rc_input_message.hpp"
 #include "core_sim/message/flight_control_setpoint_message.hpp"
 #include "core_sim/transforms/transform_tree.hpp"
@@ -71,8 +73,23 @@ void SimpleFlightApi::LoadSettings(const Robot& robot) {
     precise_control_ = false;
   }
 
-  if (simple_flight_api_settings_json.value("fly-on-sensors", false))
-    sensor_estimator_ = std::make_unique<SensorEstimator>(sim_robot_);
+  const auto position_source =
+      simple_flight_api_settings_json.value("position-source", "gps");
+  if (position_source != "gps" && position_source != "external") {
+    throw Error("The 'position-source' of Simple Flight is '" +
+                position_source + "', but has to be 'gps' or 'external'.");
+  }
+  takes_external_positions_ = position_source == "external";
+  if (simple_flight_api_settings_json.value("fly-on-sensors", false)) {
+    sensor_estimator_ = std::make_unique<SensorEstimator>(
+        sim_robot_, takes_external_positions_
+                        ? SensorEstimator::PositionSource::kExternal
+                        : SensorEstimator::PositionSource::kGps);
+  } else if (takes_external_positions_) {
+    throw Error(
+        "Simple Flight only uses the 'position-source' 'external' if "
+        "'fly-on-sensors' is true. Otherwise it knows the truth.");
+  }
 
   // Get SimpleFlight parameters and store in map
   const json& params_json =
@@ -287,8 +304,43 @@ bool SimpleFlightApi::CanArm() const { return true; }
 ReadyState SimpleFlightApi::GetReadyState() const {
   ReadyState state;
   state.ReadyVal = sensor_estimator_ == nullptr || sensor_estimator_->IsReady();
-  if (!state.ReadyVal) state.ReadyMessage = "The GPS has no position yet.";
+  if (!state.ReadyVal) {
+    state.ReadyMessage = takes_external_positions_
+                             ? "No program has sent a position yet."
+                             : "The GPS has no position yet.";
+  }
   return state;
+}
+
+bool SimpleFlightApi::SendExternalPosition(const std::vector<double>& position,
+                                           const std::vector<double>& heading,
+                                           int64_t time_stamp,
+                                           double position_noise,
+                                           double heading_noise) {
+  if (!takes_external_positions_) {
+    throw Error(
+        "Simple Flight only takes positions from other programs if "
+        "'position-source' is 'external' in its settings.");
+  }
+  const auto are_finite = [](const std::vector<double>& numbers) {
+    return std::all_of(numbers.begin(), numbers.end(),
+                       [](double number) { return std::isfinite(number); });
+  };
+  if (position.size() < 2 || position.size() > 3 || !are_finite(position))
+    throw Error("A position has to be 2 or 3 numbers: north, east, and down.");
+  if (heading.size() > 1 || !are_finite(heading))
+    throw Error("A heading has to be one number, or none if it is not known.");
+  if (!(position_noise > 0) || !(heading_noise > 0) ||
+      !are_finite({position_noise, heading_noise}))
+    throw Error("The noise of a position and of a heading has to be above 0.");
+
+  SensorEstimator::ExternalPosition found;
+  found.time = time_stamp < 0 ? SimClock::Get()->NowSimNanos() : time_stamp;
+  found.position = position;
+  if (!heading.empty()) found.heading = heading[0];
+  found.position_noise = position_noise;
+  found.heading_noise = heading_noise;
+  return sensor_estimator_->AddExternalPosition(found);
 }
 
 //---------------------------------------------------------------------------

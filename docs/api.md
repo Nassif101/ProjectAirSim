@@ -246,6 +246,7 @@ The next commands are for programs that do the first stages of the flight contro
 
 - [`get_ground_truth_kinematics()`]()
 - [`get_estimated_kinematics()`]() - What the flight controller believes. With Simple Flight this is the truth, unless the drone [flies on its sensors](controllers/simple_flight.md#flying-on-sensors).
+- [`send_external_position(position, heading, time_stamp, position_noise, heading_noise)`]() - Tells a drone that [flies without GPS](controllers/simple_flight.md#flying-without-gps) where another program, such as a SLAM, believes that it is.
 - [`get_ground_truth_pose()`]()
 - [`set_pose(pose, reset_kinematics)`]()
 - [`set_mission_mode(callback)`]()
