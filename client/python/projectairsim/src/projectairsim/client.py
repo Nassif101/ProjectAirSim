@@ -12,13 +12,14 @@ import cryptography.hazmat.primitives.serialization
 import cryptography.hazmat.primitives.asymmetric.padding
 import cryptography.hazmat.primitives.hashes
 import inspect
+import itertools
 import json
 import random
 import threading
 import time
 from datetime import datetime, timezone
 from sys import platform, version_info
-from typing import Any, Dict
+from typing import Any, Dict, Iterator
 
 import msgpack
 import pynng
@@ -278,9 +279,12 @@ class ProjectAirSimClient:
             Any: Response for the request
         """
         request_packed = self.preprocess_request(request_data)
-        self.socket_services.send(request_packed)
         try:
-            response = self.socket_services.recv_msg()
+            # Callbacks run in another thread and may ask something, too, but the
+            # socket forgets the first request as soon as it gets another one
+            with self.lock:
+                self.socket_services.send(request_packed)
+                response = self.socket_services.recv_msg()
             return self.postprocess_response(response)
         except pynng.exceptions.Timeout:
             utils.projectairsim_log().error(
@@ -353,12 +357,9 @@ class ProjectAirSimClient:
             )
 
     @staticmethod
-    def request_id_generator() -> int:
-        """Static method to generate request IDs"""
-        req_id = 0
-        while True:
-            yield req_id
-            req_id += 1
+    def request_id_generator() -> Iterator[int]:
+        """Static method to generate request IDs, for any number of threads"""
+        return itertools.count()
 
     def preprocess_request(self, request):
         """Internal function for processing requests before they are sent"""
