@@ -77,6 +77,8 @@ add_executable(
     gtest_gps.cpp
     gtest_geodetic_converter.cpp
     gtest_radar.cpp
+    gtest_rays.cpp
+    gtest_surroundings.cpp
     gtest_coordinate_integration.cpp
 )
 

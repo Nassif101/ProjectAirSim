@@ -26,6 +26,12 @@ add_library(
     geodetic_converter.cpp
     time_of_day.cpp
     wind.cpp
+    rays/height_grid.cpp
+    rays/moving_place.cpp
+    rays/ray_tree.cpp
+    rays/surroundings.cpp
+    rays/visible_things.cpp
+    rays/workers.cpp
     world/building_models.cpp
     world/countryside_world.cpp
     world/field_world.cpp
