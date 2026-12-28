@@ -13,15 +13,32 @@ namespace UnityProjectAirSim.World
     /// </summary>
     public class Leaves : MonoBehaviour
     {
-        private const int Size = 512;  // pixels, enough for the smallest holes
-
         private static readonly int Picture = Shader.PropertyToID("_BaseMap");
         private static readonly int HasHoles = Shader.PropertyToID("_AlphaClip");
         private static readonly int Least = Shader.PropertyToID("_Cutoff");
 
-        // By picture, for each pixel whether there is a hole
-        private static readonly Dictionary<Texture, bool[]> Holes =
-            new Dictionary<Texture, bool[]>();
+        private static readonly Dictionary<Texture, Holes> Known =
+            new Dictionary<Texture, Holes>();
+
+        /// <summary>Where a picture has holes. It repeats in both directions.</summary>
+        public class Holes
+        {
+            private readonly bool[] _isHole;
+            private readonly int _width, _height;
+
+            // This also works without a graphics card, but the picture has to be readable
+            public Holes(Texture2D picture, float least)
+            {
+                (_width, _height) = (picture.width, picture.height);
+                _isHole = picture.GetPixels32().Select(pixel => pixel.a < 255 * least).ToArray();
+            }
+
+            public bool IsAt(Vector2 place) =>
+                _isHole[GetPixel(place.y, _height) * _width + GetPixel(place.x, _width)];
+
+            private static int GetPixel(float place, int count) =>
+                Mathf.Min((int)(Mathf.Repeat(place, 1) * count), count - 1);
+        }
 
         /// <summary>What rays can hit of all things that look the same.</summary>
         public class Shape
@@ -29,10 +46,10 @@ namespace UnityProjectAirSim.World
             public Mesh Mesh;
 
             // For all leaves the first triangle, the one after the last one, and the holes
-            public (int First, int End, bool[] Holes)[] Leaves;
+            public (int First, int End, Holes Holes)[] Leaves;
         }
 
-        private (int First, int End, bool[] Holes)[] _leaves;
+        private (int First, int End, Holes Holes)[] _leaves;
 
         /// <summary>Has the same mesh if there are no leaves, otherwise a new one.</summary>
         public static Shape MakeShape(Mesh mesh, Material[] materials)
@@ -40,7 +57,7 @@ namespace UnityProjectAirSim.World
             var leaves = Enumerable.Range(0, materials.Length)
                 .Where(i => IsCutOut(materials[i])).ToArray();
             if (leaves.Length == 0)
-                return new Shape { Mesh = mesh, Leaves = new (int, int, bool[])[0] };
+                return new Shape { Mesh = mesh, Leaves = new (int, int, Holes)[0] };
 
             var shape = Instantiate(mesh);
             shape.subMeshCount = mesh.subMeshCount + leaves.Length;
@@ -74,8 +91,7 @@ namespace UnityProjectAirSim.World
             foreach (var (first, end, holes) in leaves._leaves)
             {
                 if (hit.triangleIndex < first || hit.triangleIndex >= end) continue;
-                var place = hit.textureCoord;
-                return holes[GetPixel(place.y) * Size + GetPixel(place.x)];
+                return holes.IsAt(hit.textureCoord);
             }
             return false;
         }
@@ -83,27 +99,12 @@ namespace UnityProjectAirSim.World
         private static bool IsCutOut(Material material) =>
             material.HasProperty(HasHoles) && material.GetFloat(HasHoles) > 0;
 
-        // Pictures repeat
-        private static int GetPixel(float place) =>
-            Mathf.Min((int)(Mathf.Repeat(place, 1) * Size), Size - 1);
-
-        private static bool[] GetHoles(Material material)
+        private static Holes GetHoles(Material material)
         {
-            var picture = material.GetTexture(Picture);
-            if (Holes.TryGetValue(picture, out var holes)) return holes;
-
-            var small = RenderTexture.GetTemporary(Size, Size, 0, RenderTextureFormat.ARGB32);
-            Graphics.Blit(picture, small);
-            var before = RenderTexture.active;
-            RenderTexture.active = small;
-            var copy = new Texture2D(Size, Size, TextureFormat.RGBA32, false);
-            copy.ReadPixels(new Rect(0, 0, Size, Size), 0, 0);
-            RenderTexture.active = before;
-            RenderTexture.ReleaseTemporary(small);
-            var least = 255 * material.GetFloat(Least);
-            holes = copy.GetPixels32().Select(pixel => pixel.a < least).ToArray();
-            Destroy(copy);
-            return Holes[picture] = holes;
+            var picture = (Texture2D)material.GetTexture(Picture);
+            if (!Known.TryGetValue(picture, out var holes))
+                Known[picture] = holes = new Holes(picture, material.GetFloat(Least));
+            return holes;
         }
     }
 }

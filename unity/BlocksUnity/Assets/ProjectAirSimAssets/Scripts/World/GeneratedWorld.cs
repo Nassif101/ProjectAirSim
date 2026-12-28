@@ -59,7 +59,7 @@ namespace UnityProjectAirSim.World
             foreach (var lamp in world.Lamps) IndoorLight.AddLamp(lamp, _world.transform);
             if (world.Lamps.Length > 0 && Materials.TryGetValue("lamp", out var surface))
                 IndoorLight.SetBrightness(surface, world.Lamps[0]);
-            RoomReflections.Draw();
+            RoomReflections.Draw(_world.GetComponentsInChildren<Light>());
             AddMovers(world);
         }
 
@@ -78,10 +78,9 @@ namespace UnityProjectAirSim.World
             RoomReflections.TurnOff();
             foreach (var hidden in Hidden.Where(hidden => hidden != null)) hidden.SetActive(true);
             Hidden.Clear();
-            if (_sun == null) return;
-            _sun.enabled = true;
+            if (_sun != null) _sun.enabled = true;
             _sun = null;
-            SkyLight.Apply();
+            SkyLight.TurnOn();
         }
 
         // All but the camera, the sun and what runs the simulator
@@ -295,6 +294,7 @@ namespace UnityProjectAirSim.World
                 name => Resources.Load<TerrainLayer>("World/" + name)).ToArray();
             data.alphamapResolution = count - 1;
             data.SetAlphamaps(0, 0, GetShares(source.shares, count, ground.Materials.Length));
+            Made.AddRange(data.alphamapTextures);  // or they would stay in memory
 
             var terrain = Terrain.CreateTerrainGameObject(data).GetComponent<Terrain>();
             terrain.name = "Ground";

@@ -95,7 +95,9 @@ These switches of the app matter for pictures:
   and the exposure follow from the height of the sun above the horizon. Nothing
   has to be baked. A scene without a sun keeps the light that you give it. If a
   script of yours moves the sun, it has to call `SkyLight.Apply()` afterwards.
-  There is no night yet: with the sun below the horizon it stays bright.
+- **Time of day:** `set_time_of_day` of the Python client puts the sun where it
+  is at that time at the place of the scene. At night only the moon and the
+  stars are left, so pictures are dark, as those of a real camera.
 - **Rooms:** The light of the sky also reaches the inside of buildings, as URP
   does not calculate what walls keep out. Rooms are therefore too bright.
 - **Materials:** Materials for the built-in pipeline show up pink. Convert those

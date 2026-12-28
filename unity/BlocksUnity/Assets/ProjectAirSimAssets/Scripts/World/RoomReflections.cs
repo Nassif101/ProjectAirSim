@@ -34,6 +34,9 @@ namespace UnityProjectAirSim.World
         private static readonly int Lowest = Shader.PropertyToID("_RoomLowest");
         private static readonly int Highest = Shader.PropertyToID("_RoomHighest");
 
+        private static bool HasGraphics =>
+            SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
+
         private static readonly List<Bounds> Rooms = new List<Bounds>();
         private static RenderTexture _pictures;
         private static CubemapArray _black;
@@ -49,6 +52,7 @@ namespace UnityProjectAirSim.World
         public static void TurnOff()
         {
             Rooms.Clear();
+            if (!HasGraphics) return;
             if (_pictures != null) Object.Destroy(_pictures);
             _pictures = null;
             // A shader draws nothing at all if it misses a picture
@@ -84,9 +88,9 @@ namespace UnityProjectAirSim.World
         }
 
         /// <summary>To be called when everything is there that does not move.</summary>
-        public static void Draw()
+        public static void Draw(Light[] lamps)
         {
-            if (Rooms.Count == 0) return;
+            if (Rooms.Count == 0 || !HasGraphics) return;
             if (_blur == null)
                 _blur = new Material(Resources.Load<Shader>("Shaders/RoomReflections"));
             Physics.SyncTransforms();
@@ -99,12 +103,22 @@ namespace UnityProjectAirSim.World
             for (int i = 0; i < Rooms.Count; ++i)
             {
                 var place = FindPlace(Rooms[i]);
+                // The other rooms are hidden behind walls, and all lamps together would take
+                // gigabytes
+                camera.farClipPlane = Vector3.Max(Rooms[i].max - place,
+                                                  place - Rooms[i].min).magnitude;
+                foreach (var lamp in lamps)
+                    lamp.enabled = Rooms[i].Contains(lamp.transform.position);
                 Draw(camera, place, sharp);
                 Blur(sharp, i);
+                // Or Unity would take new memory on the graphics card for every picture and keep
+                // it for many scenes
+                AsyncGPUReadback.Request(sharp).WaitForCompletion();
                 places[i] = new Vector4(place.x, place.y, place.z, 1);
                 lowest[i] = Rooms[i].min;
                 highest[i] = Rooms[i].max;
             }
+            foreach (var lamp in lamps) lamp.enabled = true;
             Object.Destroy(sharp);
             Object.Destroy(camera.gameObject);
             Shader.SetGlobalVectorArray(Places, places);
@@ -128,10 +142,9 @@ namespace UnityProjectAirSim.World
             camera.fieldOfView = 90;
             camera.aspect = 1;
             camera.nearClipPlane = 0.05f;
-            camera.farClipPlane = 50;
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = Color.black;
-            camera.GetUniversalAdditionalCameraData().renderShadows = true;
+            camera.GetUniversalAdditionalCameraData().renderShadows = false;
             return camera;
         }
 

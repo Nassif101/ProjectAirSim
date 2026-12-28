@@ -46,7 +46,7 @@ namespace UnityProjectAirSim.Robot
                                    ? linkConfig.Visual.Geometry.Name.Substring(1)
                                    : linkConfig.Visual.Geometry.Name;
             var meshFilter = gameObject.AddComponent<MeshFilter>();
-            meshFilter.mesh = Resources.Load<Mesh>(assetPath);
+            meshFilter.sharedMesh = Resources.Load<Mesh>(assetPath);
             if (meshFilter.sharedMesh == null)
             {
                 Debug.LogWarning($"{name} cannot be seen, there is no model '{assetPath}'");
@@ -56,10 +56,10 @@ namespace UnityProjectAirSim.Robot
             var meshRenderer = gameObject.AddComponent<MeshRenderer>();
             meshRenderer.materials = Resources.LoadAll<Material>(assetPath);
 
-            if (IsRoot && linkConfig.Collision !=
-                              null)  // TODO set up defaults at config classes
+            // TODO set up defaults at config classes
+            if (IsRoot && linkConfig.Collision != null && meshFilter.sharedMesh != null)
             {
-                InitializeCollider(linkConfig.Collision, meshFilter.mesh);
+                InitializeCollider(linkConfig.Collision, meshFilter.sharedMesh);
             }
         }
 

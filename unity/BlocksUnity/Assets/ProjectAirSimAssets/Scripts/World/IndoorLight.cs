@@ -41,6 +41,7 @@ namespace UnityProjectAirSim.World
         public static void TurnOn()
         {
             TurnOff();
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) return;
             var brightness = PInvokeWrapper.MakeWorldLight();  // lux
             if (brightness <= 0) return;
 
@@ -62,12 +63,9 @@ namespace UnityProjectAirSim.World
         /// </summary>
         public static Mesh AddLight(Mesh mesh, int thing, int look, Matrix4x4 place)
         {
+            if (_exposure <= 0) return null;
             var numbers = new float[3 * mesh.vertexCount];
-            if (_exposure <= 0 ||
-                !PInvokeWrapper.GetWorldLight(thing, look, numbers.Length, numbers))
-            {
-                return null;
-            }
+            if (!PInvokeWrapper.GetWorldLight(thing, look, numbers.Length, numbers)) return null;
             var points = mesh.vertices;
             var normals = mesh.normals;
             var light = new Vector4[mesh.vertexCount];

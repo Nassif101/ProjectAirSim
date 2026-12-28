@@ -42,6 +42,10 @@ namespace UnityProjectAirSim.World
         private static Quaternion _rotation;
         private static Color _colour;
 
+        // What it has besides, while this is turned off
+        private static (Material, AmbientMode, SphericalHarmonicsL2, DefaultReflectionMode,
+                        Texture)? _before;
+
         private static bool _hasTime;
         private static Vector3 _toSun, _toMoon;
         private static float _moon;  // its light compared with that of the sun
@@ -106,7 +110,24 @@ namespace UnityProjectAirSim.World
         }
 
         /// <summary>For a world inside a building at night. Only its lamps give light.</summary>
-        public static void TurnOff() => ApplySky(0, default, default, 0, 0);
+        public static void TurnOff()
+        {
+            _before ??= (RenderSettings.skybox, RenderSettings.ambientMode,
+                         RenderSettings.ambientProbe, RenderSettings.defaultReflectionMode,
+                         RenderSettings.customReflectionTexture);
+            ApplySky(0, default, default, 0, 0);
+        }
+
+        /// <summary>The scene gets back what it had, also if it has no sun.</summary>
+        public static void TurnOn()
+        {
+            if (_before == null) return;
+            (RenderSettings.skybox, RenderSettings.ambientMode, RenderSettings.ambientProbe,
+             RenderSettings.defaultReflectionMode,
+             RenderSettings.customReflectionTexture) = _before.Value;
+            _before = null;
+            Apply();
+        }
 
         private static bool FindLight()
         {
@@ -114,11 +135,10 @@ namespace UnityProjectAirSim.World
             if (sun == null || !sun.isActiveAndEnabled) return false;
             // Unity takes the brightest light. The new brightness must not make that another one.
             RenderSettings.sun = sun;
-            if (sun == _light) return true;
-
+            // Without a time of day, somebody else may have turned it
+            if (sun != _light || !_hasTime) _rotation = sun.transform.rotation;
+            if (sun != _light) _colour = sun.color;
             _light = sun;
-            _rotation = sun.transform.rotation;
-            _colour = sun.color;
             return true;
         }
 

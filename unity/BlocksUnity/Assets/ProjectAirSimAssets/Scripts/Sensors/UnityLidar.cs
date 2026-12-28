@@ -347,16 +347,18 @@ namespace UnityProjectAirSim.Sensors
             Quaternion laserRotInSensorFrame = Quaternion.Euler(-laserDir.VerticalAngleDeg, laserDir.HorizontalAngleDeg, 0);
             Quaternion laserRotInWorldFrame = lidarBodyRot * laserRotInSensorFrame;
             Vector3 rayDirectionVector = laserRotInWorldFrame * Vector3.forward;
-            Vector3 endTrace = lidarBodyLoc + _lidarSettings.Range * rayDirectionVector;
 
-            // Debug.DrawLine(lidarBodyLoc, endTrace, Color.white, 0.02f, false);
+            // Debug.DrawRay(lidarBodyLoc, _lidarSettings.Range * rayDirectionVector, Color.white, 0.02f, false);
 
             const float behind = 0.001f;  // m, where it goes on after what it passes through
-            while (Physics.Linecast(lidarBodyLoc, endTrace, out hitInfo))
+            float left = _lidarSettings.Range;  // m, that it can still get
+            while (Physics.Raycast(lidarBodyLoc, rayDirectionVector, out hitInfo, left))
             {
                 var isOwn = _lidarSettings.DisableSelfHits &&
                             hitInfo.collider.transform.IsChildOf(transform.parent);
                 if (!isOwn && !Leaves.IsHole(hitInfo)) return true;
+                left -= hitInfo.distance + behind;
+                if (left <= 0) return false;
                 lidarBodyLoc = hitInfo.point + behind * rayDirectionVector;
             }
             return false;
