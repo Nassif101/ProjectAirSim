@@ -37,6 +37,10 @@ class WorldFiller {
   void Add(int model, const Eigen::Vector3d& place,
            const Eigen::Quaterniond& turn, double size = 1.0);
 
+  // The same for a piece of a building whose model already is where it belongs.
+  // Its place is the middle of its lower side.
+  void AddPiece(WorldModel model);
+
   void KeepFree(const Eigen::Vector2d& place, double radius);
   bool IsFree(const Eigen::Vector2d& place, double radius) const;
 
@@ -44,6 +48,12 @@ class WorldFiller {
   // there is none any more.
   bool TakePlace(const Eigen::AlignedBox2d& area, double radius,
                  WorldRandom* random, Eigen::Vector2d* place);
+
+  // The same for something long that can lie in any direction. The radius is
+  // the room on both of its sides.
+  bool TakeLongPlace(const Eigen::AlignedBox2d& area, double length,
+                     double radius, WorldRandom* random, Eigen::Vector2d* place,
+                     double* heading);
 
   // On the ground at this place
   Eigen::Vector3d GetGround(const Eigen::Vector2d& place) const;
@@ -58,6 +68,11 @@ class WorldFiller {
   bool FindRoute(const WorldMap& map, double height, double room = 1.0);
 
  private:
+  // In as many straight pieces as it takes to stay at the same height over the
+  // ground all the way
+  void AddToRoute(const Eigen::Vector2d& from, const Eigen::Vector2d& to,
+                  double height);
+
   struct Circle {
     Eigen::Vector2d place;
     double radius;

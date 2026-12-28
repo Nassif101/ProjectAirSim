@@ -11,6 +11,14 @@
 namespace microsoft {
 namespace projectairsim {
 
+Eigen::AlignedBox2d GetStartBox(const std::vector<Eigen::Vector3d>& robots,
+                                double farthest) {
+  Eigen::AlignedBox2d box(Eigen::Vector2d::Zero(), Eigen::Vector2d::Zero());
+  for (const Eigen::Vector3d& robot : robots)
+    if (robot.head<2>().norm() <= farthest) box.extend(robot.head<2>());
+  return box;
+}
+
 double RiseBetween(double low, double high, double value) {
   const double part =
       std::min(1.0, std::max(0.0, (value - low) / (high - low)));

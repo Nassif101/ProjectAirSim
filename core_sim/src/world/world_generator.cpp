@@ -28,8 +28,6 @@ constexpr WorldType kTypes[] = {
     {"rooms", MakeRooms},   {"warehouse", MakeWarehouse},
     {"field", MakeField},   {"countryside", MakeCountryside}};
 
-// To the millimetre
-
 }  // namespace
 
 std::vector<std::string> GetWorldTypes() {

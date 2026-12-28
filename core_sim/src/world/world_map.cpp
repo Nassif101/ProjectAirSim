@@ -80,19 +80,53 @@ WorldMap::WorldMap(const GeneratedWorld& world, double lowest, double highest,
       cell_size_(std::max(1.0, 0.25 * farthest)),
       cell_counts_(1 + (area_.sizes().array() / cell_size_).cast<int>()),
       cells_(cell_counts_.prod()) {
-  for (const WorldThing& thing : world.things) {
+  // How far each model gets from its place
+  std::vector<double> reaches;
+  for (const WorldModel& model : world.models) {
+    double reach = 0.0;
+    for (const WorldSolid& solid : model.solids)
+      for (const Vector3d& point : solid.points)
+        reach = std::max(reach, point.norm() + solid.radius);
+    reaches.push_back(reach);
+  }
+  for (size_t number = 0; number < world.things.size(); ++number) {
+    const WorldThing& thing = world.things[number];
+    const AlignedBox2d there(Vector2d(thing.place.head<2>()));
+    if (IsFarAway(there, thing.size * reaches[thing.model])) continue;
     for (const WorldSolid& solid : world.models[thing.model].solids) {
-      const double radius = solid.radius * thing.size;
       std::vector<Vector3d> points;
-      Vector3d middle = Vector3d::Zero();
+      AlignedBox2d box;
       for (const Vector3d& point : solid.points) {
         points.push_back(thing.place + thing.turn * (thing.size * point));
-        middle += points.back() / static_cast<double>(solid.points.size());
+        box.extend(points.back().head<2>());
+      }
+      // The heights count from the ground, and that can be a slope. So it is a
+      // plane here, and something long is at the same height at both ends.
+      const Vector2d middle = box.center();
+      const double depth = world.GetFloor(middle.x(), middle.y());
+      Vector2d slope;
+      for (int axis = 0; axis < 2; ++axis) {
+        const double half = std::max(0.25, 0.5 * box.sizes()[axis]);
+        const Vector2d side = half * Vector2d::Unit(axis);
+        slope[axis] =
+            (world.GetFloor(middle.x() + side.x(), middle.y() + side.y()) -
+             world.GetFloor(middle.x() - side.x(), middle.y() - side.y())) /
+            (2.0 * half);
+      }
+      // How far the ground is above and below this plane
+      double above = 0.0, below = 0.0;
+      for (Vector3d& point : points) {
+        const double plane = depth + slope.dot(point.head<2>() - middle);
+        const double ground = world.GetFloor(point.x(), point.y());
+        above = std::max(above, plane - ground);
+        below = std::max(below, ground - plane);
+        point.z() -= plane;
       }
       // Down is positive
-      const double ground = world.GetFloor(middle.x(), middle.y());
-      const double top = ground - highest - radius;
-      const double bottom = ground - lowest + radius;
+      const double radius = solid.radius * thing.size;
+      const double reach = radius * std::sqrt(1.0 + slope.squaredNorm());
+      const double top = -highest - above - reach;
+      const double bottom = -lowest + below + reach;
 
       std::vector<Vector2d> inside;
       for (size_t i = 0; i < points.size(); ++i) {
@@ -107,24 +141,29 @@ WorldMap::WorldMap(const GeneratedWorld& world, double lowest, double highest,
           }
         }
       }
-      if (!inside.empty()) AddOutline({FindHull(inside), radius, {}});
+      if (inside.empty()) continue;
+      AddOutline({FindHull(inside), radius, {}, static_cast<int>(number)});
     }
   }
+}
+
+bool WorldMap::IsFarAway(const AlignedBox2d& box, double radius) const {
+  const double distance = radius + farthest_;
+  const Vector2d last = GetPlace(static_cast<int>(rooms_.size()) - 1);
+  return (box.max().array() + distance < area_.min().array()).any() ||
+         (box.min().array() - distance > last.array()).any();
 }
 
 void WorldMap::AddOutline(Outline outline) {
   AlignedBox2d& box = outline.box;
   for (const Vector2d& corner : outline.corners) box.extend(corner);
+  if (IsFarAway(box, outline.radius)) return;
   box.min().array() -= outline.radius;
   box.max().array() += outline.radius;
   const Vector2d low =
       (box.min() - area_.min() - Vector2d::Constant(farthest_)) / step_;
   const Vector2d high =
       (box.max() - area_.min() + Vector2d::Constant(farthest_)) / step_;
-  if (high.x() < 0.0 || high.y() < 0.0 || low.x() > rows_ - 1 ||
-      low.y() > columns_ - 1) {
-    return;
-  }
   const int first_row = std::max(0, static_cast<int>(low.x()));
   const int last_row = static_cast<int>(std::min(rows_ - 1.0, high.x()));
   const int first_column = std::max(0, static_cast<int>(low.y()));
@@ -209,6 +248,17 @@ void WorldMap::ForNeighbors(int node, Visit&& visit) const {
             up != 0 && right != 0 ? std::sqrt(2.0) * step_ : step_);
     }
   }
+}
+
+int WorldMap::FindThing(const Vector2d& place, double distance) const {
+  int thing = -1;
+  ForOutlines(AlignedBox2d(place), distance, [&](const Outline& outline) {
+    const double here = GetDistance(outline, place);
+    if (here >= distance) return;
+    distance = here;
+    thing = outline.thing;
+  });
+  return thing;
 }
 
 double WorldMap::GetRoom(const Vector2d& place) const {

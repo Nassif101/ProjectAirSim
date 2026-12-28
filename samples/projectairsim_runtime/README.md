@@ -2,8 +2,9 @@
 
 `projectairsim-runtime` is a lightweight, engine-independent Project AirSim
 host by IAMAI for fast development iterations. It runs `SimServer`,
-controllers, and Project AirSim physics while providing a flat ground collision
-host without requiring Unreal Engine.
+controllers, and Project AirSim physics without requiring Unreal Engine.
+Vehicles fly over a flat ground or in a
+[generated world](../../docs/generated_worlds.md).
 
 Runtime uses the common Project AirSim server, APIs, physics, and controller
 layers. Its supported capabilities and limitations are listed below.
@@ -20,9 +21,9 @@ Project AirSim Runtime supports:
 - non-rendered sensors including GPS, IMU, barometer, magnetometer, and
   airspeed.
 
-Runtime does not provide cameras, LiDAR, radar, Unreal world meshes, or general
-mesh and robot-to-robot collisions. Vehicles only touch the flat ground plane
-described below. It is there for Fast Physics, JSBSim and Simulink physics.
+Runtime does not provide cameras, LiDAR, radar, or Unreal world meshes.
+[Ground Collision](#ground-collision) tells what vehicles can hit. The ground is
+there for Fast Physics, JSBSim and Simulink physics.
 
 On Windows, Runtime raises the system timer resolution to 1 ms while it runs
 (`timeBeginPeriod`). Without it, Windows rounds each short sleep up to its
@@ -112,14 +113,18 @@ Debug build on Linux with PX4 v1.12.3 flew takeoff, climb, and landing at about
 
 ## Ground Collision
 
-Runtime has a flat ground and nothing else that a robot can hit.
+Runtime has a flat ground. If the scene has a
+[generated world](../../docs/generated_worlds.md), it has the ground of that
+world instead, with everything that stands on it and everybody who moves there.
+Robots can also hit each other. They go through the `environment-actors` of a
+scene file, because Runtime does not have their models.
 
-Robots with Fast Physics or JSBSim look for it themselves in every simulated
-step, [as in Unity](../../docs/physics/fast-physics.md#collisions). So the result
-does not depend on how fast the simulation runs. The body of a robot is the box
-under `aerodynamics` of its root link or, if there is none, a box with the same
-`inertia`. The discs of its propellers count too. The wheels of an airplane
-belong to its JSBSim model.
+Robots with Fast Physics or JSBSim look for all this themselves in every
+simulated step, [as in Unity](../../docs/physics/fast-physics.md#collisions). So
+the result does not depend on how fast the simulation runs. The body of a robot
+is the box under `aerodynamics` of its root link or, if there is none, a box with
+the same `inertia`. The discs of its propellers count too. The wheels of an
+airplane belong to its JSBSim model.
 
 Robots with wheel actuators and robots whose physics is a Simulink model still
 use the collision lifecycle of the Unreal plugin:

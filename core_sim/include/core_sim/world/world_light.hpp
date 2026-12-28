@@ -20,8 +20,8 @@ namespace projectairsim {
 // out once. All light is in lux, for red, green and blue.
 class WorldLight {
  public:
-  // Follows the light of all lamps from surface to surface. That can take a
-  // second.
+  // Follows the light of all lamps from surface to surface. On a fast computer
+  // that takes up to 2 s in most buildings, and 15 s in the largest halls.
   explicit WorldLight(const GeneratedWorld& world);
   ~WorldLight();
 

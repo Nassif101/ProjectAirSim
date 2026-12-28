@@ -35,7 +35,8 @@ constexpr double kCableHeight = 8.72;  // m, of the two lower ones of its cables
 WorldModel MakeMast();
 
 // The three cables from one mast to the next one. Where they hang the lowest,
-// they are so many m below the line between their ends.
+// they are so many m below the line between their ends. Their place is on the
+// first mast, at the height of the lower ones.
 WorldModel MakeCables(const Eigen::Vector3d& to_next, double sag);
 
 // A round bale of straw that lies on the ground

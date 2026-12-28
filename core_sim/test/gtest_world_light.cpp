@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../src/world/model_builder.hpp"
+#include "core_sim/math_utils.hpp"
 #include "core_sim/world/world_generator.hpp"
 #include "core_sim/world/world_light.hpp"
 #include "gtest/gtest.h"

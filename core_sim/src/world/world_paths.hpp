@@ -33,19 +33,20 @@ struct Traveler {
 // which crosses the route of the world. They look like these models, one after
 // the other. The map has to show what is in their way. Nobody comes close to
 // where the robots start, and for two minutes nobody gets into anybody else. If
-// there is not enough room for all, there are fewer.
-void AddTravelers(const Traveler& traveler, int count,
-                  const std::vector<int>& models, const WorldMap& map,
-                  const RobotPlaces& robots, GeneratedWorld* world);
+// there is not enough room for all, there are fewer. Returns how many.
+int AddTravelers(const Traveler& traveler, int count,
+                 const std::vector<int>& models, const WorldMap& map,
+                 const RobotPlaces& robots, GeneratedWorld* world);
 
 // Sends so many vehicles around on a closed road, which is given by places in
 // its middle. They keep to the right and drive to both sides, those to the same
 // side as far apart as possible. Each one is called like its model. They do not
-// use a side that comes close to a robot.
-void AddTraffic(const Traveler& traveler, int count,
-                const std::vector<int>& models,
-                const std::vector<Eigen::Vector2d>& road,
-                const RobotPlaces& robots, GeneratedWorld* world);
+// use a side that comes close to a robot, and there are fewer if they would get
+// too close to each other. Returns how many.
+int AddTraffic(const Traveler& traveler, int count,
+               const std::vector<int>& models,
+               const std::vector<Eigen::Vector2d>& road,
+               const RobotPlaces& robots, GeneratedWorld* world);
 
 }  // namespace projectairsim
 }  // namespace microsoft

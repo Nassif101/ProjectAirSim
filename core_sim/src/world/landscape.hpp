@@ -84,7 +84,7 @@ struct LandscapeSettings {
   double margin = 60.0;                          // m, around it
   int ground_count = 513;                        // heights in each direction
   double hill_height = 5.0, hill_length = 65.0;  // m
-  // It is flat in this box, at first only at the start, and so many m around it
+  // It is flat in this box, here only at the start, and so many m around it
   Eigen::AlignedBox2d flat{Eigen::Vector2d::Zero(), Eigen::Vector2d::Zero()};
   double flat_edge = 4.0;
   Eigen::Vector2d goal;
@@ -108,6 +108,9 @@ class Landscape {
  public:
   Landscape(const LandscapeSettings& settings, uint64_t seed,
             const RobotPlaces& robots);
+
+  // Fewer than there should be if there is no room for all of them
+  int CountBuildings() const { return static_cast<int>(sites_.size()); }
 
   WorldGround MakeGround() const;
 

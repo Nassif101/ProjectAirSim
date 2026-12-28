@@ -44,6 +44,13 @@ def test_world_settings_can_add_a_world():
 
 
 @pytest.mark.offline
+@pytest.mark.parametrize("scene, attach", [("scene_gap.jsonc", True), ("", False)])
+def test_world_settings_need_a_scene_to_load(scene, attach):
+    with pytest.raises(ValueError, match="world_settings"):
+        World(MagicMock(), scene, 0, SCENES, attach=attach, world_settings={"seed": 7})
+
+
+@pytest.mark.offline
 @pytest.mark.parametrize("world", [
     {"seed": 1}, {"type": "moon"}, {"type": "gap", "seed": -1}, {"type": "gap", "seed": 1.5},
     {"type": "gap", "difficulty": 1.1}, {"type": "gap", "difficulty": -0.1}, "gap"])
@@ -64,14 +71,17 @@ def client():
     client.disconnect()
 
 
-def load(client, kind, speed_up=1, **settings):
-    """Loads one of the example scenes, without its cameras"""
+def load(client, kind, speed_up=1, in_steps=False, **settings):
+    """Loads one of the example scenes, without its cameras if it is not as usual"""
     name = f"scene_{kind}.jsonc"
     world = World(client, name, 0, SCENES, world_settings=settings)
-    if speed_up != 1:
+    if speed_up != 1 or in_steps:
         config, _ = load_scene_config_as_dict(name, SCENES)
         config["world"].update(settings)
         config["clock"]["real-time-update-rate"] //= speed_up
+        if in_steps:
+            config["clock"].update({
+                "type": "steppable", "real-time-update-rate": 0, "pause-on-start": True})
         robot = config["actors"][0]["robot-config"]
         robot["sensors"] = [s for s in robot["sensors"]
                             if s["type"] in ("imu", "gps", "barometer", "magnetometer")]
@@ -231,3 +241,34 @@ def test_somebody_who_is_sent_through_a_drone_pushes_it(client):
     assert places[max(places)] == pytest.approx([start["x"] - 1, start["y"], 0], abs=0.01)
     assert "Person1" in hits
     assert drone.get_ground_truth_pose()["translation"]["x"] < start["x"] - 1.2
+
+
+def fly_in_steps(client, seconds, **settings):
+    """Returns how the drone moves along the route, and whom it hits when"""
+    world = load(client, "rooms", in_steps=True, **settings)
+    drone = Drone(client, world, "Drone1")
+    states, hits = [], []
+    client.subscribe(drone.robot_info["collision_info"],
+                     lambda _, hit: hits.append((hit["time_stamp"], hit["object_name"])))
+    drone.enable_api_control()
+    drone.arm()
+
+    async def move():
+        moving = await drone.move_on_path_async(world.get_world_info()["route"], 1.0)
+        for _ in range(int(10 * seconds)):
+            world.step(99_000_000)
+            states.append(drone.get_ground_truth_kinematics())
+        drone.cancel_last_task()
+        await moving
+
+    asyncio.run(move())
+    time.sleep(0.3)  # for the last messages
+    return states, sorted(hits)
+
+
+@pytest.mark.runtime
+def test_a_flight_can_be_repeated_to_the_last_digit(client):
+    states, hits = fly_in_steps(client, 20, seed=9, difficulty=1.0)
+
+    assert any(name.startswith("Person") for _, name in hits)
+    assert fly_in_steps(client, 20, seed=9, difficulty=1.0) == (states, hits)

@@ -126,9 +126,9 @@ Unreal Engine.
 
 Runtime supports Fast Physics, JSBSim, Simulink physics, flight-controller
 workflows, and sensors including GPS, IMU, barometer, magnetometer, and
-airspeed. It does not provide cameras, LiDAR, radar, Unreal world meshes, or
-general mesh and robot-to-robot collisions. Vehicles only touch a flat ground
-plane.
+airspeed. It does not provide cameras, LiDAR, radar, or Unreal world meshes.
+Vehicles can hit each other and a flat ground or, instead of that, everything in
+a [generated world](docs/generated_worlds.md).
 
 ### Migrate from AirSim
 

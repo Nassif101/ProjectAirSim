@@ -86,8 +86,9 @@ extern "C" EXPORT bool GetWorldGround(
     UnityInterop::InteropWorldGround* out_ground);
 
 // Works out the light that the surfaces in a building throw on each other, see
-// core_sim/world/world_light.hpp. That can take a second. Returns how much
-// light there is where it is brightly lit, in lux. That is 0 without lamps.
+// core_sim/world/world_light.hpp. That takes up to 2 s in most buildings, and
+// 15 s in the largest halls. Returns how much light there is where it is
+// brightly lit, in lux. That is 0 without lamps.
 extern "C" EXPORT float MakeWorldLight();
 
 // What gets to each point of a thing: red, green and blue in lux, for all

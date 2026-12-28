@@ -428,7 +428,7 @@ void MakeRooms(const RobotPlaces& robots, WorldSettings* settings,
   const uint64_t seed = settings->GetSeed();
   const double corridor = settings->Get("corridor-width", 2.4, 1.5, 0.8, 5.0);
   const double door = settings->Get("door-width", 1.4, 1.2, 0.6, 3.0);
-  const int turns = settings->GetCount("turns", 1.0, 6.0, 12);
+  const int turns = settings->GetCount("turns", 1.0, 6.0, 0, 12);
   const double clutter = settings->Get("clutter", 0.4, 1.0, 0.0, 1.0);
   const double dark = settings->Get("dark-rooms", 0.0, 0.4, 0.0, 1.0);
 
@@ -440,7 +440,14 @@ void MakeRooms(const RobotPlaces& robots, WorldSettings* settings,
 
   FloorPlan plan;
   PlanSizes sizes;
-  sizes.corridor = corridor + kThickness;
+  // Never narrower than it should be
+  sizes.corridor =
+      kPlanUnit * std::ceil((corridor + kThickness) / kPlanUnit - 1e-6);
+  // Robots can start next to each other in the first room
+  const AlignedBox2d robots_box = GetStartBox(robots, 5.0);
+  sizes.first_room =
+      std::max(4.0, 2.0 + 2.0 * std::max(robots_box.max().maxCoeff(),
+                                         -robots_box.min().minCoeff()));
   sizes.leg_low = 3.4 + 2.0 * sizes.corridor;
   sizes.leg_high = sizes.leg_low + 3.0;
   sizes.room_low = 3.0;
@@ -470,10 +477,10 @@ void MakeRooms(const RobotPlaces& robots, WorldSettings* settings,
 
   WorldFiller filler(world);
   for (const Wall& wall : walls) {
-    filler.Add(filler.AddModel(MakeWall(wall)), Vector3d::Zero());
+    filler.AddPiece(MakeWall(wall));
     for (const Opening& opening : wall.openings) {
       if (opening.is_door) continue;
-      filler.Add(filler.AddModel(MakeWindow(wall, opening)), Vector3d::Zero());
+      filler.AddPiece(MakeWindow(wall, opening));
     }
   }
 
@@ -521,11 +528,9 @@ void MakeRooms(const RobotPlaces& robots, WorldSettings* settings,
     const bool is_corridor = area.number == kCorridor;
     const RoomUse use = PickUse(&random);
     const std::string floor = is_corridor ? "tiles" : use.floor;
-    filler.Add(filler.AddModel(MakeSlab("Floor", box, -0.1, 0.0, floor)),
-               Vector3d::Zero());
-    filler.Add(filler.AddModel(MakeSlab("Ceiling", box, kCeiling,
-                                        kCeiling + 0.15, "ceiling")),
-               Vector3d::Zero());
+    filler.AddPiece(MakeSlab("Floor", box, -0.1, 0.0, floor));
+    filler.AddPiece(
+        MakeSlab("Ceiling", box, kCeiling, kCeiling + 0.15, "ceiling"));
     const bool is_dark = random.IsTrue(dark);
     if (is_corridor || area.number <= 2 || !is_dark)
       add_lamps(box, is_corridor ? 2200.0f : 3600.0f);

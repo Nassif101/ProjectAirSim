@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <cmath>
 
+#include "core_sim/math_utils.hpp"
+#include "world_map.hpp"
+
 namespace microsoft {
 namespace projectairsim {
 
@@ -79,11 +82,24 @@ double GeneratedWorld::GetFloor(double north, double east) const {
   return is_indoors ? 0.0 : ground.GetDepth(north, east);
 }
 
+std::string GeneratedWorld::FindThingAt(const Vector3d& place,
+                                        double width) const {
+  constexpr double kAround = 0.1;  // m, above and below
+  const double height = GetFloor(place.x(), place.y()) - place.z();
+  const Eigen::Vector2d middle = place.head<2>();
+  const Eigen::Vector2d half = Eigen::Vector2d::Constant(0.5 * width);
+  const WorldMap map(*this, height - kAround, height + kAround, half.x(), width,
+                     Eigen::AlignedBox2d(middle - half, middle + half));
+  const int thing = map.FindThing(middle, half.x());
+  return thing < 0 ? "" : things[thing].name;
+}
+
 json GeneratedWorld::Describe() const {
   json description;
   description["type"] = type;
   description["seed"] = seed;
   description["settings"] = settings;
+  description["remarks"] = remarks;
   description["is-indoors"] = is_indoors;
   description["area"] = {{"min", ToJson(area.min())},
                          {"max", ToJson(area.max())}};

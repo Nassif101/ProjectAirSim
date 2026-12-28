@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "core_sim/math_utils.hpp"
+
 namespace microsoft {
 namespace projectairsim {
 

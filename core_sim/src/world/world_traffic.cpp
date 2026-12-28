@@ -37,7 +37,7 @@ std::vector<int> AddModels(WorldModel (*make)(WorldRandom*), int count,
 void AddPeople(double most, double step, const RobotPlaces& robots,
                WorldSettings* settings, GeneratedWorld* world,
                const Eigen::AlignedBox2d& area) {
-  const int count = settings->GetCount("people", 0.0, most, kMost);
+  const int count = settings->GetCount("people", 0.0, most, 0, kMost);
   Traveler person;
   person.name = "Person";
   person.radius = 0.3;
@@ -49,13 +49,14 @@ void AddPeople(double most, double step, const RobotPlaces& robots,
   // They step over what is lower than that, and nobody is taller
   constexpr double kLowest = 0.1, kHighest = 1.9;  // m
   const WorldMap map(*world, kLowest, kHighest, step, 2.0, area);
-  AddTravelers(person, count, AddModels(MakePerson, count, "person", world),
-               map, robots, world);
+  const auto models = AddModels(MakePerson, count, "person", world);
+  settings->TellIfFewer(
+      "people", AddTravelers(person, count, models, map, robots, world), world);
 }
 
 void AddForklifts(double most, double step, const RobotPlaces& robots,
                   WorldSettings* settings, GeneratedWorld* world) {
-  const int count = settings->GetCount("forklifts", 0.0, most, kMost);
+  const int count = settings->GetCount("forklifts", 0.0, most, 0, kMost);
   Traveler forklift;
   forklift.name = "Forklift";
   forklift.radius = 0.5 * kForkliftWidth;
@@ -68,15 +69,16 @@ void AddForklifts(double most, double step, const RobotPlaces& robots,
   if (count == 0) return;
   constexpr double kLowest = 0.05;  // m
   const WorldMap map(*world, kLowest, kForkliftHeight, step, 2.0);
-  AddTravelers(forklift, count,
-               AddModels(MakeForklift, count, "forklift", world), map, robots,
-               world);
+  const auto models = AddModels(MakeForklift, count, "forklift", world);
+  settings->TellIfFewer(
+      "forklifts", AddTravelers(forklift, count, models, map, robots, world),
+      world);
 }
 
 void AddVehicles(double most, const std::vector<Eigen::Vector2d>& road,
                  const RobotPlaces& robots, WorldSettings* settings,
                  GeneratedWorld* world) {
-  const int count = settings->GetCount("vehicles", 0.0, most, kMost);
+  const int count = settings->GetCount("vehicles", 0.0, most, 0, kMost);
   Traveler vehicle;
   vehicle.radius = 0.5 * kCarWidth;
   vehicle.half_length = 0.5 * kCarLength;
@@ -91,13 +93,15 @@ void AddVehicles(double most, const std::vector<Eigen::Vector2d>& road,
     WorldRandom random(world->seed, "van " + std::to_string(i));
     world->models[models[i]] = MakeVan(&random);
   }
-  AddTraffic(vehicle, count, models, road, robots, world);
+  settings->TellIfFewer("vehicles",
+                        AddTraffic(vehicle, count, models, road, robots, world),
+                        world);
 }
 
 void AddOtherDrones(double most, double height, const WorldMap& map,
                     const RobotPlaces& robots, WorldSettings* settings,
                     GeneratedWorld* world) {
-  const int count = settings->GetCount("other-drones", 0.0, most, kMost);
+  const int count = settings->GetCount("other-drones", 0.0, most, 0, kMost);
   Traveler drone;
   drone.name = "OtherDrone";
   drone.radius = 0.35;
@@ -109,9 +113,10 @@ void AddOtherDrones(double most, double height, const WorldMap& map,
   // It cannot turn between two places of a coarse map
   drone.reach = std::max(drone.reach, 15.0 * map.GetStep());
   if (count == 0) return;
-  AddTravelers(drone, count,
-               AddModels(MakeOtherDrone, count, "other drone", world), map,
-               robots, world);
+  const auto models = AddModels(MakeOtherDrone, count, "other drone", world);
+  settings->TellIfFewer("other-drones",
+                        AddTravelers(drone, count, models, map, robots, world),
+                        world);
 }
 
 }  // namespace projectairsim

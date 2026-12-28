@@ -133,6 +133,9 @@ struct GeneratedWorld {
   std::string type;
   uint64_t seed = 0;
   nlohmann::json settings;  // all that were used, also those nobody gave
+  // What is not as the settings say, for example because there is no room for
+  // so many buildings. One sentence each.
+  std::vector<std::string> remarks;
 
   std::vector<WorldModel> models;
   std::vector<WorldThing> things;
@@ -150,6 +153,10 @@ struct GeneratedWorld {
   // How deep somebody stands there: on the ground, and indoors on the floor,
   // which is a bit higher than the ground outside
   double GetFloor(double north, double east) const;
+
+  // The name of a thing that somebody of this width would touch there, or "" if
+  // there is none. It knows only what stays where it is.
+  std::string FindThingAt(const Eigen::Vector3d& place, double width) const;
 
   // What clients get to know about it
   nlohmann::json Describe() const;

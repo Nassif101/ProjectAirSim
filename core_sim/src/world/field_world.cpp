@@ -5,9 +5,11 @@
 #include <cmath>
 
 #include "core_sim/error.hpp"
+#include "core_sim/math_utils.hpp"
 #include "landscape.hpp"
 #include "model_builder.hpp"
 #include "world_filler.hpp"
+#include "world_ground.hpp"
 #include "world_random.hpp"
 #include "world_traffic.hpp"
 #include "world_types.hpp"
@@ -27,7 +29,7 @@ void MakeField(const RobotPlaces& robots, WorldSettings* settings,
   LandscapeSettings land;
   land.hill_height = settings->Get("hill-height", 3.0, 12.0, 0.0, 40.0);
   land.hill_length = std::max(65.0, 5.0 * land.hill_height);
-  land.buildings = settings->GetCount("buildings", 4.0, 14.0, 60);
+  land.buildings = settings->GetCount("buildings", 4.0, 14.0, 0, 60);
   land.trees = settings->Get("trees", 10.0, 30.0, 0.0, 200.0);
   const double length = settings->Get("length", 200.0, 200.0, 80.0, 600.0);
   const double width = settings->Get("width", 200.0, 200.0, 80.0, 600.0);
@@ -35,6 +37,7 @@ void MakeField(const RobotPlaces& robots, WorldSettings* settings,
   land.area.min() << -5.0, -0.5 * width;
   land.area.max() << length + 5.0, 0.5 * width;
   land.details = land.area;
+  land.flat = GetStartBox(robots, kFlatForRobots);
   land.goal << length, 0.0;
   land.road_middle << 0.5 * length, 0.0;
   land.road_radii << 0.33 * length, 0.33 * width;
@@ -42,6 +45,7 @@ void MakeField(const RobotPlaces& robots, WorldSettings* settings,
   land.line_place << random.Get(0.42, 0.58) * length, 0.0;
   land.line_heading = 0.5 * M_PI + random.Get(-0.45, 0.45);
   const Landscape landscape(land, seed, robots);
+  settings->TellIfFewer("buildings", landscape.CountBuildings(), world);
   world->ground = landscape.MakeGround();
   world->area.min() << land.area.min(), -kHighest - land.hill_height;
   world->area.max() << land.area.max(), land.hill_height;

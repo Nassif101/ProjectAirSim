@@ -63,6 +63,17 @@ std::vector<WorldMover> Send(const Traveler& traveler, int count,
   return world.movers;
 }
 
+// Where it is after this time, in s
+Vector3d GetPlace(const WorldMover& mover, double time) {
+  time = std::fmod(time, mover.times.back());
+  size_t next = 1;
+  while (mover.times[next] < time) ++next;
+  const double part = (time - mover.times[next - 1]) /
+                      (mover.times[next] - mover.times[next - 1]);
+  return mover.places[next - 1] +
+         part * (mover.places[next] - mover.places[next - 1]);
+}
+
 }  // namespace
 
 TEST(WorldPaths, AreClosedAndHaveOneSpeed) {
@@ -227,22 +238,13 @@ TEST(WorldPaths, KeepRight) {
 TEST(WorldPaths, KeepEveryoneApartForTwoMinutes) {
   for (uint64_t seed = 1; seed < 6; ++seed) {
     const auto movers = Send(MakeWalker(), 5, seed);
-    const auto get_place = [&](int number, double time) -> Vector3d {
-      const WorldMover& mover = movers[number];
-      time = std::fmod(time, mover.times.back());
-      size_t next = 1;
-      while (mover.times[next] < time) ++next;
-      const double part = (time - mover.times[next - 1]) /
-                          (mover.times[next] - mover.times[next - 1]);
-      return mover.places[next - 1] +
-             part * (mover.places[next] - mover.places[next - 1]);
-    };
     double least = 100.0;
     for (double time = 0.0; time < 120.0; time += 0.05)
       for (int i = 0; i < 5; ++i)
         for (int j = 0; j < i; ++j)
-          least =
-              std::min(least, (get_place(i, time) - get_place(j, time)).norm());
+          least = std::min(
+              least,
+              (GetPlace(movers[i], time) - GetPlace(movers[j], time)).norm());
     EXPECT_GT(least, 0.65);
   }
 }
@@ -359,6 +361,50 @@ TEST(WorldPaths, LeadVehiclesAroundOnARoad) {
                 2.0 * 28.0 * std::sin(M_PI / count));
     }
   }
+}
+
+// Those behind each other are closest where they are slow
+TEST(WorldPaths, LeaveRoomBetweenVehicles) {
+  int last = 50;
+  for (const double width : {1.0, 0.4}) {
+    std::vector<Vector2d> road;
+    GeneratedWorld world = MakeRoad(0.0, &road);
+    for (Vector2d& place : road) place.y() *= width;
+    const Traveler driver = MakeDriver();
+    const int count = AddTraffic(driver, 50, {0}, road, {}, &world);
+    EXPECT_EQ(count, static_cast<int>(world.movers.size()));
+    EXPECT_LT(count, last) << "They are slow in tight turns";
+    EXPECT_GT(count, 12);
+    last = count;
+    double least = 100.0;
+    const double round = world.movers[0].times.back();
+    for (double time = 0.0; time < round; time += 0.1) {
+      for (const WorldMover& a : world.movers) {
+        for (const WorldMover& b : world.movers) {
+          if (&a == &b || (a.headings.back() > a.headings.front()) !=
+                              (b.headings.back() > b.headings.front()))
+            continue;
+          least = std::min(
+              least, (GetPlace(a, time) - GetPlace(b, time)).head<2>().norm());
+        }
+      }
+    }
+    EXPECT_GT(least, 2.0 * driver.half_length) << "They are as long as that";
+  }
+}
+
+// Half a circle could be one to the left or to the right
+TEST(WorldPaths, TurnTheSameWayOnEveryProcessor) {
+  std::vector<Vector2d> road;
+  GeneratedWorld world = MakeRoad(0.0, &road);
+  Traveler driver = MakeDriver();
+  driver.wheelbase = driver.keeps_right = 0.0;
+  road = {Vector2d(0.0, 0.0), Vector2d(10.0, 0.0), Vector2d(4.0, 0.0)};
+  AddTraffic(driver, 2, {0}, road, {}, &world);
+  ASSERT_EQ(world.movers.size(), 2u);
+  for (const WorldMover& mover : world.movers)
+    EXPECT_NEAR(mover.headings.back() - mover.headings.front(), 2.0 * M_PI,
+                1e-9);
 }
 
 TEST(WorldPaths, LetVehiclesLeanLikeTheGround) {

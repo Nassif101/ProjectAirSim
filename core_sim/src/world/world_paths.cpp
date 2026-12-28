@@ -8,6 +8,7 @@
 #include <iterator>
 #include <utility>
 
+#include "core_sim/math_utils.hpp"
 #include "model_builder.hpp"
 #include "world_random.hpp"
 
@@ -200,8 +201,10 @@ WorldMover Travel(const Path& path, const Traveler& traveler,
         path[(i + 1) % count] - path[(i + count - 1) % count];
     const double heading = std::atan2(ahead.y(), ahead.x());
     const double before = i > 0 ? mover.headings.back() : heading;
-    mover.headings.push_back(before +
-                             std::remainder(heading - before, 2.0 * M_PI));
+    // Half a circle always goes to the right, whatever the last digits say
+    double turn = std::remainder(heading - before, 2.0 * M_PI);
+    if (turn < 1e-6 - M_PI) turn += 2.0 * M_PI;
+    mover.headings.push_back(before + turn);
     if (traveler.wheelbase > 0.0) {
       AddStand(place, heading, traveler, world, &mover);
     } else {
@@ -299,26 +302,56 @@ bool Fits(const WorldMover& mover, const WorldMap& map,
   return true;
 }
 
-// Do they get into each other in the first minutes?
-bool Meet(const WorldMover& a, const WorldMover& b) {
-  constexpr double kAlone = 120.0;  // s
+// Do they come closer to each other than this in the first seconds?
+bool Meet(const WorldMover& a, const WorldMover& b, double room,
+          double seconds) {
   Eigen::AlignedBox2d boxes[2];
   for (const Vector3d& place : a.places) boxes[0].extend(place.head<2>());
   for (const Vector3d& place : b.places) boxes[1].extend(place.head<2>());
-  if (boxes[0].exteriorDistance(boxes[1]) > a.radius + b.radius) return false;
-  for (double time = 0.0; time < kAlone; time += 0.05)
+  if (boxes[0].exteriorDistance(boxes[1]) > a.radius + b.radius + room)
+    return false;
+  for (double time = 0.0; time < seconds; time += 0.05)
     if (GetDistance(GetBody(a, time), GetBody(b, time)) <
-        a.half_width + b.half_width)
+        a.half_width + b.half_width + room)
       return true;
   return false;
 }
 
+// So many of them on the same way. All need the same time for one round, so
+// they never meet if there is enough room between them.
+std::vector<WorldMover> Spread(const Path& way, const Traveler& traveler,
+                               int count, double start,
+                               const GeneratedWorld& world) {
+  const std::vector<double> times = Travel(way, traveler, world).times;
+  std::vector<WorldMover> movers;
+  for (int i = 0; i < count; ++i) {
+    const double time =
+        std::fmod(start + double(i) / count, 1.0) * times.back();
+    Path path = way;
+    const auto place = std::upper_bound(times.begin(), times.end() - 1, time);
+    std::rotate(path.begin(), path.begin() + (place - times.begin() - 1),
+                path.end());
+    movers.push_back(Travel(path, traveler, world));
+  }
+  return movers;
+}
+
+bool HaveRoom(const std::vector<WorldMover>& movers) {
+  constexpr double kBetween = 2.0;  // m, from one to the next
+  for (size_t i = 1; i < movers.size(); ++i)
+    if (Meet(movers[i - 1], movers[i], kBetween, movers[i].times.back()))
+      return false;
+  return movers.size() < 2 || !Meet(movers.back(), movers.front(), kBetween,
+                                    movers.front().times.back());
+}
+
 }  // namespace
 
-void AddTravelers(const Traveler& traveler, int count,
-                  const std::vector<int>& models, const WorldMap& map,
-                  const RobotPlaces& robots, GeneratedWorld* world) {
+int AddTravelers(const Traveler& traveler, int count,
+                 const std::vector<int>& models, const WorldMap& map,
+                 const RobotPlaces& robots, GeneratedWorld* world) {
   constexpr int kTries = 200;
+  constexpr double kAlone = 120.0;  // s
   const std::vector<int> regions = map.FindRegions(GetRoomToPass(traveler));
   std::vector<WorldMover>& movers = world->movers;
   for (int number = 1; number <= count; ++number) {
@@ -336,24 +369,25 @@ void AddTravelers(const Traveler& traveler, int count,
       has_path = Fits(mover, map, robots) &&
                  std::none_of(movers.begin(), movers.end(),
                               [&](const WorldMover& other) {
-                                return Meet(mover, other);
+                                return Meet(mover, other, 0.0, kAlone);
                               });
       if (has_path) movers.push_back(std::move(mover));
     }
-    if (!has_path) return;
+    if (!has_path) return number - 1;
   }
+  return count;
 }
 
-void AddTraffic(const Traveler& traveler, int count,
-                const std::vector<int>& models,
-                const std::vector<Vector2d>& road, const RobotPlaces& robots,
-                GeneratedWorld* world) {
+int AddTraffic(const Traveler& traveler, int count,
+               const std::vector<int>& models,
+               const std::vector<Vector2d>& road, const RobotPlaces& robots,
+               GeneratedWorld* world) {
   WorldRandom random(world->seed, "traffic");
   const int first = random.GetInt(0, 1);
   int number = 0;
   for (int side : {first, 1 - first}) {
     // A half of them, or one more
-    const int many = side == first ? (count + 1) / 2 : count / 2;
+    int many = side == first ? (count + 1) / 2 : count / 2;
     Path middle = road;
     if (side == 1) std::reverse(middle.begin(), middle.end());
     Path lane;
@@ -373,22 +407,17 @@ void AddTraffic(const Traveler& traveler, int count,
         });
     if (!is_free) continue;
 
-    // All need the same time for one round, so they never meet
-    const std::vector<double> times = Travel(lane, traveler, *world).times;
     const double start = random.Get(0.0, 1.0);
-    for (int i = 0; i < many; ++i) {
-      const double time =
-          std::fmod(start + double(i) / many, 1.0) * times.back();
-      Path path = lane;
-      const auto place = std::upper_bound(times.begin(), times.end() - 1, time);
-      std::rotate(path.begin(), path.begin() + (place - times.begin() - 1),
-                  path.end());
-      WorldMover mover = Travel(path, traveler, *world);
+    auto movers = Spread(lane, traveler, many, start, *world);
+    while (!HaveRoom(movers))
+      movers = Spread(lane, traveler, --many, start, *world);
+    for (WorldMover& mover : movers) {
       mover.model = models[number % models.size()];
       mover.name = world->models[mover.model].name + std::to_string(++number);
       world->movers.push_back(std::move(mover));
     }
   }
+  return number;
 }
 
 }  // namespace projectairsim

@@ -454,6 +454,88 @@ TEST(Scene, MakesTheWorldForItsRobots) {
   }
 }
 
+TEST(Scene, TellsWhichRobotCannotStartInItsWorld) {
+  const auto get_error = [](const std::string& place, const json& world) {
+    const json config = {{"id", "a"},
+                         {"actors",
+                          {{{"type", "robot"},
+                            {"name", "Rover"},
+                            {"origin", {{"xyz", place}, {"rpy-deg", "0 0 0"}}},
+                            {"robot-config",
+                             {{"physics-type", "non-physics"},
+                              {"links", {{{"name", "Frame"}}}}}}}}},
+                         {"world", world}};
+    auto scene = projectairsim::Simulator::MakeScene();
+    try {
+      projectairsim::Simulator::LoadScene(scene, config);
+    } catch (const projectairsim::Error& error) {
+      return std::string(error.what());
+    }
+    return std::string();
+  };
+  const auto has = [](const std::string& text, const std::string& part) {
+    return text.find(part) != std::string::npos;
+  };
+  json gap = {{"type", "gap"}, {"seed", 3}};
+  EXPECT_EQ(get_error("0 0 -0.3", gap), "");
+  EXPECT_EQ(get_error("5 3 -40", gap), "");
+  // In the first wall, which is 24 m wide
+  const std::string in_wall = get_error("12.1 11.5 -0.3", gap);
+  EXPECT_TRUE(has(in_wall, "'Rover'")) << in_wall;
+  EXPECT_TRUE(has(in_wall, "'Brickwall_1'")) << in_wall;
+  EXPECT_TRUE(has(in_wall, "12.1 11.5 -0.3")) << in_wall;
+
+  const std::string below = get_error("3 0 2.5", gap);
+  EXPECT_TRUE(has(below, "'Rover'")) << below;
+  EXPECT_TRUE(has(below, "2.5 m below the ground")) << below;
+
+  const json rooms = {{"type", "rooms"}, {"seed", 3}};
+  EXPECT_EQ(get_error("0 0 -0.3", rooms), "");
+  const std::string on_roof = get_error("0 0 -4", rooms);
+  EXPECT_TRUE(has(on_roof, "'Rover'")) << on_roof;
+  EXPECT_TRUE(has(on_roof, "outside of the building")) << on_roof;
+}
+
+TEST(Scene, TellsThatWheelsNeedFlatGround) {
+  const auto get_remarks = [](const char* world, const char* actuator) {
+    json robot = {{"physics-type", "non-physics"},
+                  {"links", {{{"name", "Frame"}}, {{"name", "Wheel"}}}},
+                  {"actuators", json::array()}};
+    if (std::string(actuator) == "wheel") {
+      robot["actuators"].push_back(
+          {{"name", "Wheel1"},
+           {"type", "wheel"},
+           {"parent-link", "Frame"},
+           {"child-link", "Wheel"},
+           {"origin", {{"xyz", "0 0 0.1"}, {"rpy-deg", "0 0 0"}}},
+           {"wheel-settings",
+            {{"normal-vector", "0.0 -1.0 0.0"},
+             {"coeff-of-friction", 0.5},
+             {"coeff-of-wheel-torque", 0.04},
+             {"max-rpm", 6000.0},
+             {"wheel-diameter", 0.2},
+             {"smoothing-tc", 0.005}}}});
+    }
+    json config = {{"id", "a"}, {"world", {{"type", world}, {"seed", 3}}}};
+    config["actors"] =
+        json::array({{{"type", "robot"},
+                      {"name", "Rover"},
+                      {"origin", {{"xyz", "0 0 -0.3"}, {"rpy-deg", "0 0 0"}}},
+                      {"robot-config", robot}}});
+    auto scene = projectairsim::Simulator::MakeScene();
+    projectairsim::Simulator::LoadScene(scene, config);
+    return scene.GetWorld()->remarks;
+  };
+  const auto remarks = get_remarks("field", "wheel");
+  ASSERT_EQ(remarks.size(), 1u);
+  EXPECT_EQ(remarks[0],
+            "The robot 'Rover' has wheels, which only roll on flat ground, but "
+            "this world has hills.");
+  EXPECT_TRUE(get_remarks("field", "none").empty());
+  for (const char* flat : {"gap", "rooms", "warehouse"})
+    EXPECT_TRUE(get_remarks(flat, "wheel").empty()) << flat;
+}
+
 TEST(Scene, MovesThoseWhoBelongToItsWorld) {
   json config = {
       {"id", "a"},

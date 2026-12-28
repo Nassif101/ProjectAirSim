@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 
+#include "core_sim/world/generated_world.hpp"
 #include "json.hpp"
 
 namespace microsoft {
@@ -26,7 +27,12 @@ class WorldSettings {
   // an easy and for a hard world.
   double Get(const std::string& name, double easy, double hard, double lowest,
              double highest);
-  int GetCount(const std::string& name, double easy, double hard, int most);
+  int GetCount(const std::string& name, double easy, double hard, int least,
+               int most);
+
+  // Lets the world tell if it has fewer of something than this setting says
+  void TellIfFewer(const std::string& name, int count,
+                   GeneratedWorld* world) const;
 
   // Everything that was used so far. Throws an error if the file has a setting
   // that nobody has asked for, for example because of a typing mistake.

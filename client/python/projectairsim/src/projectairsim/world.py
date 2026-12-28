@@ -64,6 +64,11 @@ class World(object):
         self.sim_instance_idx = sim_instance_idx
         self.parent_topic = "/Sim/SceneBasicDrone"  # default-scene's ID
 
+        if world_settings and (attach or not scene_config_name):
+            raise ValueError(
+                "world_settings need a scene config file that is loaded, because the "
+                "simulator makes the world together with the scene"
+            )
         if attach and not scene_config_name:
             raise ValueError(
                 "attach=True needs the scene config file of the running scene"

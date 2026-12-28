@@ -282,6 +282,34 @@ TEST(WorldMap, SeesOnlyWhatIsAtThisHeight) {
   EXPECT_NEAR(narrowest, 6.0, 1e-6);  // as far as it measures
 }
 
+TEST(WorldMap, SeesAllOfALogOnASlope) {
+  // It is 8 m long, lies along a slope of 40 % and is 0.6 m high everywhere
+  const double slope = std::atan(0.4);
+  GeneratedWorld world;
+  world.area.min() << -10.0, -10.0, -10.0;
+  world.area.max() << 10.0, 10.0, 10.0;
+  world.ground = projectairsim::MakeGround(
+      Eigen::AlignedBox2d(Vector2d(-10.0, -10.0), Vector2d(10.0, 10.0)), 5.0,
+      33, [](double north, double) { return 0.4 * north; }, {"grass"},
+      [](double, double) { return std::vector<double>{1.0}; });
+  ModelBuilder builder("Log");
+  builder.AddSolidBox(Vector3d::Zero(), Vector3d(8.0, 0.4, 1.2));
+  world.models.push_back(builder.Take());
+  world.things.emplace_back();
+  world.things[0].turn = Eigen::AngleAxisd(slope, Vector3d::UnitY());
+  const double end = 4.0 * std::cos(slope);
+
+  const WorldMap map(world, 0.1, 1.9, 0.1, 2.0);
+  for (double part : {-0.95, -0.5, 0.0, 0.5, 0.95})
+    EXPECT_EQ(map.GetRoom({part * end, 0.0}), 0.0) << part;
+  EXPECT_NEAR(map.GetRoom({end + 1.2, 0.0}), 1.0, 0.25);
+  EXPECT_NEAR(map.GetRoom({-end - 1.2, 0.0}), 1.0, 0.25);
+  // And nothing of it is in the way of somebody who flies over it
+  const WorldMap higher(world, 0.8, 1.9, 0.1, 2.0);
+  for (double part : {-1.0, -0.5, 0.0, 0.5, 1.0})
+    EXPECT_EQ(higher.GetRoom({part * end, 0.0}), 2.0) << part;
+}
+
 TEST(WorldMap, CanShowAPart) {
   WorldRandom random(1, "test");
   std::vector<Eigen::AlignedBox2d> boxes;
@@ -433,7 +461,7 @@ TEST(WorldMap, KnowsHowFarSomethingGetsStraightOn) {
 
 // Everything on the plan is where it should be, whatever the seed is
 TEST(FloorPlan, HasClosedRoomsBesideOneCorridor) {
-  projectairsim::PlanSizes sizes{1.65, 7.0, 10.0, 3.0, 5.6, 3.2, 5};
+  projectairsim::PlanSizes sizes{4.0, 1.65, 7.0, 10.0, 3.0, 5.6, 3.2, 5};
   int drawn = 0;
   for (int seed = 0; seed < 60; ++seed) {
     WorldRandom random(seed, "plan");

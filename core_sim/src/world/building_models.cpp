@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "core_sim/math_utils.hpp"
 #include "model_builder.hpp"
 
 namespace microsoft {
@@ -283,8 +284,10 @@ WorldModel MakeCables(const Vector3d& to_next, double sag) {
     std::vector<Vector3d> places;
     for (int i = 0; i <= kPieces; ++i) {
       const double part = static_cast<double>(i) / kPieces;
-      places.push_back(hook[0] * kEast + part * to_next +
-                       (hook[1] - 4.0 * sag * part * (1.0 - part)) * kUpwards);
+      places.push_back(
+          hook[0] * kEast + part * to_next +
+          (hook[1] - kCableHeight - 4.0 * sag * part * (1.0 - part)) *
+              kUpwards);
       if (i > 0) builder.AddSolid({places[i - 1], places[i]}, kRadius);
     }
     builder.AddTube(places, std::vector<double>(places.size(), kRadius), 5,

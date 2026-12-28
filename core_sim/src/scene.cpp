@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <atomic>
 #include <fstream>
+#include <iomanip>
 #include <memory>
+#include <sstream>
 #include <unordered_map>
 
 #include "algorithms.hpp"
@@ -1379,6 +1381,46 @@ double GetSizeOverRotors(const Robot& robot) {
   return 2.0 * farthest;
 }
 
+// A generated world has things in places that nobody knows who writes a scene
+// file. Vehicles that start in one of them would never get out.
+void CheckStart(const Robot& robot, const GeneratedWorld& world) {
+  constexpr double kSmallest = 0.2;  // m, without rotors
+  constexpr double kDeepest = 0.25;  // m, contacts lift it out of the ground
+  const Eigen::Vector3d place =
+      robot.GetKinematics().pose.position.cast<double>();
+  std::ostringstream problem;
+  const double below = place.z() - world.GetFloor(place.x(), place.y());
+  const std::string thing =
+      world.FindThingAt(place, std::max(kSmallest, GetSizeOverRotors(robot)));
+  if (world.is_indoors && !world.area.contains(place))
+    problem << "outside of the building";
+  else if (below > kDeepest)
+    problem << std::fixed << std::setprecision(1) << below
+            << " m below the ground";
+  else if (!thing.empty())
+    problem << "in '" << thing << "'";
+  else
+    return;
+  problem.unsetf(std::ios::floatfield);
+  problem << std::setprecision(6) << " of the generated world, at " << place.x()
+          << " " << place.y() << " " << place.z();
+  throw Error("The robot '" + robot.GetID() + "' starts " + problem.str() +
+              ". It needs another 'origin', or the world another 'seed'.");
+}
+
+// Robots with wheels always stay level and at the height where they landed
+void TellIfHilly(const Robot& robot, GeneratedWorld* world) {
+  constexpr double kFlat = 0.1;  // m
+  const auto [highest, lowest] = std::minmax_element(
+      world->ground.depths.begin(), world->ground.depths.end());
+  if (!robot.HasWheels() || world->ground.depths.empty() ||
+      *lowest - *highest < kFlat)
+    return;
+  world->remarks.push_back("The robot '" + robot.GetID() +
+                           "' has wheels, which only roll on flat ground, but "
+                           "this world has hills.");
+}
+
 }  // namespace
 
 Scene::Loader::Loader(Scene::Impl& impl) : impl_(impl) {}
@@ -1661,8 +1703,15 @@ void Scene::Loader::LoadWorld(const json& json) {
     drone_size = std::max(drone_size, GetSizeOverRotors(robot));
   }
   if (drone_size <= 0.0) drone_size = 1.0;
-  impl_.world_ = std::make_shared<const GeneratedWorld>(
-      MakeWorld(json.at(Constant::Config::world), robot_places, drone_size));
+  GeneratedWorld world =
+      MakeWorld(json.at(Constant::Config::world), robot_places, drone_size);
+  for (const auto& actor : impl_.actors_) {
+    if (actor->GetType() != ActorType::kRobot) continue;
+    const auto& robot = static_cast<const Robot&>(*actor);
+    CheckStart(robot, world);
+    TellIfHilly(robot, &world);
+  }
+  impl_.world_ = std::make_shared<const GeneratedWorld>(std::move(world));
 
   const WorldMeasures& measures = impl_.world_->measures;
   impl_.logger_.LogVerbose(
@@ -1678,6 +1727,12 @@ void Scene::Loader::LoadWorld(const json& json) {
         impl_.name_,
         "[%s] The drone is %.2f m wide, so it cannot get to the goal.",
         impl_.id_.c_str(), measures.drone_size);
+  }
+
+  for (const std::string& remark : impl_.world_->remarks) {
+    impl_.logger_.LogWarning(impl_.name_, "[%s] In the world '%s': %s",
+                             impl_.id_.c_str(), impl_.world_->type.c_str(),
+                             remark.c_str());
   }
 
   for (const WorldMover& mover : impl_.world_->movers) AddMover(mover);

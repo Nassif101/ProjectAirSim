@@ -177,14 +177,20 @@ Furniture MakePlant(WorldRandom* random) {
     const double size = random->Get(0.55, 1.0) * (height - 0.3);
     const Vector3d base = 0.3 * kUpwards;
     const Vector3d to_tip =
-        std::min(size, 0.75 / along.head<2>().norm()) * along;
+        std::min(size, 0.42 / along.head<2>().norm()) * along;
     builder.AddLeaf(base, to_tip, 0.22 * size * GetAcross(along),
                     (along + kUpwards).normalized(), "leaves");
     leaves.push_back(base);
     leaves.push_back(base + 0.4 * to_tip);
   }
   builder.AddSolidAround(leaves);
-  return {builder.Take(), {0.7, 0.7}};
+  Furniture plant = {builder.Take(), Vector2d::Zero()};
+  // As far as the leaves get to any side
+  for (const WorldMesh& mesh : plant.model.looks[0])
+    for (const Eigen::Vector3f& point : mesh.points)
+      plant.size =
+          plant.size.cwiseMax(2.0 * point.head<2>().cast<double>().cwiseAbs());
+  return plant;
 }
 
 Furniture MakeBoxes(WorldRandom* random) {

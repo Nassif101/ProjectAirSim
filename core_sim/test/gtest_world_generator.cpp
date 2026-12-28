@@ -5,6 +5,7 @@
 // what a drone hits are in physics/test/gtest_world_obstacles.cpp.
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <map>
@@ -12,12 +13,15 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "core_sim/error.hpp"
+#include "core_sim/math_utils.hpp"
 #include "core_sim/world/world_generator.hpp"
 #include "gtest/gtest.h"
 #include "world/world_random.hpp"
+#include "world/world_settings.hpp"
 
 namespace projectairsim = microsoft::projectairsim;
 
@@ -28,6 +32,7 @@ using nlohmann::json;
 using projectairsim::GeneratedWorld;
 using projectairsim::WorldMesh;
 using projectairsim::WorldRandom;
+using projectairsim::WorldSettings;
 
 namespace {
 
@@ -408,6 +413,25 @@ TEST_P(EveryWorld, IsAnotherOneForAnotherSeed) {
   EXPECT_NE(a.route, b.route);
 }
 
+// How far the route is from its height over the ground where it is the worst
+double GetMostOffHeight(const GeneratedWorld& world) {
+  const auto get_height = [&](const Vector3d& place) {
+    return world.GetFloor(place.x(), place.y()) - place.z();
+  };
+  const double height = get_height(world.goal);
+  double most = 0.0;
+  for (size_t i = 1; i < world.route.size(); ++i) {
+    const Vector3d way = world.route[i] - world.route[i - 1];
+    const int parts = 1 + static_cast<int>(way.norm() / 0.1);
+    for (int part = 0; part <= parts; ++part) {
+      const Vector3d place =
+          world.route[i - 1] + static_cast<double>(part) / parts * way;
+      most = std::max(most, std::abs(get_height(place) - height));
+    }
+  }
+  return most;
+}
+
 TEST_P(EveryWorld, HasAWayFromTheStartToTheGoal) {
   const int seeds = GetParam() == "countryside" ? 4 : 12;  // it is large
   for (int seed = 0; seed < seeds; ++seed) {
@@ -427,7 +451,12 @@ TEST_P(EveryWorld, HasAWayFromTheStartToTheGoal) {
                                               world.route[i].y()));
         if (i > 0) length += (world.route[i] - world.route[i - 1]).norm();
       }
-      EXPECT_NEAR(world.measures.route_length, length, 0.1 * length);
+      EXPECT_NEAR(world.measures.route_length, length, 1e-6 * length);
+      // All the way, and not only at these places. Gaps are not all as high.
+      if (GetParam() != "gap") {
+        EXPECT_LT(GetMostOffHeight(world), 0.2 + 1e-6)
+            << GetParam() << " with seed " << seed;
+      }
       // At the start the ground is where every scene expects it
       EXPECT_NEAR(world.ground.GetDepth(0.0, 0.0), 0.0, 0.1);
     }
@@ -463,8 +492,85 @@ TEST_P(EveryWorld, TellsWhereEverythingIs) {
       EXPECT_LT(least, most) << thing["name"];
       EXPECT_GT(least, -around) << thing["name"];
       EXPECT_LT(most, around) << thing["name"];
+      // Its place is in it, or at least right next to it
+      const double place = thing["position"][axis];
+      EXPECT_GT(place, least - 0.5) << thing["name"];
+      EXPECT_LT(place, most + 0.5) << thing["name"];
     }
   }
+}
+
+// A swarm can start together, also in a house
+TEST_P(EveryWorld, LeavesRobotsThatStartTogetherTheirPlaces) {
+  std::vector<Vector3d> robots;
+  for (double north : {-2.0, 0.0, 2.0})
+    for (double east : {-2.0, 0.0, 2.0}) robots.emplace_back(north, east, -0.3);
+  const int seeds = GetParam() == "countryside" ? 3 : 12;
+  for (int seed = 0; seed < seeds; ++seed) {
+    const GeneratedWorld world = Make(
+        {{"type", GetParam()}, {"seed", seed}, {"difficulty", 1.0}}, robots);
+    for (const Vector3d& robot : robots) {
+      EXPECT_EQ(world.FindThingAt(robot, 0.95), "")
+          << robot.transpose() << ", seed " << seed;
+      EXPECT_NEAR(world.GetFloor(robot.x(), robot.y()), 0.0, 0.05);
+    }
+  }
+}
+
+// The ground is where they expect it, not only around the origin
+TEST(EveryHill, IsFlatWhereARobotStarts) {
+  const std::vector<Vector3d> robots = {
+      {0, 0, -0.3}, {-10, 4, -0.3}, {13, -11, -0.3}, {0, 24, -0.3}};
+  for (const char* const type : {"forest", "field", "countryside"}) {
+    for (int seed = 0; seed < 3; ++seed) {
+      const GeneratedWorld world =
+          Make({{"type", type}, {"seed", seed}, {"difficulty", 1.0}}, robots);
+      for (const Vector3d& robot : robots) {
+        for (double angle = 0.0; angle < 6.0; angle += 1.0) {
+          EXPECT_NEAR(world.GetFloor(robot.x() + std::cos(angle),
+                                     robot.y() + std::sin(angle)),
+                      0.0, 0.05)
+              << type << ", " << robot.transpose() << ", seed " << seed;
+        }
+      }
+    }
+  }
+}
+
+// Even if there are as many trees as possible, and if some robots start beyond
+// the flat ground where nothing grows anyway
+TEST(EveryHill, HasNothingWhereASwarmStarts) {
+  std::vector<Vector3d> robots;
+  for (int i = 0; i < 25; ++i)
+    robots.emplace_back(15.0 * (i / 5) - 30.0, 15.0 * (i % 5) - 30.0, 0.0);
+  for (json settings : {json{{"type", "forest"}, {"tree-spacing", 2.5}},
+                        json{{"type", "field"}, {"trees", 200}},
+                        json{{"type", "countryside"}, {"trees", 50}}}) {
+    for (int seed = 0; seed < 3; ++seed) {
+      settings["seed"] = seed;
+      const GeneratedWorld world = Make(settings, robots);
+      for (Vector3d robot : robots) {
+        robot.z() = world.GetFloor(robot.x(), robot.y()) - 0.3;
+        EXPECT_EQ(world.FindThingAt(robot, 3.5), "")
+            << robot.transpose() << " in " << settings;
+      }
+    }
+  }
+}
+
+TEST(GeneratedWorld, FindsWhatIsInTheWay) {
+  const GeneratedWorld world = Make({{"type", "gap"}, {"seed", 3}});
+  const Vector3d gap = 0.5 * (world.route[1] + world.route[2]);
+  EXPECT_EQ(world.FindThingAt(gap, 0.9), "");
+  EXPECT_EQ(world.FindThingAt(gap - 0.8 * Vector3d::UnitX(), 0.9), "");
+  EXPECT_EQ(world.FindThingAt(gap - 4.0 * Vector3d::UnitZ(), 0.9), "")
+      << "Above the wall";
+  const Vector3d aside = gap + 3.0 * Vector3d::UnitY();
+  EXPECT_EQ(world.FindThingAt(aside, 0.1), "Brickwall_1");
+  EXPECT_EQ(world.FindThingAt(aside - 0.4 * Vector3d::UnitX(), 0.9),
+            "Brickwall_1")
+      << "It reaches into it";
+  EXPECT_EQ(world.FindThingAt(aside - 0.8 * Vector3d::UnitX(), 0.9), "");
 }
 
 TEST_P(EveryWorld, HasOnlyMeshesThatCanBeShown) {
@@ -657,6 +763,46 @@ TEST_P(EveryWorld, TellsWhichSettingsItUsed) {
   EXPECT_EQ(again.Describe(), world.Describe());
 }
 
+TEST_P(EveryWorld, TellsWhatHasNoRoom) {
+  const std::map<std::string, std::set<std::string>> kinds = {
+      {"people", {"Person"}},
+      {"other-drones", {"OtherDrone"}},
+      {"forklifts", {"Forklift"}},
+      {"vehicles", {"Car", "Van"}},
+      {"buildings", {"House", "Barn", "Garage", "Silo"}}};
+  json settings = {{"type", GetParam()}, {"seed", 3}};
+  const GeneratedWorld usual = Make(settings);
+  EXPECT_EQ(usual.Describe()["remarks"], json::array());
+  for (const auto& kind : kinds)
+    if (usual.settings.contains(kind.first)) settings[kind.first] = 50;
+  const GeneratedWorld world = Make(settings);
+
+  std::map<std::string, int> counts;
+  for (const auto& mover : world.movers)
+    ++counts[mover.name.substr(0, mover.name.find_first_of("0123456789"))];
+  for (const auto& thing : world.things)
+    if (kinds.at("buildings")
+            .count(thing.name.substr(0, thing.name.find('_'))) > 0)
+      ++counts[thing.name.substr(0, thing.name.find('_'))];
+  std::set<std::string> expected;
+  for (const auto& kind : kinds) {
+    if (!settings.contains(kind.first)) continue;
+    EXPECT_EQ(world.settings[kind.first], 50) << "It stays what was asked for";
+    int count = 0;
+    for (const std::string& name : kind.second) count += counts[name];
+    if (count == 50) continue;
+    expected.insert(count == 0
+                        ? "There is no room for any '" + kind.first + "'."
+                        : "There is only room for " + std::to_string(count) +
+                              " of 50 '" + kind.first + "'.");
+  }
+  if (GetParam() != "countryside") {
+    EXPECT_FALSE(expected.empty()) << "Only a large world has room for so many";
+  }
+  const auto remarks = world.Describe()["remarks"];
+  EXPECT_EQ(std::set<std::string>(remarks.begin(), remarks.end()), expected);
+}
+
 TEST_P(EveryWorld, RefusesWhatItDoesNotKnow) {
   const std::string error =
       GetError({{"type", GetParam()}, {"dificulty", 0.5}});
@@ -677,6 +823,8 @@ TEST(WorldGenerator, ExplainsWhatIsWrong) {
                        "has to be a number"));
   EXPECT_TRUE(
       Contains(GetError({{"type", "gap"}, {"walls", 1.5}}), "whole number"));
+  EXPECT_TRUE(Contains(GetError({{"type", "gap"}, {"walls", 0}}),
+                       "between 1 and 20, not 0"));
   EXPECT_TRUE(Contains(
       GetError(
           {{"type", "rooms"}, {"corridor-width", 1.5}, {"door-width", 1.4}}),
@@ -684,7 +832,25 @@ TEST(WorldGenerator, ExplainsWhatIsWrong) {
   EXPECT_EQ(GetError({{"type", "forest"}, {"seed", 9007199254740992}}), "");
 }
 
-// One tree on 49 m² is easy, one on 25 m² is hard
+// Some processors multiply and add in one go, others round in between, so the
+// last digit of what lies halfway between two numbers is not always the same
+TEST(WorldSettings, RoundUpFromTheMiddle) {
+  int halves = 0;
+  for (const auto& [easy, hard] : std::vector<std::pair<int, int>>{
+           {2400, 1500}, {1400, 1200}, {30, 80}, {300, 1000}, {1000, 2500}}) {
+    for (int i = 0; i <= 1000; ++i) {
+      WorldSettings settings({{"type", "rooms"}, {"difficulty", i / 1000.0}});
+      const int exact = 1000 * easy + i * (hard - easy);
+      const int rounded = (exact + 500) / 1000;
+      halves += exact % 1000 == 500 ? 1 : 0;
+      EXPECT_EQ(settings.Get("length", easy / 1000.0, hard / 1000.0, 0.0, 9.0),
+                rounded / 1000.0);
+      EXPECT_EQ(settings.GetCount("people", easy, hard, 0, 9999), rounded);
+    }
+  }
+  EXPECT_GT(halves, 100);
+}
+
 // The label of a thing in pictures only comes from the letters of its name, see
 // docs/sensors/segmentation.md
 TEST(WorldGenerator, HasNoTwoNamesWithTheSameLabel) {
@@ -710,6 +876,7 @@ TEST(WorldGenerator, HasNoTwoNamesWithTheSameLabel) {
     EXPECT_EQ(same.size(), 1u) << *same.begin() << " and " << *same.rbegin();
 }
 
+// One tree on 49 m² is easy, one on 25 m² is hard
 TEST(ForestWorld, HasMoreTreesIfItIsHarder) {
   for (double difficulty : {0.0, 0.5, 1.0}) {
     const double spacing = 7.0 - 2.0 * difficulty;
@@ -736,6 +903,64 @@ TEST(ForestWorld, KeepsAwayFromRobots) {
   }
 }
 
+// Nobody could stand on slopes of more than 100 %, and trees neither
+TEST(ForestWorld, HasLongerHillsIfTheyAreHigher) {
+  for (double height : {6.0, 15.0, 30.0}) {
+    SCOPED_TRACE(height);
+    double steepest = 0.0, most_off = 0.0;
+    for (int seed = 0; seed < 10; ++seed) {
+      const GeneratedWorld world =
+          Make({{"type", "forest"}, {"seed", seed}, {"hill-height", height}});
+      most_off = std::max(most_off, GetMostOffHeight(world));
+      const auto& ground = world.ground;
+      const int count = ground.count;
+      for (int i = 0; i + 1 < count * count; ++i) {
+        if (i % count == count - 1) continue;
+        steepest = std::max<double>(
+            steepest,
+            std::abs(ground.depths[i + 1] - ground.depths[i]) / ground.step);
+      }
+    }
+    EXPECT_LT(steepest, 1.0);
+    EXPECT_LT(most_off, 0.2 + 1e-6);
+  }
+}
+
+// Logs are long, and trees do not grow through them
+TEST(ForestWorld, LaysLogsBesideTheTrees) {
+  const auto get_box = [](const GeneratedWorld& world, const auto& thing) {
+    AlignedBox3d box;
+    for (const Vector3d& point : world.models[thing.model].solids[0].points)
+      box.extend(thing.size * point);
+    return box;
+  };
+  int logs = 0;
+  for (int seed = 0; seed < 40; ++seed) {
+    const GeneratedWorld world = Make({{"type", "forest"}, {"seed", seed}});
+    for (const auto& log : world.things) {
+      if (log.name.rfind("Log_", 0) != 0) continue;
+      ++logs;
+      const Vector3d half = 0.5 * get_box(world, log).sizes();
+      const Vector2d along =
+          (log.turn * Vector3d::UnitX()).head<2>().normalized();
+      for (const auto& thing : world.things) {
+        if (thing.name.rfind("Tree_", 0) != 0 &&
+            thing.name.rfind("Stump_", 0) != 0)
+          continue;
+        const Vector2d way = (thing.place - log.place).head<2>();
+        const double behind =
+            std::max(0.0, std::abs(way.dot(along)) - half.x());
+        const double beside =
+            std::abs(way.x() * along.y() - way.y() * along.x());
+        EXPECT_GT(std::hypot(behind, beside),
+                  half.y() + 0.5 * get_box(world, thing).sizes().x())
+            << log.name << " and " << thing.name << ", seed " << seed;
+      }
+    }
+  }
+  EXPECT_GT(logs, 100);
+}
+
 TEST(ForestWorld, HasHillsButAFlatStart) {
   const GeneratedWorld world =
       Make({{"type", "forest"}, {"seed", 2}, {"hill-height", 8.0}});
@@ -752,8 +977,25 @@ TEST(ForestWorld, HasHillsButAFlatStart) {
   }
 }
 
-TEST(GapWorld, HasGapsAsLargeAsItSays) {
-  constexpr double kStep = 0.01;  // m
+class GapSizes : public testing::TestWithParam<std::array<double, 3>> {};
+
+// Width and height in m, and how far they are tilted in degrees
+INSTANTIATE_TEST_SUITE_P(Gaps, GapSizes,
+                         testing::Values(std::array<double, 3>{1.2, 1.2, 25.0},
+                                         std::array<double, 3>{0.4, 1.0, 35.0},
+                                         std::array<double, 3>{5.0, 1.6, 12.5},
+                                         std::array<double, 3>{10.0, 0.2, 0.0},
+                                         std::array<double, 3>{1.8, 4.0, 12.5},
+                                         std::array<double, 3>{10.0, 4.0,
+                                                               35.0}));
+
+TEST_P(GapSizes, AreAsLargeAsTheWorldSays) {
+  const auto [width, height, angle] = GetParam();
+  // It looks at a part of the wall around the gap, however far that is tilted
+  const double most = std::sin(angle * M_PI / 180.0);
+  const Vector2d half(0.5 * (width + most * height) + 0.1,
+                      0.5 * (height + most * width) + 0.1);
+  const Vector2d step = 0.01 * half;
   // If a line to the north through (0, 0) is in the hull of these points
   const auto is_inside = [](const std::vector<Vector2d>& points) {
     for (const Vector2d& a : points) {
@@ -770,19 +1012,28 @@ TEST(GapWorld, HasGapsAsLargeAsItSays) {
     return true;
   };
   for (uint64_t seed = 1; seed <= 4; ++seed) {
-    const GeneratedWorld world =
-        Make({{"type", "gap"}, {"seed", seed}, {"difficulty", 1}});
+    const GeneratedWorld world = Make({{"type", "gap"},
+                                       {"seed", seed},
+                                       {"walls", 2},
+                                       {"gap-width", width},
+                                       {"gap-height", height},
+                                       {"gap-angle", angle}});
     int walls = 0;
     for (const auto& thing : world.things) {
       if (thing.name.rfind("Brickwall", 0) != 0) continue;
       const auto& model = world.models[thing.model];
       const Vector2d center = world.route[2 * walls + 1].tail<2>();
+      double top = 0.0;
+      for (const auto& solid : model.solids)
+        for (const Vector3d& point : solid.points)
+          top = std::min(top, thing.place.z() + point.z());
       ++walls;
       // What stops a drone, and what it sees from the south and the north
       double open[3] = {0.0, 0.0, 0.0};  // m^2
-      for (double east = -1.0; east < 1.0; east += kStep) {
-        for (double down = -1.0; down < 1.0; down += kStep) {
+      for (double east = -half.x(); east < half.x(); east += step.x()) {
+        for (double down = -half.y(); down < half.y(); down += step.y()) {
           const Vector2d line = center + Vector2d(east, down);
+          if (line.y() > 0.0 || line.y() < top) continue;  // of the wall
           const auto is_hit = [&](const std::vector<Vector3d>& points) {
             std::vector<Vector2d> seen;
             for (const Vector3d& point : points)
@@ -807,13 +1058,16 @@ TEST(GapWorld, HasGapsAsLargeAsItSays) {
             }
           }
           for (int i = 0; i < 3; ++i)
-            open[i] += is_closed[i] ? 0.0 : kStep * kStep;
+            open[i] += is_closed[i] ? 0.0 : step.prod();
         }
       }
-      for (double area : open)
-        EXPECT_NEAR(area, 1.2 * 1.2, 0.02) << thing.name << ", seed " << seed;
+      for (double area : open) {
+        EXPECT_NEAR(area, width * height,
+                    2.5 * (step.x() * height + step.y() * width))
+            << thing.name << ", seed " << seed;
+      }
     }
-    EXPECT_EQ(walls, 3);
+    EXPECT_EQ(walls, 2);
   }
 }
 
@@ -826,6 +1080,42 @@ TEST(RoomsWorld, HasDoorsForEveryRoomAndLampsInTheLightOnes) {
   const GeneratedWorld dark =
       Make({{"type", "rooms"}, {"seed", 6}, {"dark-rooms", 1.0}});
   EXPECT_LT(dark.lamps.size(), world.lamps.size());
+}
+
+TEST(RoomsWorld, HasCorridorsOfAnyWidth) {
+  for (int cm = 80; cm <= 500; cm += 7) {
+    // The widest door that it can have, up to 3 m
+    const double corridor = cm / 100.0;
+    const double door = std::min(300, cm - 20) / 100.0;
+    for (int seed = 0; seed < 3; ++seed) {
+      const json settings = {{"type", "rooms"},    {"seed", seed},
+                             {"turns", 2},         {"corridor-width", corridor},
+                             {"door-width", door}, {"clutter", 0}};
+      EXPECT_EQ(GetError(settings), "") << corridor << ", seed " << seed;
+    }
+  }
+}
+
+TEST(RoomsWorld, HasPlantsThatEndAtTheWalls) {
+  int plants = 0;
+  for (int seed = 0; seed < 12; ++seed) {
+    const GeneratedWorld world = Make({{"type", "rooms"}, {"seed", seed}});
+    std::vector<AlignedBox3d> walls;
+    for (const char* name : {"Brickwall_", "Window_"})
+      for (const AlignedBox3d& box : GetSolids(world, name))
+        walls.push_back(box);
+    for (const auto& thing : world.things) {
+      if (thing.name.rfind("Plant_", 0) != 0) continue;
+      ++plants;
+      AlignedBox3d plant;
+      for (const WorldMesh& mesh : world.models[thing.model].looks[0])
+        for (const auto& point : mesh.points)
+          plant.extend(thing.place + thing.turn * point.cast<double>());
+      for (const AlignedBox3d& wall : walls)
+        EXPECT_FALSE(plant.intersects(wall)) << thing.name << ", seed " << seed;
+    }
+  }
+  EXPECT_GT(plants, 10);
 }
 
 TEST(RoomsWorld, HasPeopleWhoGetAround) {
@@ -1025,6 +1315,56 @@ TEST(WarehouseWorld, HasNoStraightWayThrough) {
   }
 }
 
+// Whole aisles and racks fit into a hall, so it is as large as it should be
+// give or take half of one
+TEST(WarehouseWorld, IsAboutAsLargeAsItShouldBe) {
+  for (const double aisle : {1.2, 1.8, 2.7, 3.2, 4.0}) {
+    for (const double size : {30.0, 33.0, 37.0, 47.0}) {
+      const GeneratedWorld world = Make({{"type", "warehouse"},
+                                         {"seed", 1},
+                                         {"clutter", 0},
+                                         {"aisle-width", aisle},
+                                         {"length", size},
+                                         {"width", size - 10.0}});
+      EXPECT_NEAR(world.area.sizes().x(), size, 2.8);
+      EXPECT_NEAR(world.area.sizes().y(), size - 10.0, 0.5 * (aisle + 2.5));
+      EXPECT_TRUE(world.remarks.empty());
+    }
+  }
+}
+
+TEST(WarehouseWorld, TellsWhenItIsWider) {
+  const GeneratedWorld world = Make({{"type", "warehouse"},
+                                     {"seed", 1},
+                                     {"clutter", 0},
+                                     {"aisle-width", 10},
+                                     {"width", 8}});
+  EXPECT_NEAR(world.area.sizes().y(), 25.8, 1e-6);
+  ASSERT_EQ(world.remarks.size(), 1u);
+  EXPECT_EQ(world.remarks[0],
+            "The hall is 25.8 m wide instead of 8 m, because it has at least "
+            "two aisles.");
+}
+
+TEST(WarehouseWorld, HasRoomForItsGates) {
+  for (int width = 8; width <= 16; ++width) {
+    const GeneratedWorld world = Make({{"type", "warehouse"},
+                                       {"seed", width},
+                                       {"aisle-width", 1.2},
+                                       {"width", width}});
+    const auto gates = GetShapes(world, {"Rollgate"});
+    EXPECT_FALSE(gates.empty());
+    for (size_t i = 0; i < gates.size(); ++i) {
+      EXPECT_GT(gates[i].box.min().y(), world.area.min().y()) << width;
+      EXPECT_LT(gates[i].box.max().y(), world.area.max().y()) << width;
+      for (size_t j = 0; j < i; ++j)
+        if (gates[i].name != gates[j].name)
+          EXPECT_EQ(GetOverlap(gates[i], gates[j]), 0.0)
+              << gates[i].name << " and " << gates[j].name << ", " << width;
+    }
+  }
+}
+
 TEST(WarehouseWorld, HasNothingInsideOfSomethingElse) {
   for (int seed = 1; seed <= 6; ++seed) {
     const GeneratedWorld world =
@@ -1166,7 +1506,7 @@ TEST(WarehouseWorld, TellsWhenItIsTooFull) {
                                         {"aisle-width", 1.2},
                                         {"clutter", 1.0},
                                         {"width", 8.0},
-                                        {"length", 150.0}});
+                                        {"length", 100.0}});
     if (error.empty()) continue;
     EXPECT_TRUE(Contains(error, "There is no way through this warehouse"));
     return;

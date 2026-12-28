@@ -5,7 +5,6 @@
 #include <cmath>
 #include <vector>
 
-#include "core_sim/error.hpp"
 #include "core_sim/math_utils.hpp"
 #include "model_builder.hpp"
 #include "nature_models.hpp"
@@ -30,6 +29,14 @@ struct Gap {
   double angle;          // rad, clockwise for somebody who looks north
 };
 
+// Of an upright box around the gap, half of the width and of the height
+Vector2d GetHalfSize(const Gap& gap) {
+  const double c = std::abs(std::cos(gap.angle));
+  const double s = std::abs(std::sin(gap.angle));
+  return 0.5 * Vector2d(c * gap.width + s * gap.height,
+                        c * gap.height + s * gap.width);
+}
+
 // A wall from west to east with a gap in it. Its southern side is at the
 // origin.
 WorldModel MakeWall(const Gap& gap, double width, double height,
@@ -41,21 +48,21 @@ WorldModel MakeWall(const Gap& gap, double width, double height,
         Vector3d(0.5 * thickness, 0.5 * (west + east), -0.5 * (low + high)),
         Vector3d(thickness, east - west, high - low), "brick");
   };
-  // Around the gap is a square part, and boxes on its four sides
-  const double half = std::min(
-      {0.5 * std::hypot(gap.width, gap.height) + 0.1, gap.up, height - gap.up});
+  // Around the gap is an upright part, and boxes on its four sides
+  const Vector2d half = GetHalfSize(gap) + Vector2d::Constant(0.1);
   constexpr double kFoot = -0.5;  // m, the wall goes into the ground
-  add_box(-0.5 * width, gap.east - half, kFoot, height);
-  add_box(gap.east + half, 0.5 * width, kFoot, height);
-  add_box(gap.east - half, gap.east + half, kFoot, gap.up - half);
-  add_box(gap.east - half, gap.east + half, gap.up + half, height);
+  const double west = gap.east - half.x(), east = gap.east + half.x();
+  add_box(-0.5 * width, west, kFoot, height);
+  add_box(east, 0.5 * width, kFoot, height);
+  add_box(west, east, kFoot, gap.up - half.y());
+  add_box(west, east, gap.up + half.y(), height);
 
   Vector3d outer[4], inner[4];
   const double c = std::cos(gap.angle), s = std::sin(gap.angle);
   const Vector2d corners[4] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
   for (int i = 0; i < 4; ++i) {
-    outer[i] = Vector3d(0.0, gap.east + half * corners[i].x(),
-                        -(gap.up + half * corners[i].y()));
+    outer[i] = Vector3d(0.0, gap.east + half.x() * corners[i].x(),
+                        -(gap.up + half.y() * corners[i].y()));
     const double right = 0.5 * gap.width * corners[i].x();
     const double up = 0.5 * gap.height * corners[i].y();
     inner[i] = Vector3d(0.0, gap.east + c * right + s * up,
@@ -81,7 +88,7 @@ WorldModel MakeWall(const Gap& gap, double width, double height,
 void MakeGaps(const RobotPlaces& robots, WorldSettings* settings,
               GeneratedWorld* world) {
   constexpr double kThickness = 0.24;    // m
-  constexpr double kHeight = 5.0;        // m, of the walls
+  constexpr double kHeight = 5.0;        // m, of a wall, or more
   constexpr double kWidth = 24.0;        // m, of the walls and the area
   constexpr double kBetween = 12.0;      // m, from one wall to the next
   constexpr double kRoomBelow = 0.4;     // m, and above the gap
@@ -90,7 +97,7 @@ void MakeGaps(const RobotPlaces& robots, WorldSettings* settings,
   const double width = settings->Get("gap-width", 2.4, 1.2, 0.2, 10.0);
   const double height = settings->Get("gap-height", 2.0, 1.2, 0.2, 4.0);
   const double tilt = settings->Get("gap-angle", 0.0, 25.0, 0.0, 35.0);  // deg
-  const int walls = settings->GetCount("walls", 1.0, 3.0, 20);
+  const int walls = settings->GetCount("walls", 1.0, 3.0, 1, 20);
 
   const double length = kBetween * walls + 8.0;
   const AlignedBox2d area(Vector2d(-5.0, -0.5 * kWidth),
@@ -121,19 +128,17 @@ void MakeGaps(const RobotPlaces& robots, WorldSettings* settings,
     // To the left or to the right, but never the same again and again
     gap.angle = random.Get(0.7, 1.0) * tilt * M_PI / 180.0;
     if (random.IsTrue(0.5)) gap.angle = -gap.angle;
-    const double c = std::abs(std::cos(gap.angle));
-    const double s = std::abs(std::sin(gap.angle));
-    const double aside = 0.5 * (c * width + s * height) + 1.0;
-    const double above = 0.5 * (c * height + s * width) + kRoomBelow;
-    if (2.0 * above > kHeight) throw Error("The gap is higher than the wall.");
+    const Vector2d half = GetHalfSize(gap);
     gap.east = random.Get(-0.35 * kWidth, 0.35 * kWidth);
-    const double most = 0.5 * kWidth - aside;
+    const double most = 0.5 * kWidth - half.x() - 1.0;
     gap.east = std::max(-most, std::min(most, gap.east));
-    gap.up = random.Get(above, std::min(kHeight - above, above + 2.0));
+    // Not every gap fits into a wall of the usual height
+    const double above = half.y() + kRoomBelow;
+    const double high = std::max(kHeight, 2.0 * above);
+    gap.up = random.Get(above, std::min(high - above, above + 2.0));
 
     const double north = kBetween * (i + 1);
-    const int model =
-        filler.AddModel(MakeWall(gap, kWidth, kHeight, kThickness));
+    const int model = filler.AddModel(MakeWall(gap, kWidth, high, kThickness));
     filler.Add(model, north * kNorth);
     // Straight through the middle
     const Vector3d middle(north + 0.5 * kThickness, gap.east, -gap.up);

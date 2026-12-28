@@ -8,10 +8,12 @@
 
 #include "building_models.hpp"
 #include "core_sim/error.hpp"
+#include "core_sim/math_utils.hpp"
 #include "landscape.hpp"
 #include "model_builder.hpp"
 #include "nature_models.hpp"
 #include "world_filler.hpp"
+#include "world_ground.hpp"
 #include "world_map.hpp"
 #include "world_random.hpp"
 #include "world_settings.hpp"
@@ -120,6 +122,7 @@ void MakeCountryside(const RobotPlaces& robots, WorldSettings* settings,
   const double half_width = 0.5 * strip.width + 15.0;
   land.flat.min() << strip.south - approach, -half_width;
   land.flat.max() << strip.north + approach, half_width;
+  land.flat.extend(GetStartBox(robots, kFlatForRobots));
   land.flat_edge = 30.0;
   land.goal << 0.75 * length, 0.0;
   // The road goes around the strip, closer on one side
@@ -131,7 +134,7 @@ void MakeCountryside(const RobotPlaces& robots, WorldSettings* settings,
                          random.Get(0.0, 0.1) * length,
       0.0;
   land.line_heading = 0.5 * M_PI + random.Get(-0.3, 0.3);
-  land.buildings = settings->GetCount("buildings", 10.0, 20.0, 60);
+  land.buildings = settings->GetCount("buildings", 10.0, 20.0, 0, 60);
   land.farms = (land.buildings + 3) / 4;
   land.trees = settings->Get("trees", 2.0, 4.0, 0.0, 50.0);
   land.field_width = 110.0;
@@ -140,6 +143,7 @@ void MakeCountryside(const RobotPlaces& robots, WorldSettings* settings,
   land.details.min() << strip.south - 150.0, -200.0;
   land.details.max() << strip.north + 150.0, 200.0;
   const Landscape landscape(land, seed, robots);
+  settings->TellIfFewer("buildings", landscape.CountBuildings(), world);
   world->ground = landscape.MakeGround();
   world->area.min() << land.area.min(), -kHighest - land.hill_height;
   world->area.max() << land.area.max(), land.hill_height;

@@ -1,6 +1,7 @@
 // Copyright (C) 2026 IAMAI CONSULTING CORP
 // MIT License. All rights reserved.
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -27,15 +28,26 @@ using Eigen::Vector3d;
 constexpr double kFlightHeight = 1.8;  // m, of the route
 constexpr double kFlatStart = 4.0;     // m around the start
 
+// How far a model gets from south to north
+double GetLength(const WorldModel& model) {
+  Eigen::AlignedBox3d box;
+  for (const WorldSolid& solid : model.solids)
+    for (const Vector3d& point : solid.points) box.extend(point);
+  return box.sizes().x();
+}
+
 WorldGround MakeHills(uint64_t seed, double height, const AlignedBox2d& area,
-                      double margin) {
+                      double margin, const AlignedBox2d& start) {
   const WorldNoise hills(seed, "hills"), moss(seed, "moss"), soil(seed, "soil");
+  // m, from one hill to the next, about. High ones would be too steep if they
+  // were not longer.
+  const double length = std::max(38.0, 6.3 * height);
   const auto get_height = [&](double north, double east) {
-    constexpr double kLength = 38.0;  // m, from one hill to the next, about
-    const double here = hills.GetRough(north / kLength, east / kLength, 4);
+    const double here = hills.GetRough(north / length, east / length, 4);
     const double at_start = hills.GetRough(0.0, 0.0, 4);
     const double part =
-        RiseBetween(kFlatStart, 4.0 * kFlatStart, std::hypot(north, east));
+        RiseBetween(kFlatStart, 4.0 * kFlatStart,
+                    start.exteriorDistance(Vector2d(north, east)));
     return 0.65 * height * part * (here - at_start);
   };
   const auto get_shares = [&](double north, double east) {
@@ -65,7 +77,8 @@ void MakeForest(const RobotPlaces& robots, WorldSettings* settings,
 
   const AlignedBox2d area(Vector2d(-5.0, -0.5 * width),
                           Vector2d(length + 5.0, 0.5 * width));
-  world->ground = MakeHills(seed, hills, area, kMargin);
+  world->ground = MakeHills(seed, hills, area, kMargin,
+                            GetStartBox(robots, kFlatForRobots));
   world->area.min() << area.min(), -30.0 - hills;
   world->area.max() << area.max(), hills;
 
@@ -129,11 +142,13 @@ void MakeForest(const RobotPlaces& robots, WorldSettings* settings,
                  filler.GetSlope(place, heading, 1.0), random.Get(0.6, 1.4));
     }
     for (int i = static_cast<int>(part / 700.0); i > 0; --i) {
-      if (!filler.TakePlace(inner, 1.6, &random, &place)) break;
       const int model = pick(logs);
-      const double heading = random.Get(0.0, 2.0 * M_PI);
+      const double length = GetLength(world->models[model]);
+      double heading;
+      if (!filler.TakeLongPlace(inner, length, 0.4, &random, &place, &heading))
+        break;
       filler.Add(model, filler.GetGround(place),
-                 filler.GetSlope(place, heading, 4.0));
+                 filler.GetSlope(place, heading, length));
     }
     for (int i = static_cast<int>(part / 500.0); i > 0; --i) {
       if (!filler.TakePlace(inner, 0.5, &random, &place)) break;

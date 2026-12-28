@@ -3,10 +3,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include "core_sim/error.hpp"
+#include "core_sim/math_utils.hpp"
 #include "furniture_models.hpp"
 #include "model_builder.hpp"
 #include "warehouse_models.hpp"
@@ -46,7 +48,8 @@ struct Plan {
 
   Plan(double aisle_width, double length, double width)
       : aisle(aisle_width), step(aisle_width + kDouble) {
-    aisles = std::max(2, static_cast<int>(std::lround(width / step)));
+    const double for_aisles = width - 2.0 * kAtWall;
+    aisles = std::max(2, static_cast<int>(std::lround(for_aisles / step)));
     const double for_racks = length - 2.0 * kArrival - kCross - kEnd;
     bays = std::max(2, static_cast<int>(std::lround(0.5 * for_racks / kBay)));
     first = kArrival;
@@ -152,31 +155,32 @@ WorldModel MakeMarking(const Plan& plan) {
 void AddHall(const Plan& plan, WorldFiller* filler) {
   const AlignedBox2d hall = plan.GetHall();
   const Vector2d low = hall.min(), high = hall.max();
-  const auto add = [&](WorldModel model) {
-    filler->Add(filler->AddModel(std::move(model)), Vector3d::Zero());
-  };
-  add(MakePiece("Floor", hall, -0.1, 0.0, "concrete"));
-  add(MakePiece("Ceiling", hall, kHallHeight, kHallHeight + 0.15,
-                "sheet_white"));
+  filler->AddPiece(MakePiece("Floor", hall, -0.1, 0.0, "concrete"));
+  filler->AddPiece(MakePiece("Ceiling", hall, kHallHeight, kHallHeight + 0.15,
+                             "sheet_white"));
   const Vector2d thick(kThickness, kThickness);
   for (double north : {low.x() - kThickness, high.x()})
-    add(MakeWall(
+    filler->AddPiece(MakeWall(
         {Vector2d(north, low.y()), Vector2d(north + kThickness, high.y())}));
   for (double east : {low.y() - kThickness, high.y()})
-    add(MakeWall({Vector2d(low.x() - kThickness, east),
+    filler->AddPiece(
+        MakeWall({Vector2d(low.x() - kThickness, east),
                   Vector2d(high.x() + kThickness, east + kThickness)}));
 
+  // Three gates, or only the middle one if the hall is too narrow for them
+  constexpr double kGateWidth = 3.4;  // m, with its frame
   const int gate = filler->AddModel(MakeGate());
-  for (double part : {-1.0, 0.0, 1.0}) {
-    filler->Add(gate, Vector3d(low.x(), part * hall.sizes().y() / 3.2, 0.0));
-  }
+  const double between = hall.sizes().y() / 3.2;
+  for (double part : {-1.0, 0.0, 1.0})
+    if (part == 0.0 || between > kGateWidth + 0.1)
+      filler->Add(gate, Vector3d(low.x(), part * between, 0.0));
 
   // Beams from side to side, with a column under both ends
   constexpr double kColumn = 0.24;  // m
   const double beam_low = kHallHeight - kBeamHeight;
   const int beam = filler->AddModel(
-      MakePiece("Beam", {Vector2d(-0.1, low.y()), Vector2d(0.1, high.y())},
-                beam_low, kHallHeight, "paint_gray"));
+      MakePiece("Beam", {Vector2d(-0.1, low.y()), Vector2d(0.1, high.y())}, 0.0,
+                kBeamHeight, "paint_gray"));
   const int column = filler->AddModel(MakePiece(
       "Column",
       {Vector2d::Constant(-0.5 * kColumn), Vector2d::Constant(0.5 * kColumn)},
@@ -184,11 +188,11 @@ void AddHall(const Plan& plan, WorldFiller* filler) {
   const int beams = static_cast<int>(hall.sizes().x() / 6.0);
   for (int i = 1; i <= beams; ++i) {
     const double north = low.x() + i * hall.sizes().x() / (beams + 1);
-    filler->Add(beam, Vector3d(north, 0.0, 0.0));
+    filler->Add(beam, Vector3d(north, 0.0, -beam_low));
     for (double east : {low.y() + 0.5 * kColumn, high.y() - 0.5 * kColumn})
       filler->Add(column, Vector3d(north, east, 0.0));
   }
-  add(MakeMarking(plan));
+  filler->AddPiece(MakeMarking(plan));
 }
 
 void AddRacks(uint64_t seed, const Plan& plan, WorldFiller* filler) {
@@ -307,6 +311,17 @@ void AddClutter(double clutter, const Plan& plan, const std::string& again,
   }
 }
 
+// The world tells if two aisles need a wider hall than there should be
+void TellIfWider(const Plan& plan, double width, GeneratedWorld* world) {
+  const double has = plan.GetHall().sizes().y();
+  if (plan.aisles > 2 || has <= width + 0.5 * plan.step + 1e-6) return;
+  std::ostringstream text;
+  text << "The hall is " << std::round(10.0 * has) / 10.0
+       << " m wide instead of " << width
+       << " m, because it has at least two aisles.";
+  world->remarks.push_back(text.str());
+}
+
 }  // namespace
 
 void MakeWarehouse(const RobotPlaces& robots, WorldSettings* settings,
@@ -315,11 +330,12 @@ void MakeWarehouse(const RobotPlaces& robots, WorldSettings* settings,
   const uint64_t seed = settings->GetSeed();
   const double aisle = settings->Get("aisle-width", 3.2, 1.8, 1.2, 10.0);
   const double clutter = settings->Get("clutter", 0.3, 1.0, 0.0, 1.0);
-  const double length = settings->Get("length", 47.0, 47.0, 26.0, 150.0);
-  const double width = settings->Get("width", 26.0, 26.0, 8.0, 150.0);
+  const double length = settings->Get("length", 47.0, 47.0, 30.0, 100.0);
+  const double width = settings->Get("width", 26.0, 26.0, 8.0, 100.0);
   const Plan plan(aisle, length, width);
 
   const AlignedBox2d hall = plan.GetHall();
+  TellIfWider(plan, width, world);
   world->ground = MakeFlatGround(hall, 40.0, 0.06, "grass");
   world->is_indoors = true;
   world->area.min() << hall.min(), -(kHallHeight - kBeamHeight);

@@ -40,6 +40,7 @@ struct PlanWall {
 };
 
 struct PlanSizes {
+  double first_room;  // m, or more if the corridor needs it
   double corridor;  // m, from the middle of one wall to that of the other
   double leg_low, leg_high;  // m, from one turn to the next
   double room_low, room_high;

@@ -51,6 +51,10 @@ class WorldMap {
   // there is not enough room.
   std::vector<int> FindRegions(double least_room) const;
 
+  // The number of the thing that is the closest one to this place, or -1 if all
+  // are at least this far away
+  int FindThing(const Eigen::Vector2d& place, double distance) const;
+
   // The number of the closest node
   int GetNode(const Eigen::Vector2d& place) const;
 
@@ -69,8 +73,11 @@ class WorldMap {
     std::vector<Eigen::Vector2d> corners;
     double radius;
     Eigen::AlignedBox2d box;  // around it
+    int thing;                // to which it belongs
   };
 
+  // Is all within `radius` of this box too far away to matter for the map?
+  bool IsFarAway(const Eigen::AlignedBox2d& box, double radius) const;
   void AddOutline(Outline outline);
 
   // Calls visit(outline) for all whose boxes are closer than this to a region.

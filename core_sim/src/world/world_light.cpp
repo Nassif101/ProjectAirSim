@@ -12,6 +12,7 @@
 #include <string>
 #include <utility>
 
+#include "core_sim/math_utils.hpp"
 #include "for_all.hpp"
 
 namespace microsoft {
@@ -25,8 +26,8 @@ using Eigen::Vector3f;
 using Eigen::Vector4f;
 
 constexpr int kRays = 192;  // from each point
-constexpr int kFewestRays = 64;       // where there are very many points,
-constexpr int kAllRays = 10'000'000;  // so that it does not take too long
+constexpr int kFewestRays = 32;       // where there are very many points,
+constexpr int kAllRays = 12'000'000;  // so that it does not take too long
 constexpr int kBounces = 16;
 constexpr float kFar = 1e4f;    // m
 constexpr float kAway = 0.01f;  // m, from a surface to where its rays start

@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "core_sim/math_utils.hpp"
 #include "core_sim/world/generated_world.hpp"
 #include "gtest/gtest.h"
 #include "world/model_builder.hpp"

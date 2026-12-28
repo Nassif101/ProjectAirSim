@@ -213,11 +213,12 @@ WorldModel MakeGoods(double filled, WorldRandom* random) {
     for (int i = -1; i <= 1; ++i) {
       if (!random->IsTrue(filled)) continue;
       const Load load = random->IsTrue(0.7) ? usual : PickLoad(random);
-      const Vector3d place(i * kNext + random->Get(-0.03, 0.03),
-                           random->Get(-0.015, 0.015), -level);
+      const double aside = random->Get(-0.03, 0.03);
+      const double ahead = random->Get(-0.015, 0.015);
+      const double turn = random->Get(-0.02, 0.02);
       builder.SetPlace(Eigen::Affine3d(
-          Eigen::Translation3d(place) *
-          Eigen::AngleAxisd(random->Get(-0.02, 0.02), Vector3d::UnitZ())));
+          Eigen::Translation3d(i * kNext + aside, ahead, -level) *
+          Eigen::AngleAxisd(turn, Vector3d::UnitZ())));
       AddPallet(load, random->Get(0.8, kHighest), &builder, random);
     }
   }
@@ -278,7 +279,8 @@ WorldModel MakeForklift(WorldRandom* random) {
   if (random->IsTrue(0.75)) {
     builder.SetPlace(Eigen::Affine3d(
         Eigen::Translation3d(kMast + 0.06 + 0.5 * kPalletDepth, 0.0, -0.1)));
-    AddPallet(PickLoad(random), random->Get(0.6, 1.3), &builder, random);
+    const Load load = PickLoad(random);
+    AddPallet(load, random->Get(0.6, 1.3), &builder, random);
     builder.SetPlace(Eigen::Affine3d::Identity());
   }
   for (double side : {-1.0, 1.0}) {

@@ -21,6 +21,11 @@ std::string Write(double number) {
   return text.str();
 }
 
+// To the next whole number. The last digit of `number` depends on the
+// processor. So from the middle between two it always goes up, also if it is a
+// tiny bit below that.
+double Round(double number) { return std::floor(number + 0.5 + 1e-6); }
+
 }  // namespace
 
 WorldSettings::WorldSettings(const nlohmann::json& given) : given_(given) {
@@ -61,17 +66,30 @@ double WorldSettings::Get(const std::string& name, double easy, double hard,
                           double lowest, double highest) {
   // To the millimetre, so that nobody has to read 0.8999999999999999
   const double value = easy + difficulty_ * (hard - easy);
-  return Read(name, std::round(1000.0 * value) / 1000.0, lowest, highest);
+  return Read(name, Round(1000.0 * value) / 1000.0, lowest, highest);
 }
 
 int WorldSettings::GetCount(const std::string& name, double easy, double hard,
-                            int most) {
+                            int least, int most) {
   const double value = easy + difficulty_ * (hard - easy);
-  const double count = Read(name, std::round(value), 0.0, most);
+  const double count = Read(name, Round(value), least, most);
   if (count != std::floor(count))
     throw Error("'" + name + "' of the world has to be a whole number.");
   used_[name] = static_cast<int>(count);
   return static_cast<int>(count);
+}
+
+void WorldSettings::TellIfFewer(const std::string& name, int count,
+                                GeneratedWorld* world) const {
+  const int wanted = used_.at(name).get<int>();
+  if (count >= wanted) return;
+  if (count == 0) {
+    world->remarks.push_back("There is no room for any '" + name + "'.");
+  } else {
+    world->remarks.push_back("There is only room for " + std::to_string(count) +
+                             " of " + std::to_string(wanted) + " '" + name +
+                             "'.");
+  }
 }
 
 nlohmann::json WorldSettings::Finish() const {

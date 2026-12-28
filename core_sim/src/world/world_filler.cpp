@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <vector>
 
+#include "core_sim/math_utils.hpp"
 #include "model_builder.hpp"
 
 namespace microsoft {
@@ -16,6 +18,8 @@ using Eigen::Vector2d;
 using Eigen::Vector3d;
 
 namespace {
+
+constexpr int kMostTries = 50;  // to find a place
 
 // In which row or column of a grid a place is
 int GetCell(double meters) {
@@ -61,6 +65,20 @@ void WorldFiller::Add(int model, const Vector3d& place,
   world_->things.push_back(std::move(thing));
 }
 
+void WorldFiller::AddPiece(WorldModel model) {
+  Eigen::AlignedBox3d box;
+  for (const WorldMesh& mesh : model.looks[0])
+    for (const Eigen::Vector3f& point : mesh.points)
+      box.extend(point.cast<double>());
+  const Vector3d middle(box.center().x(), box.center().y(), box.max().z());
+  for (auto& look : model.looks)
+    for (WorldMesh& mesh : look)
+      for (Eigen::Vector3f& point : mesh.points) point -= middle.cast<float>();
+  for (WorldSolid& solid : model.solids)
+    for (Vector3d& point : solid.points) point -= middle;
+  Add(AddModel(std::move(model)), middle);
+}
+
 void WorldFiller::KeepFree(const Vector2d& place, double radius) {
   taken_[{GetCell(place.x()), GetCell(place.y())}].push_back({place, radius});
   largest_ = std::max(largest_, radius);
@@ -83,12 +101,33 @@ bool WorldFiller::IsFree(const Vector2d& place, double radius) const {
 
 bool WorldFiller::TakePlace(const Eigen::AlignedBox2d& area, double radius,
                             WorldRandom* random, Vector2d* place) {
-  constexpr int kMostTries = 50;
   for (int i = 0; i < kMostTries; ++i) {
     place->x() = random->Get(area.min().x(), area.max().x());
     place->y() = random->Get(area.min().y(), area.max().y());
     if (!IsFree(*place, radius)) continue;
     KeepFree(*place, radius);
+    return true;
+  }
+  return false;
+}
+
+bool WorldFiller::TakeLongPlace(const Eigen::AlignedBox2d& area, double length,
+                                double radius, WorldRandom* random,
+                                Vector2d* place, double* heading) {
+  const int parts = static_cast<int>(std::ceil(length / radius));
+  for (int i = 0; i < kMostTries; ++i) {
+    place->x() = random->Get(area.min().x(), area.max().x());
+    place->y() = random->Get(area.min().y(), area.max().y());
+    *heading = random->Get(0.0, 2.0 * M_PI);
+    const Vector2d half = 0.5 * length * GetHeading(*heading).head<2>();
+    std::vector<Vector2d> row;
+    for (int part = 0; part <= parts; ++part)
+      row.push_back(*place + (2.0 * part / parts - 1.0) * half);
+    if (!std::all_of(row.begin(), row.end(), [&](const Vector2d& part) {
+          return IsFree(part, radius);
+        }))
+      continue;
+    for (const Vector2d& part : row) KeepFree(part, radius);
     return true;
   }
   return false;
@@ -107,25 +146,44 @@ Eigen::Quaterniond WorldFiller::GetSlope(const Vector2d& place, double heading,
                             Eigen::AngleAxisd(climb, Vector3d::UnitY()));
 }
 
+void WorldFiller::AddToRoute(const Vector2d& from, const Vector2d& to,
+                             double height) {
+  constexpr double kStep = 0.1;     // m, to look at the ground
+  constexpr double kMostOff = 0.2;  // m
+  const Vector3d start = GetGround(from), way = GetGround(to) - start;
+  const int parts = static_cast<int>((to - from).norm() / kStep);
+  for (int part = 1; part < parts; ++part) {
+    const Vector3d place = start + static_cast<double>(part) / parts * way;
+    if (std::abs(GetGround(place.head<2>()).z() - place.z()) < kMostOff)
+      continue;
+    const Vector2d middle = 0.5 * (from + to);
+    AddToRoute(from, middle, height);
+    AddToRoute(middle, to, height);
+    return;
+  }
+  world_->route.push_back(start + way + height * kUpwards);
+}
+
 bool WorldFiller::FindRoute(const WorldMap& map, double height, double room) {
-  constexpr double kLongest = 5.0;  // m, then it looks at the ground again
+  constexpr double kLongest = 5.0;  // m
   WorldMeasures& measures = world_->measures;
   const auto way = map.FindWay(world_->start.head<2>(), world_->goal.head<2>(),
                                &measures.narrowest_gap, room);
   if (way.empty()) return false;
-  world_->route.clear();
-  measures.route_length = 0.0;
-  for (size_t i = 0; i < way.size(); ++i) {
-    const Vector2d from = i > 0 ? way[i - 1] : way[i];
-    const double length = (way[i] - from).norm();
-    const int parts = 1 + static_cast<int>(length / kLongest);
-    for (int part = i > 0 ? 1 : parts; part <= parts; ++part) {
-      const Vector2d place =
-          from + static_cast<double>(part) / parts * (way[i] - from);
-      world_->route.push_back(GetGround(place) + height * kUpwards);
+  std::vector<Vector3d>& route = world_->route;
+  route = {GetGround(way.front()) + height * kUpwards};
+  for (size_t i = 1; i < way.size(); ++i) {
+    const Vector2d ahead = way[i] - way[i - 1];
+    const int parts = 1 + static_cast<int>(ahead.norm() / kLongest);
+    for (int part = 1; part <= parts; ++part) {
+      AddToRoute(way[i - 1] + static_cast<double>(part - 1) / parts * ahead,
+                 way[i - 1] + static_cast<double>(part) / parts * ahead,
+                 height);
     }
-    measures.route_length += length;
   }
+  measures.route_length = 0.0;
+  for (size_t i = 1; i < route.size(); ++i)
+    measures.route_length += (route[i] - route[i - 1]).norm();
   measures.free_distance =
       map.GetFreeDistance(measures.drone_size, world_->start.head<2>());
   return true;

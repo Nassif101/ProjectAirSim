@@ -9,6 +9,7 @@
 #include <map>
 #include <utility>
 
+#include "core_sim/math_utils.hpp"
 #include "model_builder.hpp"
 #include "nature_models.hpp"
 #include "vehicle_models.hpp"
@@ -550,7 +551,8 @@ void Landscape::AddPowerLine(WorldFiller* filler) const {
     const Vector3d way((masts_[i + 1] - masts_[i]).norm(), 0.0,
                        next.z() - foot.z());
     const double sag = GetSag(masts_[i], masts_[i + 1]);
-    filler->Add(filler->AddModel(MakeCables(way, sag)), foot,
+    filler->Add(filler->AddModel(MakeCables(way, sag)),
+                foot - kCableHeight * Vector3d::UnitZ(),
                 settings_.line_heading);
   }
 }

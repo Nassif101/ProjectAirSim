@@ -63,6 +63,8 @@ std::vector<int> GetSizes(int wanted, int lowest, int highest) {
 // Two rooms are at least so far apart, if they have no wall together
 constexpr double kNarrowest = 1.0;  // m
 
+constexpr double kBesideCorridor = 0.3;  // m, see IsFreeForRoom
+
 }  // namespace
 
 bool FloorPlan::IsFree(const PlanBlock& block) const {
@@ -96,7 +98,10 @@ bool FloorPlan::IsFreeForRoom(const PlanBlock& block) const {
 }
 
 bool FloorPlan::Draw(const PlanSizes& sizes, WorldRandom* random) {
-  const int half = ToUnits(2.0);
+  // The rooms at both ends are wider than the corridor, so that they have a
+  // wall on both sides of it
+  const int least = ToUnits(sizes.corridor) + 2 * ToUnits(kBesideCorridor);
+  const int half = (std::max(ToUnits(sizes.first_room), least) + 1) / 2;
   areas_ = {{1, PlanBlock(Vector2i(-half, -half), Vector2i(half, half))}};
   headings_.clear();
   tries_left_ = 3000;
@@ -136,7 +141,11 @@ bool FloorPlan::AddLeg(const PlanSizes& sizes, const Vector2i& start,
     headings_.push_back(heading);
 
     if (turns_left == 0) {
-      const int size = Pick(4.0, 5.0, random);
+      // As far to one side as to the other
+      const double least = sizes.corridor + 2.0 * kBesideCorridor;
+      const int size =
+          Pick(std::max(4.0, least), std::max(5.0, least + 0.5), random) +
+          width % 2;
       const PlanBlock room =
           MakeBlock(start + length * along, heading, size, size);
       if (IsFreeForRoom(room)) {

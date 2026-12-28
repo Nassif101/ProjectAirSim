@@ -34,6 +34,13 @@ WorldGround MakeGround(
 WorldGround MakeFlatGround(const Eigen::AlignedBox2d& area, double margin,
                            double depth, const std::string& material);
 
+// A box around the origin and all robots that start not farther away than this
+Eigen::AlignedBox2d GetStartBox(const std::vector<Eigen::Vector3d>& robots,
+                                double farthest);
+
+// The ground is flat for all robots that start so close to the origin, in m
+constexpr double kFlatForRobots = 25.0;
+
 // Rises from 0 to 1 between two values, without edges
 double RiseBetween(double low, double high, double value);
 
