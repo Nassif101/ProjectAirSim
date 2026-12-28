@@ -16,13 +16,6 @@ namespace projectairsim {
 
 class TransformUtils {
  public:
-  // ZYX Euler->Quaternion formula can have a singularity for pitch
-  // reaching near +/-90 deg, we limit just before (kEulerSingularityMinor) or
-  // after (kEulerSingularityMajor) the singularity to avoid it.
-  static constexpr float kEulerSingularityMinor = (float)(89.9 * M_PI / 180.0);
-
-  static constexpr float kEulerSingularityMajor = (float)(90.1 * M_PI / 180.0);
-
   static Quaternion ToQuaternion(const Vector3& vector);
 
   static Quaternion ToQuaternion(float roll_rad, float pitch_rad,

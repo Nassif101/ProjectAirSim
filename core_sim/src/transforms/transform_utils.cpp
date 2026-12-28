@@ -23,18 +23,6 @@ Quaternion TransformUtils::ToQuaternion(float roll_rad, float pitch_rad,
   // z-y-x rotation convention (Tait-Bryan angles)
   // http://www.sedris.org/wg8home/Documents/WG80485.pdf
 
-  if (std::abs(pitch_rad) > TransformUtils::kEulerSingularityMinor &&
-      std::abs(pitch_rad) < TransformUtils::kEulerSingularityMajor) {
-    // TODO Trigger a warning for clipped pitch angle
-    if (std::abs(pitch_rad) < M_PI/2)
-      pitch_rad = std::clamp(pitch_rad, -TransformUtils::kEulerSingularityMinor,
-                           TransformUtils::kEulerSingularityMinor);
-    else if (pitch_rad > 0)
-      pitch_rad = TransformUtils::kEulerSingularityMajor;
-    else
-      pitch_rad = -TransformUtils::kEulerSingularityMajor;
-  }
-
   float t0 = std::cos(yaw_rad * 0.5f);
   float t1 = std::sin(yaw_rad * 0.5f);
   float t2 = std::cos(roll_rad * 0.5f);
@@ -76,6 +64,21 @@ Vector3 TransformUtils::ToRPY(const Quaternion& quaternion) {
                       quaternion.x() * quaternion.y());
   float t4 = +1.0f - 2.0f * (ysqr + quaternion.z() * quaternion.z());
   auto yaw_rad = std::atan2(t3, t4);
+
+  // Close to straight up or down, roll and yaw turn around nearly the same
+  // axis, and what is above gets inexact. Any roll is right then, as long as
+  // the yaw fits it.
+  const float cos_pitch = std::hypot(t0, t1);
+  if (cos_pitch < 0.01f) {
+    const float w = quaternion.w(), x = quaternion.x();
+    const float y = quaternion.y(), z = quaternion.z();
+    const float sin_roll = std::sin(roll_rad), cos_roll = std::cos(roll_rad);
+    pitch_rad = std::atan2(t2, cos_pitch);
+    yaw_rad = std::atan2(
+        2.0f * (sin_roll * (x * z + w * y) - cos_roll * (x * y - w * z)),
+        cos_roll * (1.0f - 2.0f * (x * x + z * z)) -
+            sin_roll * 2.0f * (y * z - w * x));
+  }
 
   return {roll_rad, pitch_rad, yaw_rad};
 }
