@@ -8,9 +8,12 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "actor_impl.hpp"
 #include "constant.hpp"
+#include "core_sim/error.hpp"
 #include "core_sim/logger.hpp"
 #include "json.hpp"
 
@@ -39,6 +42,7 @@ class Trajectory::Loader {
   void LoadPose(const json& json);
   void LoadAngularPose(const json& json);
   void LoadVelocity(const json& json);
+  void CheckLengths() const;
 
   Trajectory::Impl& impl_;
 };
@@ -261,6 +265,7 @@ void Trajectory::Loader::Load(const json& json) {
   LoadPose(json);
   LoadAngularPose(json);
   LoadVelocity(json);
+  CheckLengths();
 
   impl_.is_loaded_ = true;  // not currently used
 }
@@ -285,7 +290,26 @@ void Trajectory::Loader::Load(
   impl_.velocity_linear_x_ = vel_x;
   impl_.velocity_linear_y_ = vel_y;
   impl_.velocity_linear_z_ = vel_z;
+  CheckLengths();
   impl_.is_loaded_ = true;
+}
+
+void Trajectory::Loader::CheckLengths() const {
+  const auto check = [&](const char* name, const std::vector<float>& values) {
+    if (values.size() == impl_.time_sec_.size()) return;
+    throw Error("The trajectory '" + impl_.traj_name_ + "' has " +
+                std::to_string(impl_.time_sec_.size()) + " times, but " +
+                std::to_string(values.size()) + " values of '" + name + "'.");
+  };
+  check(Constant::Config::pose_x, impl_.pose_x_);
+  check(Constant::Config::pose_y, impl_.pose_y_);
+  check(Constant::Config::pose_z, impl_.pose_z_);
+  check(Constant::Config::pose_roll, impl_.pose_roll_);
+  check(Constant::Config::pose_pitch, impl_.pose_pitch_);
+  check(Constant::Config::pose_yaw, impl_.pose_yaw_);
+  check(Constant::Config::velocity_linear_x, impl_.velocity_linear_x_);
+  check(Constant::Config::velocity_linear_y, impl_.velocity_linear_y_);
+  check(Constant::Config::velocity_linear_z, impl_.velocity_linear_z_);
 }
 
 void Trajectory::Loader::LoadName(const json& json) {

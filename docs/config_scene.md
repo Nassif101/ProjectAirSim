@@ -24,7 +24,7 @@ The scene is loaded from the JSONC file that is specified when the `World` objec
 | `id` | string | Name identifier for the scene (simulation world). |
 | `actors` | array of **[Actor settings](#actor-settings)** | Actor settings for each actor to spawn in the scene. |
 | `world` | object | (Optional) Lets the simulator make the world to fly in from a type, a seed and a difficulty, for example `{"type": "forest", "seed": 1, "difficulty": 0.5}`. See **[Generated Worlds](generated_worlds.md)**. |
-| `environment-actors` | array of **[Environment actor settings](#environment-actor-settings)** | (Optional) Things that move on paths of their own and that vehicles can hit. |
+| `environment-actors` | array of **[Environment actor settings](#environment-actor-settings)** | (Optional) Things that move on paths of their own. Vehicles can hit them, but not in the Project AirSim Runtime. |
 | `clock` | **[Clock settings](#clock-settings)** | Simulation clock settings. |
 | `home-geo-point` | **[Home GeoPoint settings](#home-geopoint-settings)** | GeoPoint coordinates (latitude, longitude, altitude) corresponding to the scene origin. |
 | `wind` | **[Wind settings](#wind-settings)** | (Optional) Wind, how it changes with height, and turbulence. Defaults to calm air. |
@@ -89,7 +89,7 @@ The scene is loaded from the JSONC file that is specified when the `World` objec
 | `origin` | object | Where the actor starts, like the `origin` of a robot. |
 | `env-actor-config` | string | **Filename** of the JSONC config file with its links, their looks and collision shapes, and optionally the path that it follows (`script`). |
 
-A client can give an actor another path or place with the methods of `EnvActor`, see `env_actors_ned.py` in the example scripts. Actors do not feel anything: robots that are in their way get pushed.
+A client can give an actor another path or place with the methods of `EnvActor`, see `env_actors_ned.py` in the example scripts. Actors do not feel anything: robots that are in their way get pushed. In the Project AirSim Runtime they go through robots, because it does not have their models. Those of a [generated world](generated_worlds.md) push robots there too.
 
 ## Clock settings
 

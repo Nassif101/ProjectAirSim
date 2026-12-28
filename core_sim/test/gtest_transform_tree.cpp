@@ -4,6 +4,9 @@
 // MIT License. All rights reserved.
 
 #include <cmath>
+#include <memory>
+#include <string>
+#include <vector>
 
 #include "core_sim/transforms/transform_tree.hpp"
 #include "core_sim/transforms/transform_utils.hpp"
@@ -347,4 +350,40 @@ TEST(TransformTree, ConvertSemiCross) {
   EXPECT_NEAR(poseA.orientation.y(), poseAStart.orientation.y(), 1.0e-6);
   EXPECT_NEAR(poseA.orientation.z(), poseAStart.orientation.z(), 1.0e-6);
   EXPECT_NEAR(poseA.orientation.w(), poseAStart.orientation.w(), 1.0e-6);
+}
+
+// Whoever hangs far down in the tree, and whoever hangs right below its root
+TEST(TransformTree, ConvertsBetweenBranchesOfAnyLength) {
+  using Frame = projectairsim::TransformTree::StaticRefFrame;
+  const projectairsim::Quaternion level = projectairsim::Quaternion::Identity();
+  projectairsim::TransformTree tree;
+  std::vector<std::unique_ptr<Frame>> frames;
+  std::vector<int> depths;
+  for (int branch = 0; branch < 6; ++branch) {
+    const projectairsim::TransformTree::RefFrame* parent =
+        &projectairsim::TransformTree::kRefFrameGlobal;
+    for (int depth = 1; depth <= 1 + branch % 3 * 2; ++depth) {
+      frames.push_back(
+          std::make_unique<Frame>("Frame" + std::to_string(frames.size())));
+      frames.back()->SetLocalPose(projectairsim::Pose(
+          projectairsim::Vector3(1.0f, 10.0f * branch * (depth == 1), 0.0f),
+          level));
+      tree.Register(frames.back().get(), *parent);
+      parent = frames.back().get();
+      depths.push_back(100 * branch + depth);
+    }
+  }
+  for (size_t from = 0; from < frames.size(); ++from) {
+    for (size_t to = 0; to < frames.size(); ++to) {
+      SCOPED_TRACE(testing::Message() << depths[from] << " to " << depths[to]);
+      const projectairsim::Pose place(projectairsim::Vector3(0, 0, 5), level);
+      projectairsim::Pose pose;
+      ASSERT_TRUE(tree.Convert(place, *frames[from], *frames[to], &pose));
+      EXPECT_NEAR(pose.position.x(), depths[from] % 100 - depths[to] % 100,
+                  1e-5);
+      EXPECT_NEAR(pose.position.y(),
+                  10 * (depths[from] / 100 - depths[to] / 100), 1e-5);
+      EXPECT_EQ(pose.position.z(), 5.0f);
+    }
+  }
 }

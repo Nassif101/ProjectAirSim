@@ -8,6 +8,7 @@
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <utility>
 
 #include "actor_impl.hpp"
 #include "constant.hpp"
@@ -135,6 +136,7 @@ class EnvActor::Impl : public ActorImpl {
   double time_ = 0.0;              // s, of the last step
   double way_length_ = 0.0;        // m
   bool is_on_way_ = false;         // or else it waits for its trajectory
+  bool has_new_path_ = false;      // since the last step
 
   // A client may ask for another trajectory or turn links in the middle of a
   // step
@@ -405,7 +407,7 @@ void EnvActor::Impl::SetTrajectoryKinematics(
   traj_kinematics_.traj_params.yaw_offset = yaw_offset;
   traj_kinematics_.traj_params.to_loop = to_loop;
   traj_kinematics_.traj_params.num_loops = 0;
-  LoadKinematics();
+  has_new_path_ = true;  // until the next step it stays where it is
 }
 
 void EnvActor::Impl::LoadKinematics() {
@@ -556,6 +558,7 @@ void EnvActor::Impl::UpdateKinematics(double curr_time) {
     time_ = curr_time;
     if (!traj_ptr_) return;
 
+    if (std::exchange(has_new_path_, false)) LoadKinematics();
     const auto& pose = traj_kinematics_.kinematics.pose;
     const int& rounds = traj_kinematics_.traj_params.num_loops;
     last_pose_ = pose;

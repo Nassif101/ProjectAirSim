@@ -127,6 +127,40 @@ TEST(Trajectory, LoadFromAPI) {
   EXPECT_TRUE(trajectory.IsLoaded());
 }
 
+TEST(Trajectory, NeedsAValueForEachTime) {
+  const std::vector<float> two{1, 2}, three{1, 2, 3};
+  for (int i = 0; i < 9; ++i) {
+    SCOPED_TRACE(i);
+    std::vector<std::vector<float>> lists(9, three);
+    lists[i] = two;
+    auto trajectory = projectairsim::EnvActor::MakeTrajectory();
+    EXPECT_THROW(
+        projectairsim::EnvActor::LoadTrajectoryFromAPI(
+            trajectory, "test", three, lists[0], lists[1], lists[2], lists[3],
+            lists[4], lists[5], lists[6], lists[7], lists[8]),
+        projectairsim::Error);
+  }
+  const json script = projectairsim::EnvActor::GetScript();
+  for (const auto& item : script.items()) {
+    if (item.key() == "name") continue;
+    json shorter = script;
+    shorter[item.key()].erase(0);
+    auto trajectory = projectairsim::EnvActor::MakeTrajectory();
+    try {
+      projectairsim::EnvActor::LoadTrajectoryFromConfig(trajectory, shorter);
+      ADD_FAILURE() << item.key();
+    } catch (const projectairsim::Error& error) {
+      const std::string text = error.what();
+      EXPECT_NE(text.find("'test'"), std::string::npos) << text;
+      EXPECT_NE(text.find("4"), std::string::npos) << text;
+      EXPECT_NE(text.find("5"), std::string::npos) << text;
+      EXPECT_TRUE(item.key() == "time_sec" ||
+                  text.find(item.key()) != std::string::npos)
+          << text;
+    }
+  }
+}
+
 TEST(Trajectory, GetKinematicsAtFirstWaypoint) {
   // General description:
   // Verifies get kinematics at first waypoint for Trajectory.

@@ -286,7 +286,7 @@ void TransformTree::MapPose(Pose* ppose_inout, RefFrameID ref_frame_id_from,
     for (auto *pref_frame_id_from = pref_frame_id_from_last - 1,
               *pref_frame_id_to = pref_frame_id_to_last - 1;
          (pref_frame_id_from >= pref_frame_id_from_first) &&
-         (pref_frame_id_to >= pref_frame_id_from_first);
+         (pref_frame_id_to >= pref_frame_id_to_first);
          --pref_frame_id_from, --pref_frame_id_to) {
       if (*pref_frame_id_from != *pref_frame_id_to) break;
 

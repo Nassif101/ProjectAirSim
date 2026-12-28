@@ -456,6 +456,28 @@ TEST(EnvActor, HasNoWayWhereItJumps) {
   EXPECT_NEAR(actor.GetLastWay().start.position.x(), 1.01, 1e-4);
 }
 
+// A client can give it another path or place at any time, also in a pause
+TEST(EnvActor, StaysWhereItIsUntilTheNextStep) {
+  auto config = GetWayAndBack(true);
+  auto actor = projectairsim::Scene::MakeEnvActor("a");
+  projectairsim::Scene::LoadEnvActor(actor, config);
+  actor.UpdateKinematics(0.5);
+  actor.UpdateKinematics(0.7);
+  const auto path = projectairsim::Scene::GetTrajectoryPtr(actor);
+  for (float start : {0.0f, 9.0f}) {
+    const auto pose = actor.GetKinematics().pose;
+    actor.SetTrajectory(path, true, start, 20.0f);
+    EXPECT_EQ(actor.GetKinematics().pose.position, pose.position);
+    EXPECT_EQ(actor.GetState().pose.position, pose.position);
+    actor.UpdateKinematics(0.8);
+    EXPECT_NEAR(actor.GetState().pose.position.x(), start > 0.0f ? 1.0 : 24.0,
+                1e-4);
+    EXPECT_EQ(actor.GetLastWay().start.position,
+              actor.GetLastWay().end.position)
+        << "It was put there";
+  }
+}
+
 // A mast with an arm that can be tilted. One rotor hangs on the arm and one on
 // the mast, but the second is told to turn with the arm.
 static json GetMast() {
