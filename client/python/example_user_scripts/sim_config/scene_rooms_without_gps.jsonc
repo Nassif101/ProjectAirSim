@@ -1,0 +1,47 @@
+// Rooms along a corridor, and a drone with a laser scanner instead of a GPS.
+// See fly_without_gps.py
+{
+  "id": "SceneRoomsWithoutGps",
+  // The same type, seed and difficulty always give the same world.
+  // To choose more, add for example "corridor-width" (m), "door-width" (m),
+  // "turns", "clutter" (0 to 1) or "dark-rooms" (0 to 1) to "world".
+  "world": {
+    "type": "rooms",
+    "seed": 1,
+    "difficulty": 0.5,
+    "people": 0,
+    "other-drones": 0
+  },
+  "actors": [
+    {
+      "type": "robot",
+      "name": "Drone1",
+      "origin": {
+        "xyz": "0.0 0.0 -0.3",
+        "rpy-deg": "0 0 0"
+      },
+      "robot-config": [
+        "robot_quadrotor_fastphysics.jsonc",
+        "precise_flight.jsonc",
+        "laser_instead_of_gps.jsonc"
+      ]
+    }
+  ],
+  "clock": {
+    "type": "steppable",
+    "step-ns": 3000000,
+    "real-time-update-rate": 3000000,
+    "pause-on-start": false
+  },
+  "home-geo-point": {
+    "latitude": 47.641468,
+    "longitude": -122.140165,
+    "altitude": 122.0
+  },
+  "segmentation": {
+    "initialize-ids": true,
+    "ignore-existing": false,
+    "use-owner-name": true
+  },
+  "scene-type": "UnrealNative"
+}

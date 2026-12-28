@@ -23,7 +23,7 @@ world = World(client, "scene_rooms.jsonc", world_settings={"seed": 8, "difficult
 info = world.get_world_info()
 ```
 
-`client/python/example_user_scripts/fly_generated_world.py` loads a world, flies along its route and lists what the drone has touched.
+`client/python/example_user_scripts/fly_generated_world.py` loads a world, flies along its route and lists what the drone has touched.  `fly_without_gps.py` flies through a building and only knows where it is from the scans of its laser scanner.
 
 ## Settings of all worlds
 

@@ -120,6 +120,10 @@ def on_scan(topic, scan):
 - Send at least a few positions per second.  Without them, the drone only feels how it accelerates, and is soon far away from where it believes it is.
 - The call returns `False` for a position that is of no use any more, because it is older than 1 s, or somebody has moved the drone with `set_pose()` since then.
 
+`client/python/example_user_scripts/fly_without_gps.py` flies through a [generated building](../generated_worlds.md) like this.  It contains a small SLAM, which draws this map from the scans of a laser scanner.  The path is blue:
+
+![Walls of a building with a corridor and rooms, and a path from one end to the other](../images/map_without_gps.png)
+
 PX4 and ArduPilot do not take these positions from the simulator.  Send them to PX4 as you would on a real drone, with the MAVLink messages `ODOMETRY` or `VISION_POSITION_ESTIMATE`, or through ROS 2.  See [its guide](https://docs.px4.io/main/en/ros/external_position_estimation) for the parameters that it needs.
 
 ## Commanding lean, turn rates, or motors

@@ -1,0 +1,57 @@
+// Makes a multirotor that Simple Flight controls fly without GPS. Another program has to
+// tell it where it is, such as a SLAM that works with its laser scanner.
+// Add it to a robot in a scene:
+//   "robot-config": ["robot_quadrotor_fastphysics.jsonc", "laser_instead_of_gps.jsonc"]
+{
+  "controller": {
+    "simple-flight-api-settings": {
+      "fly-on-sensors": true,
+      "position-source": "external"
+    }
+  },
+  // The errors are as large as those of real sensors
+  "sensors": [
+    {
+      "id": "IMU1",
+      "update-frequency": 250,
+      "accelerometer": {
+        "turn-on-bias-sigma": 0.05
+      },
+      "gyroscope": {
+        "turn-on-bias-sigma": 0.0025
+      }
+    },
+    {
+      "id": "Barometer",
+      "enabled": true,
+      "pressure-factor-sigma": 1e-4,
+      "uncorrelated-noise-sigma": 1.2
+    },
+    {
+      "id": "Laser",
+      "type": "lidar",
+      "enabled": true,
+      "parent-link": "Frame",
+      "lidar-type": "generic_cylindrical",
+      "number-of-channels": 16,
+      "points-per-second": 81920,
+      "horizontal-rotation-frequency": 10,
+      "report-frequency": 10,
+      "horizontal-fov-start-deg": 0,
+      "horizontal-fov-end-deg": 360,
+      "vertical-fov-upper-deg": 15,
+      "vertical-fov-lower-deg": -15,
+      "range": 100,
+      "min-range": 0.5,
+      "range-noise-sigma": 0.01,
+      "angle-noise-sigma-deg": 0.01,
+      "disable-self-hits": true,
+      "report-no-return-points": false,
+      "report-point-times": true,
+      "origin": {
+        "xyz": "0 0 -0.2",
+        "rpy-deg": "0 0 0"
+      }
+    }
+  ]
+}
