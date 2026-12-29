@@ -2134,6 +2134,7 @@ def test_get_set_pose(client):
     try:
         world = World(client, "scene_test_drone.jsonc", 1)
         drone = Drone(client, world, "Drone1")
+        world.pause()  # it would fall
 
         trans = Vector3({"x": 1.0, "y": 2.0, "z": 3.0})
         rot = Quaternion({"w": 0, "x": 0, "y": 0, "z": 0})
@@ -2166,6 +2167,7 @@ def test_get_set_geo_pose(client):
     try:
         world = World(client, "scene_test_drone.jsonc", 1)
         drone = Drone(client, world, "Drone1")
+        world.pause()  # it would fall
 
         # Loaded scene_test_drone.jsonc has the following home geo point to compare
         # with spawned object lat/lon/alt below:
