@@ -215,10 +215,19 @@ class Constant {
     static constexpr const char* max_depth_meters = "max-depth-meters";
     static constexpr const char* chromatic_aberration_intensity =
         "chromatic-aberration-intensity";
+    static constexpr const char* vignetting = "vignetting";
     static constexpr const char* depth_of_field_focal_region =
         "depth-of-field-focal-region";
     static constexpr const char* depth_of_field_transition_region =
         "depth-of-field-transition-region";
+    static constexpr const char* lens_calibration = "lens-calibration";
+    static constexpr const char* image_width = "image-width";
+    static constexpr const char* image_height = "image-height";
+    static constexpr const char* camera_matrix = "camera-matrix";
+    static constexpr const char* distortion_model = "distortion-model";
+    static constexpr const char* distortion_coefficients =
+        "distortion-coefficients";
+    static constexpr const char* lens_fov_degrees = "lens-fov-degrees";
     static constexpr const char* noise_settings = "noise-settings";
     static constexpr const char* rand_contrib = "rand-contrib";
     static constexpr const char* rand_speed = "rand-speed";

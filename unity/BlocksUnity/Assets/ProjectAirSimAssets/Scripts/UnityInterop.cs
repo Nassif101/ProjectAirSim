@@ -93,6 +93,25 @@ namespace UnityProjectAirSim
         }
     }
 
+    /// <summary>
+    /// A flat picture that a camera with a lens needs. The axes are seen from the camera, with
+    /// x to the right, y up and z ahead.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct InteropFlatView
+    {
+        public Vector3 right;
+        public Vector3 up;
+        public Vector3 ahead;
+        public float leftEdge;  // of what it shows of a plane 1 m ahead of it
+        public float rightEdge;
+        public float lowerEdge;
+        public float upperEdge;
+        public Int32 width;
+        public Int32 height;
+        public Int32 side;  // of a cube around the camera, or -1 if there is only one view
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct InteropQuaternion
     {

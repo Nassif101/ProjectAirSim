@@ -118,6 +118,7 @@ add_library(
     sensors/sensor.cpp
     sensors/sensor_fault.cpp
     sensors/camera.cpp
+    sensors/camera_lens.cpp
     sensors/distance_meter.cpp
     sensors/distance_sensor.cpp
     sensors/flow_meter.cpp

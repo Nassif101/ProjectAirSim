@@ -310,6 +310,14 @@ namespace UnityProjectAirSim.Config
             set;
         }
 
+        // The simulator reads what is in it
+        [JsonProperty(PropertyName = "lens-calibration")]
+        public JObject LensCalibration
+        {
+            get;
+            set;
+        }
+
         [JsonProperty(PropertyName = "gimbal")]
         public GimbalConfig Gimbal
         {
@@ -391,6 +399,22 @@ namespace UnityProjectAirSim.Config
             get;
             set;
         } = 1.0f;
+
+        // How much the colours come apart
+        [JsonProperty("chromatic-aberration-intensity")]
+        public float ChromaticAberration
+        {
+            get;
+            set;
+        }
+
+        // Share of the light that is missing in the corners
+        [JsonProperty("vignetting")]
+        public float Vignetting
+        {
+            get;
+            set;
+        }
 
         [JsonProperty("target-gamma")]
         public double TargetGamma

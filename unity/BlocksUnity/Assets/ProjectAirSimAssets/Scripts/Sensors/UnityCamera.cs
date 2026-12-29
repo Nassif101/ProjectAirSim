@@ -27,6 +27,7 @@ namespace UnityProjectAirSim.Sensors
 
         private CameraCaptureConfig[] _captureSettings = { };
         private HiddenObjects _hidden;
+        private bool _hasLensCalibration;
         private Int64 _captureInterval;  // ns
         private Int64 _nextCaptureTime = 0;
         private Int64 _imageRequests = 0;  // of clients until now
@@ -84,6 +85,9 @@ namespace UnityProjectAirSim.Sensors
                 {
                     captureSettings.FovDegrees = PInvokeWrapper.CameraGetFieldOfView(
                         _simRobotIndex, _simSensorIndex, (int)captureSettings.ImageType);
+                    captureSettings.ChromaticAberration =
+                        PInvokeWrapper.CameraGetChromaticAberration(
+                            _simRobotIndex, _simSensorIndex, (int)captureSettings.ImageType);
                 }
                 OpenPictures();
                 // TODO Apply the other settings: aperture, focal region, ...
@@ -112,6 +116,7 @@ namespace UnityProjectAirSim.Sensors
 
             _captureSettings = camSettings.CaptureSettings;
             _hidden = new HiddenObjects(camSettings.HiddenObjects);
+            _hasLensCalibration = camSettings.LensCalibration?.HasValues ?? false;
             _attachedCamera.nearClipPlane = SensorPictures.NearClipPlane;
             _attachedCamera.farClipPlane = SensorPictures.FarClipPlane;
 
@@ -141,12 +146,17 @@ namespace UnityProjectAirSim.Sensors
                 .ToArray();
             _pictures = toDraw
                 .GroupBy(captureSettings =>
-                    (captureSettings.Width, captureSettings.Height, captureSettings.FovDegrees))
+                    (captureSettings.Width, captureSettings.Height,
+                     _hasLensCalibration ? 0 : captureSettings.FovDegrees))
                 .Select(sameView => OpenPictures(sameView.ToArray()))
                 .ToArray();
 
             // TODO: handle other settings: gamma, etc
-            if (toDraw.Length > 0) _attachedCamera.fieldOfView = VerticalFov(toDraw.Last());
+            if (toDraw.Length > 0)
+            {
+                _attachedCamera.fieldOfView = _pictures
+                    .First(pictures => pictures.Settings.Contains(toDraw.Last())).VerticalFov;
+            }
         }
 
         private SensorPictures OpenPictures(CameraCaptureConfig[] captureSettings)
@@ -155,8 +165,16 @@ namespace UnityProjectAirSim.Sensors
             camObj.hideFlags = HideFlags.HideAndDontSave;
             camObj.transform.SetParent(transform, false);
 
+            // Only images in colour can have fringes and dark corners
+            var scene = captureSettings.FirstOrDefault(cs => cs.ImageType == ImageType.Scene);
+            bool isPerfect = !_hasLensCalibration &&
+                             !(scene?.ChromaticAberration > 0 || scene?.Vignetting > 0);
+            Lens MakeLens(MaterialPropertyBlock values) => isPerfect
+                ? null
+                : new Lens(_simRobotIndex, _simSensorIndex, scene ?? captureSettings[0], values);
+
             var pictures = camObj.GetComponent<SensorPictures>();
-            pictures.Open(captureSettings, VerticalFov(captureSettings[0]), _hidden);
+            pictures.Open(captureSettings, VerticalFov(captureSettings[0]), _hidden, MakeLens);
             return pictures;
         }
 
@@ -178,7 +196,8 @@ namespace UnityProjectAirSim.Sensors
             {
                 problem = $"{width} x {height} pixels are not possible";
             }
-            else if (!(captureSettings.FovDegrees > 0 && captureSettings.FovDegrees < 180 &&
+            else if (!_hasLensCalibration &&
+                     !(captureSettings.FovDegrees > 0 && captureSettings.FovDegrees < 180 &&
                        VerticalFov(captureSettings) <= 179))  // Unity's limit
             {
                 problem = $"{captureSettings.FovDegrees} degrees are not possible";
@@ -307,13 +326,16 @@ namespace UnityProjectAirSim.Sensors
             public int SimSensorIndex;
             public Action Published;
 
-            // Rounds the bits of a 32-bit float to those of the nearest 16-bit one. Only for
-            // more than 0.1 mm, and 0 becomes infinite: that is the sky. Unity's own function
-            // for all numbers takes five times as long.
+            // Rounds the bits of a 32-bit float to those of the nearest 16-bit one. 0 becomes
+            // infinite: that is the sky. What is negative is no distance at all, and nothing
+            // is closer than 0.06 mm. Unity's own function for all numbers takes five times
+            // as long.
             private static uint ToHalf(uint bits)
             {
-                const uint infinite = 0x7C00;
+                const uint infinite = 0x7C00, notANumber = 0x7E00, closest = 0x38800000;
                 if (bits == 0) return infinite;
+                if (bits >= 0x80000000) return notANumber;
+                bits = Math.Max(bits, closest);
                 return Math.Min((bits - 0x38000000 + 0xFFF + (bits >> 13 & 1)) >> 13, infinite);
             }
 

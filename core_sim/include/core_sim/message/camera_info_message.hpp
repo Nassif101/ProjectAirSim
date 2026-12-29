@@ -9,6 +9,7 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "core_sim/message/message.hpp"
 
@@ -19,7 +20,7 @@ class CameraInfoMessage : public Message {
  public:
   CameraInfoMessage(uint32_t width_val, uint32_t height_val,
                     const std::string& distortion_model_val,
-                    const std::array<double, 5>& distortion_params_val,
+                    const std::vector<double>& distortion_params_val,
                     const std::array<double, 9>& intrinsic_camera_matrix_val,
                     const std::array<double, 9>& rectification_matrix_val,
                     const std::array<double, 12>& projection_matrix_val);
@@ -34,7 +35,7 @@ class CameraInfoMessage : public Message {
 
   const std::string& GetDistortionModel() const;
 
-  const std::array<double, 5>& GetDistortionParams() const;
+  const std::vector<double>& GetDistortionParams() const;
 
   const std::array<double, 9>& GetIntrinsicCameraMatrix() const;
 

@@ -200,6 +200,16 @@ namespace UnityProjectAirSim
         public static extern float CameraGetFieldOfView(Int32 actorIndex, Int32 sensorIndex, Int32 imageType);
 
         [DllImport(DLL_NAME)]
+        public static extern float CameraGetChromaticAberration(
+            Int32 actorIndex, Int32 sensorIndex, Int32 imageType);
+
+        [DllImport(DLL_NAME)]
+        public static extern Int32 CameraGetLens(
+            Int32 actorIndex, Int32 sensorIndex, Int32 imageType, Int32 width, Int32 height,
+            Int32 border, float margin, [Out] float[] matrix, [Out] float[] directions,
+            [Out] InteropFlatView[] views);
+
+        [DllImport(DLL_NAME)]
         [return: MarshalAs(UnmanagedType.U1)]
         public static extern bool CameraIsPoseUpdatePending(Int32 actorIndex, Int32 sensorIndex);
 

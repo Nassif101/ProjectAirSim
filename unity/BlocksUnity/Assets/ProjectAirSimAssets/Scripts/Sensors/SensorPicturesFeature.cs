@@ -90,7 +90,7 @@ namespace UnityProjectAirSim.Sensors
                     var values = data.Pictures.Values;
                     values.SetTexture(SensorPictures.SourceId, data.Source);
                     values.SetTexture(SensorPictures.DepthId, data.Depth);
-                    context.cmd.DrawProcedural(Matrix4x4.identity, SensorPictures.Material, (int)data.Type,
+                    context.cmd.DrawProcedural(Matrix4x4.identity, data.Pictures.Material, (int)data.Type,
                                                MeshTopology.Triangles, 3, 1, values);
                 });
             }

@@ -5,6 +5,7 @@
 // Tests for Camera Capture Settings
 
 #include "core_sim/config_json.hpp"
+#include "core_sim/error.hpp"
 #include "core_sim/logger.hpp"
 #include "core_sim/sensors/camera.hpp"
 #include "core_sim/sensors/sensor.hpp"
@@ -366,4 +367,20 @@ TEST(CameraCaptureSettings, EnablesMotionBlurParam) {
   auto actual_capture_settings = actual_camera_settings.capture_settings;
   // Assert: check result from `EXPECT_FLOAT_EQ(actual_capture_settings.at(2).motion_blur_amount, 1.23);`.
   EXPECT_FLOAT_EQ(actual_capture_settings.at(2).motion_blur_amount, 1.23);
+}
+
+TEST(CameraCaptureSettings, KnowsHowDarkTheCornersAre) {
+  const auto load = [](const json& capture_setting) {
+    auto camera = projectairsim::Robot::MakeDefaultCamera();
+    auto camera_settings = projectairsim::Robot::GetDefaultCameraConfig();
+    camera_settings["capture-settings"] = {capture_setting};
+    projectairsim::Robot::LoadCamera(camera, camera_settings);
+    return camera.GetCameraSettings().capture_settings.at(0).vignetting;
+  };
+  EXPECT_EQ(load({{"image-type", 0}}), 0.0f);
+  EXPECT_EQ(load({{"image-type", 0}, {"vignetting", 0.25}}), 0.25f);
+  for (const double wrong : {-0.1, 1.0, 1.5}) {
+    EXPECT_THROW(load({{"image-type", 0}, {"vignetting", wrong}}),
+                 projectairsim::Error);
+  }
 }

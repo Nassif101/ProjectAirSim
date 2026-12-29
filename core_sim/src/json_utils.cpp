@@ -90,6 +90,17 @@ std::vector<std::string> JsonUtils::GetStrings(const json& data_json,
   return strings;
 }
 
+std::vector<double> JsonUtils::GetNumbers(const json& data_json,
+                                          const std::string& key) {
+  std::vector<double> numbers;
+  for (const auto& item : GetArray(data_json, key)) {
+    if (!item.is_number())
+      throw Error("'" + key + "' has to be a list of numbers.");
+    numbers.push_back(item.get<double>());
+  }
+  return numbers;
+}
+
 Vector3 JsonUtils::GetVector3(const json& data_json, const std::string& key,
                               const Vector3& default_val) {
   if (HasKey(data_json, key)) {

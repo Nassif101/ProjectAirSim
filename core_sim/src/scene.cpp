@@ -107,6 +107,8 @@ class Scene::Impl : public ComponentWithTopicsAndServiceMethods {
 
   std::shared_ptr<const GeneratedWorld> GetWorld() const { return world_; }
 
+  void OfferLenses();
+
   void OfferSegmentationIds();
   std::shared_ptr<SegmentationIds> GetSegmentationIds() const {
     return segmentation_ids_;
@@ -349,6 +351,8 @@ int Scene::GetEnvActorIndex(const std::string& env_actor_name) {
 std::shared_ptr<const GeneratedWorld> Scene::GetWorld() const {
   return pimpl_->GetWorld();
 }
+
+void Scene::OfferLenses() { pimpl_->OfferLenses(); }
 
 void Scene::OfferSegmentationIds() { pimpl_->OfferSegmentationIds(); }
 
@@ -1198,6 +1202,16 @@ void Scene::Impl::StartAnswering() { service_manager_.StartAnswering(); }
 void Scene::Impl::WaitForRequests() {
   if (!service_manager_.WaitForRequests(std::chrono::seconds(3))) {
     logger_.LogWarning(name_, "A request goes on although the scene ends.");
+  }
+}
+
+void Scene::Impl::OfferLenses() {
+  for (auto& actor : actors_) {
+    if (actor->GetType() != ActorType::kRobot) continue;
+    for (Sensor& sensor : static_cast<Robot&>(*actor).GetSensors()) {
+      if (sensor.GetType() == SensorType::kCamera)
+        static_cast<Camera&>(sensor).OfferLens();
+    }
   }
 }
 

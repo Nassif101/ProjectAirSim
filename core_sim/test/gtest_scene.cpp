@@ -30,6 +30,7 @@
 #include "core_sim/rays/surroundings.hpp"
 #include "core_sim/runtime_components.hpp"
 #include "core_sim/scene.hpp"
+#include "core_sim/sensors/camera.hpp"
 #include "core_sim/sensors/distance_sensor.hpp"
 #include "core_sim/sensors/optical_flow_sensor.hpp"
 #include "core_sim/service_manager.hpp"
@@ -1032,6 +1033,28 @@ int CountLabel(const projectairsim::LidarMessage& scan, int label) {
 }
 
 }  // namespace
+
+TEST(Scene, CanOfferTheLensesOfItsCameras) {
+  const auto eye = R"({ "id": "Eye", "type": "camera", "enabled": true,
+      "parent-link": "Frame", "capture-interval": 0.1,
+      "capture-settings": [ { "image-type": 0, "width": 200, "height": 100,
+        "fov-degrees": 90, "capture-enabled": true } ],
+      "lens-calibration": { "image-width": 400, "image-height": 200,
+        "camera-matrix": [300, 0, 199.5, 0, 300, 99.5, 0, 0, 1],
+        "distortion-model": "plumb_bob",
+        "distortion-coefficients": [-0.2, 0, 0, 0] },
+      "origin": { "xyz": "0 0 0", "rpy-deg": "0 0 0" } })"_json;
+  auto scene = LoadSceneWithSensors(json::array({MakeScanner(), eye}));
+  auto& robot = static_cast<projectairsim::Robot&>(scene.GetActors()[0].get());
+  auto& camera =
+      static_cast<projectairsim::Camera&>(robot.GetSensors()[1].get());
+  const auto get_k1 = [&] {
+    return camera.GetLens(projectairsim::ImageType::kScene).GetDistortion()[0];
+  };
+  EXPECT_EQ(get_k1(), 0.0);
+  scene.OfferLenses();
+  EXPECT_EQ(get_k1(), -0.2);
+}
 
 TEST(Scene, CanGiveEachObjectItsOwnId) {
   auto scene = LoadSceneWithSensors(json::array({MakeScanner()}), true, "gap",

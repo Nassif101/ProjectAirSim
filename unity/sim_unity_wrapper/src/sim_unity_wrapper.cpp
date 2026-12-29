@@ -744,6 +744,75 @@ float CameraGetFieldOfView(int actor_index, int sensor_index, int image_type) {
   return camera.GetCameraSettings().capture_settings.at(image_type).fov_degrees;
 }
 
+float CameraGetChromaticAberration(int actor_index, int sensor_index,
+                                   int image_type) {
+  projectairsim::Camera camera;
+  if (!GetCameraByIndex(actor_index, sensor_index, camera)) return 0;
+  return camera.GetCameraSettings()
+      .capture_settings.at(image_type)
+      .chromatic_aberration_intensity;
+}
+
+int CameraGetLens(int actor_index, int sensor_index, int image_type, int width,
+                  int height, int border, float margin, float* matrix,
+                  float* directions, UnityInterop::InteropFlatView* views) {
+  projectairsim::Camera camera;
+  if (!GetCameraByIndex(actor_index, sensor_index, camera)) return -1;
+  const auto& all_settings = camera.GetCameraSettings().capture_settings;
+  if (image_type < 0 || image_type >= static_cast<int>(all_settings.size()))
+    return -1;
+  const auto& settings = all_settings[image_type];
+  if (static_cast<int>(settings.width) != width ||
+      static_cast<int>(settings.height) != height)
+    return -1;
+
+  const auto lens =
+      camera.GetLens(static_cast<projectairsim::ImageType>(image_type));
+  const auto& camera_matrix = lens.GetCameraMatrix();
+  matrix[0] = static_cast<float>(camera_matrix[0]);
+  matrix[1] = static_cast<float>(camera_matrix[4]);
+  // The simulator counts from the middle of the upper left pixel
+  matrix[2] = static_cast<float>(camera_matrix[2] + 0.5);
+  matrix[3] = static_cast<float>(height - 0.5 - camera_matrix[5]);
+
+  const auto all_directions = lens.GetDirections(border);
+  const size_t columns = width + 2 * border;
+  const size_t rows = height + 2 * border;
+  for (size_t row = 0; row < rows; ++row) {
+    const auto* direction = &all_directions[(rows - 1 - row) * columns];
+    for (size_t column = 0; column < columns; ++column, ++direction) {
+      const bool is_lit = direction->allFinite();
+      *directions++ = is_lit ? static_cast<float>(direction->x()) : 0.0f;
+      *directions++ = is_lit ? static_cast<float>(-direction->y()) : 0.0f;
+      *directions++ = is_lit ? static_cast<float>(direction->z()) : 0.0f;
+      *directions++ = is_lit ? 1.0f : 0.0f;
+    }
+  }
+
+  // The simulator has y down
+  const auto to_unity = [](const Eigen::Vector3d& axis) {
+    return UnityInterop::InteropVector3(static_cast<float>(axis.x()),
+                                        static_cast<float>(-axis.y()),
+                                        static_cast<float>(axis.z()));
+  };
+  const auto flat_views = lens.GetFlatViews(all_directions, border, margin);
+  for (const auto& flat_view : flat_views) {
+    UnityInterop::InteropFlatView view;
+    view.right = to_unity(flat_view.axes.row(0));
+    view.up = to_unity(-flat_view.axes.row(1));
+    view.ahead = to_unity(flat_view.axes.row(2));
+    view.left_edge = static_cast<float>(flat_view.low.x());
+    view.right_edge = static_cast<float>(flat_view.high.x());
+    view.lower_edge = static_cast<float>(-flat_view.high.y());
+    view.upper_edge = static_cast<float>(-flat_view.low.y());
+    view.width = flat_view.width;
+    view.height = flat_view.height;
+    view.side = flat_view.side;
+    *views++ = view;
+  }
+  return static_cast<int>(flat_views.size());
+}
+
 bool CameraIsPoseUpdatePending(int actor_index, int sensor_index) {
   if (simserver == nullptr) {
     // TODO Log warning

@@ -12,6 +12,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -19,6 +20,7 @@
 #include "core_sim/math_utils.hpp"
 #include "core_sim/message/camera_info_message.hpp"
 #include "core_sim/message/image_message.hpp"
+#include "core_sim/sensors/camera_lens.hpp"
 #include "core_sim/sensors/sensor.hpp"
 #include "core_sim/transforms/transform.hpp"
 
@@ -129,6 +131,8 @@ struct CaptureSettings {
       std::numeric_limits<float>::quiet_NaN();
   float chromatic_aberration_intensity =
       std::numeric_limits<float>::quiet_NaN();
+  // The share of the light that doesn't reach the corners of the image
+  float vignetting = 0.0f;
 };  // struct CaptureSettings
 
 struct NoiseSettings {
@@ -189,6 +193,7 @@ struct CameraSettings {
   float capture_interval = 5.0f;  // seconds
   std::vector<CaptureSettings> capture_settings;
   std::vector<NoiseSettings> noise_settings;
+  std::optional<LensCalibration> lens_calibration;
   AnnotationSettings annotation_settings;
   PostProcessingModelSettings post_process_model_settings;
 
@@ -243,7 +248,18 @@ class Camera : public Sensor {
 
   const int GetFrustumCaptureType() const;
 
+  // From the camera of the last image through this place in it. The middle of
+  // the first pixel is at 0, 0. The x axis of the result points along the ray.
+  // Its position is not a number if there is no image.
   Pose GetRay(ImageType image_type, const Vector2& image_position) const;
+
+  // To be called before the scene starts by a program whose images show what
+  // GetLens() tells. Without that they have no distortion, whatever the
+  // configuration says.
+  void OfferLens();
+
+  // Which direction every pixel of these images looks in
+  CameraLens GetLens(ImageType image_type) const;
 
   bool SetPose(const Transform& new_pose, bool wait_for_pose_update);
 

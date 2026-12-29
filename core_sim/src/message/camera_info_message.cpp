@@ -26,7 +26,7 @@ class CameraInfoMessage::Impl : public MessageImpl {
 
   Impl(uint32_t width_val, uint32_t height_val,
        const std::string& distortion_model_val,
-       const std::array<double, 5>& distortion_params_val,
+       const std::vector<double>& distortion_params_val,
        const std::array<double, 9>& intrinsic_camera_matrix_val,
        const std::array<double, 9>& rectification_matrix_val,
        const std::array<double, 12>& projection_matrix_val);
@@ -39,7 +39,7 @@ class CameraInfoMessage::Impl : public MessageImpl {
 
   const std::string& GetDistortionModel();
 
-  const std::array<double, 5>& GetDistortionParams();
+  const std::vector<double>& GetDistortionParams();
 
   const std::array<double, 9>& GetIntrinsicCameraMatrix();
 
@@ -59,7 +59,7 @@ class CameraInfoMessage::Impl : public MessageImpl {
   uint32_t width;
   uint32_t height;
   std::string distortion_model;
-  std::array<double, 5> distortion_params;
+  std::vector<double> distortion_params;
   std::array<double, 9> intrinsic_camera_matrix;
   std::array<double, 9> rectification_matrix;
   std::array<double, 12> projection_matrix;
@@ -74,7 +74,7 @@ CameraInfoMessage::CameraInfoMessage()
 CameraInfoMessage::CameraInfoMessage(
     uint32_t width_val, uint32_t height_val,
     const std::string& distortion_model_val,
-    const std::array<double, 5>& distortion_params_val,
+    const std::vector<double>& distortion_params_val,
     const std::array<double, 9>& intrinsic_camera_matrix_val,
     const std::array<double, 9>& rectification_matrix_val,
     const std::array<double, 12>& projection_matrix_val)
@@ -98,7 +98,7 @@ const std::string& CameraInfoMessage::GetDistortionModel() const {
       ->GetDistortionModel();
 }
 
-const std::array<double, 5>& CameraInfoMessage::GetDistortionParams() const {
+const std::vector<double>& CameraInfoMessage::GetDistortionParams() const {
   return static_cast<CameraInfoMessage::Impl*>(pimpl_.get())
       ->GetDistortionParams();
 }
@@ -135,7 +135,7 @@ CameraInfoMessage::Impl::Impl() : MessageImpl(MessageType::kCameraInfo) {}
 CameraInfoMessage::Impl::Impl(
     uint32_t width_val, uint32_t height_val,
     const std::string& distortion_model_val,
-    const std::array<double, 5>& distortion_params_val,
+    const std::vector<double>& distortion_params_val,
     const std::array<double, 9>& intrinsic_camera_matrix_val,
     const std::array<double, 9>& rectification_matrix_val,
     const std::array<double, 12>& projection_matrix_val)
@@ -156,7 +156,7 @@ const std::string& CameraInfoMessage::Impl::GetDistortionModel() {
   return distortion_model;
 }
 
-const std::array<double, 5>& CameraInfoMessage::Impl::GetDistortionParams() {
+const std::vector<double>& CameraInfoMessage::Impl::GetDistortionParams() {
   return distortion_params;
 }
 

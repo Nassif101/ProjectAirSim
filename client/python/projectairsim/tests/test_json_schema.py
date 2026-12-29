@@ -63,13 +63,20 @@ def test_load_scene_config_respects_caller_sim_config_path():
     ],
 )
 def test_simple_flight_settings(tmp_path, settings, is_right):
+    def change(robot):
+        robot["controller"]["simple-flight-api-settings"].update(settings)
+
+    check_robot(tmp_path, change, is_right)
+
+
+def check_robot(tmp_path, change, is_right):
     folder = os.path.join(os.path.dirname(__file__), "sim_config")
     scene, robot = "scene_test_drone.jsonc", "robot_test_quadrotor_fastphysics.jsonc"
     with open(os.path.join(folder, scene)) as f:
         (tmp_path / scene).write_text(f.read())
     with open(os.path.join(folder, robot)) as f:
         config = commentjson.load(f)
-    config["controller"]["simple-flight-api-settings"].update(settings)
+    change(config)
     (tmp_path / robot).write_text(json.dumps(config))
 
     if is_right:
@@ -77,6 +84,51 @@ def test_simple_flight_settings(tmp_path, settings, is_right):
     else:
         with pytest.raises(jsonschema.exceptions.ValidationError):
             load_scene_config_as_dict(scene, str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "settings, is_right",
+    [
+        ({}, True),
+        ({"lens-fov-degrees": 185}, True),
+        ({"image-width": 0}, False),
+        ({"camera-matrix": [458, 0, 367, 0]}, False),
+        ({"distortion-model": "thin_prism"}, False),
+        ({"distortion-coefficients": [0, 0, "0", 0]}, False),
+        ({"distortion_coefficients": [0, 0, 0, 0]}, False),  # as ROS spells it
+    ],
+)
+def test_lens_calibration(tmp_path, settings, is_right):
+    def change(robot):
+        camera = next(s for s in robot["sensors"] if s["type"] == "camera")
+        camera["lens-calibration"] = {
+            "image-width": 752,
+            "image-height": 480,
+            "camera-matrix": [458.654, 0, 367.215, 0, 457.296, 248.375, 0, 0, 1],
+            "distortion-model": "plumb_bob",
+            "distortion-coefficients": [-0.28340811, 0.07395907, 0.00019359, 0.0],
+            **settings,
+        }
+
+    check_robot(tmp_path, change, is_right)
+
+
+@pytest.mark.parametrize(
+    "settings, is_right",
+    [
+        ({"vignetting": 0}, True),
+        ({"vignetting": 0.99, "chromatic-aberration-intensity": 2.5}, True),
+        ({"vignetting": 1}, False),
+        ({"vignetting": -0.1}, False),
+        ({"chromatic-aberration-intensity": -1}, False),
+    ],
+)
+def test_capture_settings(tmp_path, settings, is_right):
+    def change(robot):
+        camera = next(s for s in robot["sensors"] if s["type"] == "camera")
+        camera["capture-settings"][0].update(settings)
+
+    check_robot(tmp_path, change, is_right)
 
 
 pytestmark = pytest.mark.offline

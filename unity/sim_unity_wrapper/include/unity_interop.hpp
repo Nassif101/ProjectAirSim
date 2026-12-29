@@ -56,6 +56,20 @@ struct InteropWorldGround {
   const unsigned char* shares;  // of all materials for each point, 255 together
 };
 
+// See projectairsim::FlatView. Here x is to the right, y up and z ahead.
+struct InteropFlatView {
+  InteropVector3 right;
+  InteropVector3 up;
+  InteropVector3 ahead;
+  float left_edge;  // of what it shows of a plane 1 m ahead of it
+  float right_edge;
+  float lower_edge;
+  float upper_edge;
+  int width;
+  int height;
+  int side;
+};
+
 struct InteropQuaternion {
   float x;
   float y;

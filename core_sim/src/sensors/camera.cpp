@@ -5,7 +5,9 @@
 
 #include "core_sim/sensors/camera.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -15,6 +17,7 @@
 
 #include "algorithms.hpp"
 #include "constant.hpp"
+#include "core_sim/error.hpp"
 #include "core_sim/logger.hpp"
 #include "core_sim/math_utils.hpp"
 #include "core_sim/sensors/sensor.hpp"
@@ -43,6 +46,7 @@ class Camera::Loader {
   void InitializeCaptureSettings();
   void LoadCaptureSettings(const json& json);
   void LoadCaptureSetting(const json& json);
+  void LoadLensCalibration(const json& json);
   void InitializeNoiseSettings();
   void LoadNoiseSettings(const json& json);
   void LoadNoiseSetting(const json& json);
@@ -111,7 +115,13 @@ class Camera::Impl : public SensorImpl {
 
   const int GetFrustumCaptureType() const;
 
-  Pose GetRay(ImageType image_type, const Vector2& image_position) const;
+  Pose GetRay(ImageType image_type, const Vector2& image_position);
+
+  void OfferLens();
+
+  CameraLens GetLens(int image_type) const;
+
+  bool HasRealLens() const;
 
   bool HasGimbal() const;
 
@@ -274,6 +284,7 @@ class Camera::Impl : public SensorImpl {
                                   // frustum is drawn in the scene
   std::atomic<bool> settings_update_pending =
       false;  // If true, one or more camera settings have been changed
+  bool offers_lens_ = false;  // Whether the program can draw a real lens
 
  private:
   // Capture queue max size is used to throttle the number of image processing
@@ -369,6 +380,15 @@ const bool Camera::GetFrustumEnabled() const {
 
 const int Camera::GetFrustumCaptureType() const {
   return static_cast<Camera::Impl*>(pimpl.get())->GetFrustumCaptureType();
+}
+
+void Camera::OfferLens() {
+  static_cast<Camera::Impl*>(pimpl.get())->OfferLens();
+}
+
+CameraLens Camera::GetLens(ImageType image_type) const {
+  return static_cast<Camera::Impl*>(pimpl.get())
+      ->GetLens(static_cast<int>(image_type));
 }
 
 Pose Camera::GetRay(ImageType image_type, const Vector2& image_position) const {
@@ -845,10 +865,10 @@ bool Camera::Impl::SetPose(const Transform& new_pose,
 }
 
 bool Camera::Impl::SetFocalLength(int image_type_id, float focal_length) {
-  SetFieldOfView(image_type_id, TransformUtils::ToDegrees(
-                                    2 * atan2(camera_settings.sensor_width,
-                                              2 * focal_length)));
-  return true;
+  return SetFieldOfView(
+      image_type_id,
+      TransformUtils::ToDegrees(
+          2 * atan2(camera_settings.sensor_width, 2 * focal_length)));
 }
 
 bool Camera::Impl::SetChromaticAberrationIntensity(int image_type_id,
@@ -880,6 +900,14 @@ bool Camera::Impl::SetDepthOfFieldTransitionRegion(int image_type_id,
 
 bool Camera::Impl::SetFieldOfView(int image_type_id, float field_of_view) {
   std::lock_guard<std::mutex> lock(update_lock_);
+  if (HasRealLens()) {
+    logger_.LogError(
+        name_,
+        "[%s] The lens calibration says how much this camera sees. "
+        "That can't be changed.",
+        id_.c_str());
+    return false;
+  }
   camera_settings.capture_settings.at(image_type_id).fov_degrees =
       field_of_view;
   settings_update_pending = true;
@@ -910,49 +938,41 @@ const int Camera::Impl::GetFrustumCaptureType() const {
   return frustum_capture_type;
 }
 
-Pose Camera::Impl::GetRay(ImageType image_type,
-                          const Vector2& image_position) const {
-  float degrees_horizontal;
-  float degrees_vertical;
-  Pose pose_ret;
+bool Camera::Impl::HasRealLens() const {
+  return offers_lens_ && camera_settings.lens_calibration.has_value();
+}
 
-  pose_ret.position.setConstant(std::numeric_limits<float>::quiet_NaN());
+void Camera::Impl::OfferLens() { offers_lens_ = true; }
 
-  // Calculate direction vector from pixel position
-  {
-    auto& capture_setting = camera_settings.capture_settings[(int)image_type];
-    auto fov_half_degrees = capture_setting.fov_degrees / 2.0f;
-
-    // Note that in NED coodinates, increasing pitch is towards the X-axis (up)
-    // and the Y coordinate is given in conventional bitmap coordinates
-    //(increasing down) so we need to invert the vertical angle offset
-    degrees_horizontal = image_position.x() / capture_setting.width *
-                             capture_setting.fov_degrees -
-                         fov_half_degrees;
-    degrees_vertical = -(image_position.y() / capture_setting.height *
-                             capture_setting.fov_degrees -
-                         fov_half_degrees);
+CameraLens Camera::Impl::GetLens(int image_type) const {
+  const auto& setting = camera_settings.capture_settings.at(image_type);
+  if (HasRealLens()) {
+    return CameraLens(setting.width, setting.height,
+                      *camera_settings.lens_calibration);
   }
+  return CameraLens(setting.width, setting.height, setting.fov_degrees);
+}
 
-  // Convert direction vector to global coordinate pose
-  auto it = captured_images.find(image_type);
+Pose Camera::Impl::GetRay(ImageType image_type, const Vector2& image_position) {
+  Pose ray;
+  ray.position.setConstant(std::numeric_limits<float>::quiet_NaN());
+  std::lock_guard<std::mutex> lock(update_lock_);
+  const auto image = captured_images.find(image_type);
+  if (image == captured_images.end()) return ray;
 
-  if (it != captured_images.end()) {
-    auto position_data = it->second.GetPositionData();
+  const Eigen::Vector3d direction =
+      GetLens(static_cast<int>(image_type))
+          .GetDirection(image_position.cast<double>());
+  if (!direction.allFinite()) return ray;  // no light gets there
 
-    pose_ret.position =
-        Vector3(position_data[0], position_data[1], position_data[2]);
-
-    // Note that we can't use the Quaternion(float *) constructor which expects
-    // (x, y, z, w) order
-    pose_ret.orientation =
-        Quaternion(position_data[3], position_data[4], position_data[5],
-                   position_data[6]) *
-        TransformUtils::ToQuaternion(0.0, MathUtils::deg2Rad(degrees_vertical),
-                                     MathUtils::deg2Rad(degrees_horizontal));
-  }
-
-  return (pose_ret);
+  // x y z of the camera, then w x y z of its orientation
+  const auto pose = image->second.GetPositionData();
+  ray.position = Vector3(pose[0], pose[1], pose[2]);
+  const double yaw = std::atan2(direction.x(), direction.z());
+  const double pitch = -std::asin(direction.y());  // up, but y points down
+  ray.orientation = Quaternion(pose[3], pose[4], pose[5], pose[6]) *
+                    TransformUtils::ToQuaternion(0.0, pitch, yaw);
+  return ray;
 }
 
 bool Camera::Impl::HasGimbal() const {
@@ -979,6 +999,13 @@ const bool Camera::Impl::ResetCameraPose(bool wait_for_pose_update) {
 }
 
 void Camera::Impl::OnBeginUpdate() {
+  if (camera_settings.lens_calibration && !offers_lens_) {
+    logger_.LogWarning(name_,
+                       "[%s] This program can't draw what a camera with a lens "
+                       "calibration sees. The images have no distortion.",
+                       id_.c_str());
+  }
+
   // Unregister image and info topics
   for (int iimage = 0; iimage < image_entries_.size(); ++iimage) {
     auto& image_entry = image_entries_[iimage];
@@ -1024,25 +1051,17 @@ void Camera::Impl::PublishInfo(int image_type) {
   // Only publish info on image types that are capture-enabled
   if (!capture_setting.capture_enabled) return;
 
-  const double focal_length =
-      0.5 * capture_setting.width /
-      tan(TransformUtils::ToRadians(capture_setting.fov_degrees) / 2);
-  const double center_x = 0.5 * capture_setting.width;
-  const double center_y = 0.5 * capture_setting.height;
-
-  // The images have no distortion
-  const std::array<double, 5> distortion_params = {{0, 0, 0, 0, 0}};
-  const std::array<double, 9> intrinsic_camera_matrix = {
-      {focal_length, 0, center_x, 0, focal_length, center_y, 0, 0, 1}};
+  const auto lens = GetLens(image_type);
+  const auto& matrix = lens.GetCameraMatrix();
   const std::array<double, 9> rectification_matrix = {
       {1, 0, 0, 0, 1, 0, 0, 0, 1}};
   const std::array<double, 12> projection_matrix = {
-      {focal_length, 0, center_x, 0, 0, focal_length, center_y, 0, 0, 0, 1, 0}};
+      {matrix[0], 0, matrix[2], 0, 0, matrix[4], matrix[5], 0, 0, 0, 1, 0}};
 
   topic_manager_.PublishTopic(
       image_entries_[image_type].info_topic,
       CameraInfoMessage(capture_setting.width, capture_setting.height,
-                        "plumb_bob", distortion_params, intrinsic_camera_matrix,
+                        lens.GetDistortionModel(), lens.GetDistortion(), matrix,
                         rectification_matrix, projection_matrix));
 }
 
@@ -1306,6 +1325,7 @@ void Camera::Loader::Load(const json& json) {
   InitializeCaptureSettings();
   LoadCaptureInterval(json);
   LoadCaptureSettings(json);
+  LoadLensCalibration(json);
 
   InitializeNoiseSettings();
   LoadNoiseSettings(json);
@@ -1459,9 +1479,42 @@ void Camera::Loader::LoadCaptureSetting(const json& json) {
   setting.chromatic_aberration_intensity = JsonUtils::GetNumber(
       json, Constant::Config::chromatic_aberration_intensity,
       setting.chromatic_aberration_intensity);
+  setting.vignetting = JsonUtils::GetNumber(json, Constant::Config::vignetting,
+                                            setting.vignetting);
+  if (!(setting.vignetting >= 0.0f && setting.vignetting < 1.0f))
+    throw Error("'vignetting' has to be at least 0 and less than 1.");
   // TODO: add other settings
 
   impl.camera_settings.capture_settings.at(id) = setting;
+}
+
+void Camera::Loader::LoadLensCalibration(const json& json) {
+  const auto lens_json =
+      JsonUtils::GetJsonObject(json, Constant::Config::lens_calibration);
+  if (JsonUtils::IsEmpty(lens_json)) return;
+
+  LensCalibration lens;
+  lens.image_width =
+      JsonUtils::GetInteger(lens_json, Constant::Config::image_width, 0);
+  lens.image_height =
+      JsonUtils::GetInteger(lens_json, Constant::Config::image_height, 0);
+  const auto matrix =
+      JsonUtils::GetNumbers(lens_json, Constant::Config::camera_matrix);
+  if (matrix.size() == lens.camera_matrix.size())
+    std::copy(matrix.begin(), matrix.end(), lens.camera_matrix.begin());
+  lens.distortion_model = JsonUtils::GetString(
+      lens_json, Constant::Config::distortion_model, lens.distortion_model);
+  lens.distortion_coefficients = JsonUtils::GetNumbers(
+      lens_json, Constant::Config::distortion_coefficients);
+  lens.lens_fov_deg = JsonUtils::GetNumber<double>(
+      lens_json, Constant::Config::lens_fov_degrees, lens.lens_fov_deg);
+
+  // What can't be right is an error now, not only when the first image is drawn
+  for (const auto& setting : impl.camera_settings.capture_settings) {
+    if (setting.capture_enabled || setting.streaming_enabled)
+      CameraLens(setting.width, setting.height, lens);
+  }
+  impl.camera_settings.lens_calibration = std::move(lens);
 }
 
 void Camera::Loader::InitializeNoiseSettings() {

@@ -5,7 +5,7 @@
 // Tests for Camera sensors
 
 #include <chrono>
-#include <future>
+#include <condition_variable>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -45,11 +45,11 @@ class Robot {  // : public ::testing::Test {
                       ServiceManager(logger));
   }
 
-  static Camera MakeCamera(const std::string& id, bool is_enabled,
-                           const std::string& parent_link,
-                           const TopicManager& topic_manager,
-                           const ServiceManager& service_manager) {
-    Logger logger([](const std::string&, LogLevel, const std::string&) {});
+  static Camera MakeCamera(
+      const std::string& id, bool is_enabled, const std::string& parent_link,
+      const TopicManager& topic_manager, const ServiceManager& service_manager,
+      const Logger& logger = Logger([](const std::string&, LogLevel,
+                                       const std::string&) {})) {
     return Camera(id, is_enabled, parent_link, logger, topic_manager,
                   "/camera_test_topic", service_manager, StateManager(logger));
   }
@@ -285,33 +285,60 @@ TEST(Camera, OnnxBuildAvailability) {
   EXPECT_NO_THROW(projectairsim::Robot::LoadCamera(camera, camera_json));
 }
 
+namespace {
+// Reads what a camera tells about its images
+class InfoReader {
+ public:
+  explicit InfoReader(projectairsim::TopicManager& topic_manager) {
+    topic_manager.SetCallbackTopicPublished(
+        [this](const std::string& path, const projectairsim::MessageType&,
+               const std::string& body) {
+          projectairsim::CameraInfoMessage info;
+          info.Deserialize(body);
+          std::lock_guard<std::mutex> lock(mutex_);
+          infos_[path.substr(path.rfind('/') + 1)].push_back(info);
+          has_new_.notify_all();
+        });
+    topic_manager.SetTopicPublishedCallbackEnabled(true);
+  }
+
+  // The one with this number on this topic
+  projectairsim::CameraInfoMessage Get(const std::string& topic, size_t i) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    auto& infos = infos_[topic];
+    if (has_new_.wait_for(lock, std::chrono::seconds(5),
+                          [&] { return infos.size() > i; }))
+      return infos[i];
+    ADD_FAILURE() << "No " << topic << " " << i;
+    return projectairsim::CameraInfoMessage();
+  }
+
+  size_t Count(const std::string& topic) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return infos_[topic].size();
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable has_new_;
+  std::map<std::string, std::vector<projectairsim::CameraInfoMessage>> infos_;
+};
+
+template <typename TNumbers>
+void ExpectNear(const TNumbers& actual, const std::vector<double>& wanted) {
+  ASSERT_EQ(actual.size(), wanted.size());
+  for (size_t i = 0; i < wanted.size(); ++i)
+    EXPECT_NEAR(actual[i], wanted[i], 1e-3) << "element " << i;
+}
+}  // namespace
+
 TEST(Camera, DescribesItsImagesAlsoAfterAChangeOfTheViewAngle) {
   // Arrange: a camera with one type of image, and somebody who reads what it
   // publishes.
   projectairsim::Logger logger([](const std::string&, projectairsim::LogLevel,
                                   const std::string&) {});
   projectairsim::TopicManager topic_manager(logger);
-  std::promise<projectairsim::CameraInfoMessage> promises[2];
-  int count = 0;
-  topic_manager.SetCallbackTopicPublished(
-      [&](const std::string& path, const projectairsim::MessageType&,
-          const std::string& body) {
-        projectairsim::CameraInfoMessage info;
-        info.Deserialize(body);
-        EXPECT_NE(path.find("/scene_camera_info"), std::string::npos) << path;
-        if (count < 2) promises[count].set_value(info);
-        ++count;
-      });
-  topic_manager.SetTopicPublishedCallbackEnabled(true);
-  auto next = [&](int i) {
-    auto future = promises[i].get_future();
-    if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
-      ADD_FAILURE() << "No camera info " << i;
-      return projectairsim::CameraInfoMessage();
-    }
-    return future.get();
-  };
-
+  InfoReader reader(topic_manager);
   CameraServer server(logger);
   auto camera_json = projectairsim::Robot::GetBasicCameraConfig();
   camera_json["capture-settings"] = R"([
@@ -324,34 +351,53 @@ TEST(Camera, DescribesItsImagesAlsoAfterAChangeOfTheViewAngle) {
 
   // Act and assert: it describes its images at the start,
   projectairsim::Robot::BeginUpdate(camera);
-  auto info = next(0);
+  auto info = reader.Get("scene_camera_info", 0);
   EXPECT_EQ(info.GetWidth(), 401u);
   EXPECT_EQ(info.GetHeight(), 225u);
   EXPECT_EQ(info.GetDistortionModel(), "plumb_bob");
-  EXPECT_EQ(info.GetDistortionParams(), (std::array<double, 5>{}));
-  auto expect_near = [](const auto& actual, const std::vector<double>& wanted) {
-    ASSERT_EQ(actual.size(), wanted.size());
-    for (size_t i = 0; i < wanted.size(); ++i)
-      EXPECT_NEAR(actual[i], wanted[i], 1e-3) << "element " << i;
-  };
-  // 200.5 pixels to each side in 45 degrees
-  expect_near(info.GetIntrinsicCameraMatrix(),
-              {200.5, 0, 200.5, 0, 200.5, 112.5, 0, 0, 1});
-  expect_near(info.GetRectificationMatrix(), {1, 0, 0, 0, 1, 0, 0, 0, 1});
-  expect_near(info.GetProjectionMatrix(),
-              {200.5, 0, 200.5, 0, 0, 200.5, 112.5, 0, 0, 0, 1, 0});
+  EXPECT_EQ(info.GetDistortionParams(), std::vector<double>(5, 0.0));
+  // 200.5 pixels to each side in 45 degrees. The middle of the image is the
+  // middle of the pixel with the number 200, 112.
+  ExpectNear(info.GetIntrinsicCameraMatrix(),
+             {200.5, 0, 200, 0, 200.5, 112, 0, 0, 1});
+  ExpectNear(info.GetRectificationMatrix(), {1, 0, 0, 0, 1, 0, 0, 0, 1});
+  ExpectNear(info.GetProjectionMatrix(),
+             {200.5, 0, 200, 0, 0, 200.5, 112, 0, 0, 0, 1, 0});
 
   // and again when a client zooms in.
   server.Connect();
   server.Send("SetFieldOfView", {{"image_type_id", 0}, {"field_of_view", 60}});
-  info = next(1);
+  EXPECT_EQ(server.Receive(), true);
+  info = reader.Get("scene_camera_info", 1);
   // 200.5 / tan(30 degrees)
   EXPECT_NEAR(info.GetIntrinsicCameraMatrix()[0], 347.276, 1e-3);
   EXPECT_NEAR(info.GetProjectionMatrix()[5], 347.276, 1e-3);
 
   projectairsim::Robot::EndUpdate(camera);
-  EXPECT_EQ(count, 2);
+  EXPECT_EQ(reader.Count("scene_camera_info"), 2u);
+  EXPECT_EQ(reader.Count("depth_planar_camera_info"), 0u);
 }
+
+namespace {
+json MakeCameraWithLens() {
+  auto camera_json = projectairsim::Robot::GetBasicCameraConfig();
+  camera_json["capture-settings"] = R"([
+      { "image-type": 0, "width": 752, "height": 480, "fov-degrees": 90,
+        "capture-enabled": true },
+      { "image-type": 1, "width": 376, "height": 240, "fov-degrees": 90,
+        "capture-enabled": true },
+      { "image-type": 2, "width": 100, "height": 100, "fov-degrees": 90,
+        "capture-enabled": false } ])"_json;
+  // Camera 0 of the drone that recorded the EuRoC data set
+  camera_json["lens-calibration"] = R"({
+      "image-width": 752, "image-height": 480,
+      "camera-matrix": [458.654, 0, 367.215, 0, 457.296, 248.375, 0, 0, 1],
+      "distortion-model": "plumb_bob",
+      "distortion-coefficients":
+          [-0.28340811, 0.07395907, 0.00019359, 1.76187114e-05] })"_json;
+  return camera_json;
+}
+}  // namespace
 
 TEST(Camera, TakesItsTopicsAlongWhenItStops) {
   // Arrange: a camera that sends two types of images.
@@ -383,6 +429,78 @@ TEST(Camera, TakesItsTopicsAlongWhenItStops) {
   EXPECT_EQ(count_topics(), 0);
 }
 
+TEST(Camera, DescribesTheLensOfARealCamera) {
+  int warnings = 0;
+  projectairsim::Logger logger([&](const std::string&,
+                                   projectairsim::LogLevel level,
+                                   const std::string& text) {
+    if (level == projectairsim::LogLevel::kWarning &&
+        text.find("lens calibration") != std::string::npos)
+      ++warnings;
+  });
+  logger.SetLogLevel(projectairsim::LogLevel::kWarning);
+  for (const bool is_drawn : {true, false}) {
+    projectairsim::TopicManager topic_manager(logger);
+    InfoReader reader(topic_manager);
+    CameraServer server(logger);
+    auto camera = projectairsim::Robot::MakeCamera(
+        "Eye", true, "ParentLink", topic_manager, server.GetServices(), logger);
+    const auto camera_json = MakeCameraWithLens();
+    projectairsim::Robot::LoadCamera(camera, camera_json);
+    if (is_drawn) camera.OfferLens();
+    projectairsim::Robot::BeginUpdate(camera);
+    const auto scene = reader.Get("scene_camera_info", 0);
+    const auto depth = reader.Get("depth_planar_camera_info", 0);
+    EXPECT_EQ(scene.GetDistortionModel(), "plumb_bob");
+    EXPECT_EQ(depth.GetWidth(), 376u);
+    server.Connect();
+    server.Send("SetFieldOfView",
+                {{"image_type_id", 0}, {"field_of_view", 60}});
+    if (is_drawn) {
+      EXPECT_EQ(warnings, 0);
+      ExpectNear(scene.GetIntrinsicCameraMatrix(),
+                 {458.654, 0, 367.215, 0, 457.296, 248.375, 0, 0, 1});
+      ExpectNear(scene.GetProjectionMatrix(),
+                 {458.654, 0, 367.215, 0, 0, 457.296, 248.375, 0, 0, 0, 1, 0});
+      // An image with half as many pixels in a row, but the same lens
+      ExpectNear(depth.GetIntrinsicCameraMatrix(),
+                 {229.327, 0, 183.3575, 0, 228.648, 123.9375, 0, 0, 1});
+      for (const auto& info : {scene, depth}) {
+        EXPECT_EQ(info.GetDistortionParams(),
+                  (std::vector<double>{-0.28340811, 0.07395907, 0.00019359,
+                                       1.76187114e-05, 0}));
+      }
+      EXPECT_EQ(server.Receive(), false);  // the lens can't zoom
+      EXPECT_EQ(reader.Count("scene_camera_info"), 1u);
+    } else {  // the images of this program have no distortion
+      EXPECT_EQ(warnings, 1);
+      ExpectNear(scene.GetIntrinsicCameraMatrix(),
+                 {376, 0, 375.5, 0, 376, 239.5, 0, 0, 1});
+      EXPECT_EQ(scene.GetDistortionParams(), std::vector<double>(5, 0.0));
+      EXPECT_EQ(server.Receive(), true);
+    }
+    projectairsim::Robot::EndUpdate(camera);
+  }
+}
+
+TEST(Camera, RefusesALensThatCantBeRight) {
+  const auto load = [](const std::string& key, const json& value) {
+    auto camera_json = MakeCameraWithLens();
+    camera_json["lens-calibration"][key] = value;
+    auto camera = projectairsim::Robot::MakeCamera("Eye", true, "ParentLink");
+    projectairsim::Robot::LoadCamera(camera, camera_json);
+    return camera.GetCameraSettings().lens_calibration->lens_fov_deg;
+  };
+  EXPECT_EQ(load("lens-fov-degrees", 170), 170.0);
+  EXPECT_THROW(load("image-width", 640), projectairsim::Error);
+  EXPECT_THROW(load("camera-matrix", {458, 0, 367}), projectairsim::Error);
+  EXPECT_THROW(load("camera-matrix", "458 0 367"), projectairsim::Error);
+  EXPECT_THROW(load("distortion-model", "thin_prism"), projectairsim::Error);
+  EXPECT_THROW(load("distortion-coefficients", {1, 2}), projectairsim::Error);
+  EXPECT_THROW(load("distortion-coefficients", {0, 0, "a", 0}),
+               projectairsim::Error);
+}
+
 namespace {
 // Shows how often somebody drew before it
 projectairsim::ImageMessage DrawImage(TimeNano time, uint8_t shade) {
@@ -405,6 +523,73 @@ bool WaitForRequest(const projectairsim::Camera& camera, int64_t count) {
   return camera.GetImageRequestCount() == count;
 }
 }  // namespace
+
+TEST(Camera, KnowsWhatAPixelLooksAt) {
+  projectairsim::Logger logger(
+      [](const std::string&, projectairsim::LogLevel, const std::string&) {});
+  const auto load = [&](json camera_json, bool is_real) {
+    auto camera = projectairsim::Robot::MakeCamera("Eye", true, "ParentLink");
+    projectairsim::Robot::LoadCamera(camera, camera_json);
+    if (is_real) camera.OfferLens();
+    return camera;
+  };
+  using projectairsim::ImageType;
+  using projectairsim::Vector2;
+  using projectairsim::Vector3;
+  // The camera is at 1, 2, -3 and looks to the east
+  const auto publish = [](projectairsim::Camera& camera) {
+    std::map<ImageType, projectairsim::ImageMessage> images;
+    const float half = std::sqrt(0.5f);
+    images.emplace(ImageType::kScene,
+                   projectairsim::ImageMessage(
+                       5, 1, 1, "BGR", false, 1, std::vector<uint8_t>(3), 1.0f,
+                       2.0f, -3.0f, half, 0.0f, 0.0f, half));
+    camera.AddRequestToCaptureQueue(5);
+    camera.PublishImages(std::move(images), 0);
+  };
+  const auto expect_ray = [](projectairsim::Camera& camera, const Vector2& at,
+                             const Vector3& wanted) {
+    const auto ray = camera.GetRay(ImageType::kScene, at);
+    EXPECT_EQ(ray.position, Vector3(1, 2, -3));
+    const Vector3 direction = ray.orientation * Vector3::UnitX();
+    EXPECT_LT((direction - wanted.normalized()).norm(), 1e-5f)
+        << at.transpose() << " looks to " << direction.transpose();
+    // No roll: its right side is level
+    EXPECT_NEAR((ray.orientation * Vector3::UnitY()).z(), 0.0f, 1e-6f);
+  };
+
+  // A picture that is 4 wide and 3 high. With 90 degrees from left to right it
+  // sees 4 m of a wall in 2 m distance.
+  auto camera_json = projectairsim::Robot::GetBasicCameraConfig();
+  camera_json["capture-settings"] = R"([
+      { "image-type": 0, "width": 640, "height": 480, "fov-degrees": 90,
+        "capture-enabled": true } ])"_json;
+  auto camera = load(camera_json, true);
+  EXPECT_TRUE(std::isnan(
+      camera.GetRay(ImageType::kScene, Vector2(319.5f, 239.5f)).position.x()));
+  publish(camera);
+  expect_ray(camera, {319.5f, 239.5f}, {0, 1, 0});
+  expect_ray(camera, {-0.5f, 239.5f}, {2, 2, 0});  // left is north
+  expect_ray(camera, {639.5f, 239.5f}, {-2, 2, 0});
+  expect_ray(camera, {319.5f, -0.5f}, {0, 2, -1.5});  // up
+  expect_ray(camera, {-0.5f, 479.5f}, {2, 2, 1.5});
+
+  // With a real lens it is what its calibration says
+  auto real_camera = load(MakeCameraWithLens(), true);
+  publish(real_camera);
+  expect_ray(real_camera, {367.215f, 248.375f}, {0, 1, 0});
+  expect_ray(real_camera, {499.905569f, 160.188745f}, {-0.3f, 1, -0.2f});
+
+  // No light gets to the corners of this one
+  camera_json = MakeCameraWithLens();
+  camera_json["lens-calibration"]["lens-fov-degrees"] = 60;
+  auto round_camera = load(camera_json, true);
+  publish(round_camera);
+  expect_ray(round_camera, {367.215f, 248.375f}, {0, 1, 0});
+  const auto nothing = round_camera.GetRay(ImageType::kScene, Vector2(0, 0));
+  EXPECT_TRUE(std::isnan(nothing.position.x()));
+  EXPECT_TRUE(nothing.orientation.coeffs().allFinite());
+}
 
 // A client may have moved something since the last images, though the time of
 // the simulation is still the same

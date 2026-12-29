@@ -210,6 +210,7 @@
           //Camera Params
           "capture-interval": { "type": "number" },
           "capture-settings": { "$ref": "#/definitions/capture-settings" },
+          "lens-calibration": { "$ref": "#/definitions/lens-calibration" },
           "noise-settings": { "$ref": "#/definitions/noise-settings" },
           "gimbal": { "$ref": "#/definitions/gimbal" },
           "origin": { "$ref": "#/definitions/origin" },
@@ -934,9 +935,36 @@
           "pixels-as-float": { "type": "boolean" },
           "compress": { "type": "boolean" },
           "target-gamma": { "type": "number" },
+          "chromatic-aberration-intensity": { "type": "number", "minimum": 0 },
+          "vignetting": { "type": "number", "minimum": 0, "maximum": 1, "exclusiveMaximum": true },
           "lumen-gi-enabled": { "type": "boolean" },
           "lumen-reflections-enabled": { "type": "boolean" }
         }
+      }
+    },
+    "lens-calibration": {
+      "type": "object",
+      "required": [ "image-width", "image-height", "camera-matrix", "distortion-model", "distortion-coefficients" ],
+      "additionalProperties": false,
+      "properties": {
+        "image-width": { "type": "integer", "minimum": 1 },
+        "image-height": { "type": "integer", "minimum": 1 },
+        "camera-matrix": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 9,
+          "maxItems": 9
+        },
+        "distortion-model": {
+          "type": "string",
+          "enum": [ "plumb_bob", "rational_polynomial", "equidistant" ]
+        },
+        "distortion-coefficients": {
+          "type": "array",
+          "items": { "type": "number" },
+          "maxItems": 8
+        },
+        "lens-fov-degrees": { "type": "number", "minimum": 0, "maximum": 360 }
       }
     },
     "noise-settings": {

@@ -449,6 +449,16 @@ TEST(JsonUtils, IsEmptyArray) {
   EXPECT_TRUE(projectairsim::JsonUtils::IsEmptyArray("[ ]"_json));
 }
 
+TEST(JsonUtils, ReadsAListOfNumbers) {
+  const auto data = R"({"a": [1, 2.5, -3e-2], "b": [1, "2"], "c": 5})"_json;
+  using projectairsim::JsonUtils;
+  EXPECT_EQ(JsonUtils::GetNumbers(data, "a"),
+            (std::vector<double>{1, 2.5, -0.03}));
+  EXPECT_TRUE(JsonUtils::GetNumbers(data, "nothing").empty());
+  EXPECT_THROW(JsonUtils::GetNumbers(data, "b"), projectairsim::Error);
+  EXPECT_THROW(JsonUtils::GetNumbers(data, "c"), projectairsim::Error);
+}
+
 TEST(JsonUtils, ReadsAGpsMessage) {
   // General description:
   // Verifies nothing gets lost if a GPS message is sent as JSON.

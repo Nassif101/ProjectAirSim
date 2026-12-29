@@ -87,6 +87,10 @@ class Scene {
   // offer them itself too. To be called before the scene starts.
   void OfferSegmentationIds();
 
+  // To be called before the scene starts by programs that can draw what a
+  // camera with a lens calibration sees
+  void OfferLenses();
+
   // A program that shows the scene adds the names of its own objects
   std::shared_ptr<SegmentationIds> GetSegmentationIds() const;
 

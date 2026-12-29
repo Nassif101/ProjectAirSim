@@ -213,6 +213,30 @@ extern "C" EXPORT void CameraMarkSettingsUpdateAsCompleted(int actor_index,
 extern "C" EXPORT float CameraGetFieldOfView(int actor_index, int sensor_index,
                                              int image_type);
 
+// From 0. It is NaN if nobody has set it.
+extern "C" EXPORT float CameraGetChromaticAberration(int actor_index,
+                                                     int sensor_index,
+                                                     int image_type);
+
+// Tells how the light gets to the pixels of the images of this type.
+//
+// `matrix` gets the focal length to the right and up, and the place where the
+// axis of the lens meets the image. All of it is in pixels, and the place is
+// seen from the lower left corner of the image.
+//
+// `directions` gets four numbers for each pixel, first those of the lowest row:
+// where it looks, with x to the right, y up and z ahead, and 1. No light gets
+// to pixels with only zeros. There are also `border` pixels more on each side.
+//
+// `views` gets up to 6 flat views in which all of these directions can be
+// looked up. `margin` is how much more they show on each side of a plane 1 m
+// ahead of them. Returns their number, or -1 if there are no such images.
+extern "C" EXPORT int CameraGetLens(int actor_index, int sensor_index,
+                                    int image_type, int width, int height,
+                                    int border, float margin, float* matrix,
+                                    float* directions,
+                                    UnityInterop::InteropFlatView* views);
+
 extern "C" EXPORT bool CameraIsPoseUpdatePending(int actor_index, int sensor_index);
 
 extern "C" EXPORT const char* CameraGetLookAtObject(int actor_index, int sensor_index);
