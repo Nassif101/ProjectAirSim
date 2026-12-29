@@ -67,7 +67,7 @@ class SensorImpl : public ComponentWithTopicsAndServiceMethods {
   bool SetFault(const std::string& fault, double seconds,
                 const std::vector<float>& drift) {
     std::lock_guard<std::mutex> lock(update_lock_);
-    fault_.Set(fault, seconds, drift, GetDriftValueCount());
+    fault_.Set(fault, seconds, drift, GetDriftValueCount(), HasTube());
     return true;
   }
 
@@ -269,6 +269,9 @@ class SensorImpl : public ComponentWithTopicsAndServiceMethods {
   // How many of the values that it measures can drift
   virtual size_t GetDriftValueCount() const { return 0; }
 
+  // Whether it has a tube that can be blocked
+  virtual bool HasTube() const { return false; }
+
   // To be called in every step before it tells something. For this and all that
   // follows, `update_lock_` has to be locked.
   void UpdateFault(TimeNano now) {
@@ -284,6 +287,10 @@ class SensorImpl : public ComponentWithTopicsAndServiceMethods {
   // Whether it tells the last reading again instead of one of this time
   bool IsFrozen(TimeNano time) const {
     return fault_.GetType(time) == SensorFault::Type::kFreeze;
+  }
+
+  bool IsBlocked(TimeNano time) const {
+    return fault_.GetType(time) == SensorFault::Type::kBlock;
   }
 
   // How much a value in a reading of this time is off

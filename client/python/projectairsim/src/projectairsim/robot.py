@@ -726,7 +726,8 @@ class Robot(object):
             sensor_name (str): the id of the sensor
             fault (str): "stop" (the sensor tells nothing anymore), "freeze" (it
                 tells its last reading again and again), "drift" (its readings run
-                away from the truth) or "none"
+                away from the truth), "block" (the tube of an airspeed sensor is
+                blocked) or "none"
             seconds (float): how long the fault lasts in simulated time, 0 for
                 until the next call
             drift (List[float]): only for "drift": how much is added to each value

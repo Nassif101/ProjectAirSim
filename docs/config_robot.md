@@ -757,7 +757,7 @@ Sensors can be attached to parent links to measure data about the environment fr
 
 For each sensor type's specific settings, see the sensor pages:
 
-- Airspeed Settings
+- **[Airspeed Settings](sensors/airspeed.md)**
 - Barometer Settings
 - **[Camera Settings](sensors/camera_capture_settings.md)**
 - **[Distance Sensor Settings](sensors/distance_sensor.md)**

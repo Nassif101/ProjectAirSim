@@ -28,6 +28,7 @@ The names are those of the sensors and actuators in the [settings of the robot](
 | `stop` | It tells nothing anymore, as if its cable had come off. |
 | `freeze` | It tells its last reading again and again. The time stamps are new, so it looks like a sensor that works. |
 | `drift` | Its readings run away from the truth, further and further. |
+| `block` | Only for airspeed sensors: the [tube is blocked](sensors/airspeed.md#a-blocked-tube). |
 | `none` | It works again. |
 
 - A fault starts with the next step of the simulation and lasts for `seconds` of simulated time. If they are 0, it lasts until the next call. That is the default in Python.

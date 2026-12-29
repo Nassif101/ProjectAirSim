@@ -287,6 +287,7 @@ class Constant {
     static constexpr const char* pressure_factor_sigma =
         "pressure-factor-sigma";
     static constexpr const char* pressure_factor_tau = "pressure-factor-tau";
+    static constexpr const char* pressure_offset = "pressure-offset";
     static constexpr const char* uncorrelated_noise_sigma =
         "uncorrelated-noise-sigma";
     static constexpr const char* update_latency = "update-latency";

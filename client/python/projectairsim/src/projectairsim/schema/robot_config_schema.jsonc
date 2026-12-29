@@ -415,7 +415,7 @@
           //Magnetometer Params
           "scale-factor": {
             "type": "number",
-            "description": "Value to scale magnetic field body by. For optical flow sensors: what the flow is multiplied by"
+            "description": "Value to scale magnetic field body by. For optical flow sensors: what the flow is multiplied by. For airspeed sensors: what the airspeed is multiplied by"
           },
           "noise-sigma": {
             "type": "string",
@@ -427,6 +427,10 @@
           },
           //Airspeed Params
           "forward-xyz": { "type": "string" },
+          "pressure-offset": {
+            "type": "number",
+            "description": "What is added to the pressure of an airspeed sensor, in Pa"
+          },
           //Battery Params
           "battery-mode": {
             "type": "string",

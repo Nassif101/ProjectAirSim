@@ -84,12 +84,17 @@ class AirspeedSensor::Impl : public SensorImpl {
  private:
   size_t GetDriftValueCount() const override { return 1; }
 
+  bool HasTube() const override { return true; }
+
+  // The pressure in the tube is so much higher than that of the air around it
+  float MeasurePressure() const;
+
   AirspeedSensorParams airspeedsensor_settings_;  // Sensor parameters
   Topic airspeed_topic_;                          // Sensor data stream topic
   GroundTruth ground_truth_;        // Internal vehicle and environment state
   AirspeedSensor::Loader loader_;   // Sensor parameter loader
   AirspeedSensorData output_;       // The last reading that it told
-  Vector3 position_last_;           // Vehicle's position from the last update
+  double pressure_in_tube_ = 0;     // Before it was blocked (Pascals)
   GaussianMarkov pressure_factor_;  // Pressure drift simulation
   std::vector<std::reference_wrapper<Topic>> topics_;  // All topics we publish
   SensorNoise noise_;  // Random numbers for the drift and the pressure noise
@@ -155,7 +160,6 @@ AirspeedSensor::Impl::Impl(const std::string& id, bool is_enabled,
       loader_(*this),
       ground_truth_(),
       output_(),
-      position_last_(0, 0, 0),
       pressure_factor_(),
       topics_() {
   SetTopicPath();
@@ -188,7 +192,6 @@ void AirspeedSensor::Impl::Initialize(const Kinematics& kinematics,
                                       const Environment& environment) {
   this->ground_truth_.environment = &environment;
   this->ground_truth_.kinematics = &kinematics;
-  this->position_last_ = this->ground_truth_.kinematics->pose.position;
 
   this->pressure_factor_.Initialize(
       airspeedsensor_settings_.pressure_factor_tau,
@@ -226,27 +229,16 @@ void AirspeedSensor::Impl::RegisterServiceMethod() {
                                   get_AirspeedSensor_data_handler);
 }
 
-void AirspeedSensor::Impl::Update(const TimeNano sim_time,
-                                  const TimeNano sim_dt_nanos) {
-  std::lock_guard<std::mutex> lock(update_lock_);
-  UpdateFault(sim_time);
-
-  //! Calculate time since last update.
-  //! Using sim_dt_nanos supplied by the Scene as it is the fastest ticking
-  //! components allowing downscaling for custom frequencies if needed
-  TimeSec dtSec = sim_dt_nanos / 1.0e9;
-
-  auto position = ground_truth_.kinematics->pose.position;
+float AirspeedSensor::Impl::MeasurePressure() const {
   float speed_in_air_true;
   float speed_ratio;
   Vector3f velocity_in_air_true;
 
-  // TODO Use ground_truth_.kinematics->twist.linear_velocity instead
-  // of (position - position_last_) / dtSec?
+  // Not from the places in the last two steps: far from the start they are
+  // rounded too much for that
   velocity_in_air_true =
-      (position - position_last_) / dtSec -
+      ground_truth_.kinematics->twist.linear -
       ground_truth_.environment->GetWindVelocity();  // Get true air velocity
-  position_last_ = position;  // Save position for next update
 
   // Rotate forward dir in sensor frame to world frame using body orientation
   // TODO This should use transform tree from sensor orientation to world frame
@@ -272,14 +264,40 @@ void AirspeedSensor::Impl::Update(const TimeNano sim_time,
 
   // Calculate differential pressure (in Pascal units) from true air speed
   // See: https://en.wikipedia.org/wiki/True_airspeed
+  return ground_truth_.environment->env_info.air_pressure *
+         (pow((EarthUtils::kSeaLevelTemperature / 5.0f /
+               ground_truth_.environment->env_info.temperature) *
+                      speed_ratio * speed_ratio +
+                  1,
+              7.0f / 2.0f) -
+          1);
+}
+
+void AirspeedSensor::Impl::Update(const TimeNano sim_time,
+                                  const TimeNano sim_dt_nanos) {
+  std::lock_guard<std::mutex> lock(update_lock_);
+  UpdateFault(sim_time);
+
+  //! Calculate time since last update.
+  //! Using sim_dt_nanos supplied by the Scene as it is the fastest ticking
+  //! components allowing downscaling for custom frequencies if needed
+  TimeSec dtSec = sim_dt_nanos / 1.0e9;
+
   AirspeedSensorData reading;
-  reading.pressure = ground_truth_.environment->env_info.air_pressure *
-                     (pow((EarthUtils::kSeaLevelTemperature / 5.0f /
-                           ground_truth_.environment->env_info.temperature) *
-                                  speed_ratio * speed_ratio +
-                              1,
-                          7.0f / 2.0f) -
-                      1);
+  reading.pressure = MeasurePressure();
+
+  // No air gets in or out of a blocked tube, so its pressure stays. That of the
+  // air around it still changes with the height.
+  const double pressure_around =
+      ground_truth_.environment->env_info.air_pressure;
+  if (IsBlocked(sim_time) && pressure_in_tube_ > 0)
+    reading.pressure = static_cast<float>(pressure_in_tube_ - pressure_around);
+  else
+    pressure_in_tube_ = pressure_around + reading.pressure;
+
+  const float scale = airspeedsensor_settings_.scale_factor;
+  reading.pressure = scale * scale * reading.pressure +
+                     airspeedsensor_settings_.pressure_offset;
 
   //! Perturb airspeed sensor data based on the NoiseModel
   ApplyNoiseModel(reading, dtSec);
@@ -333,6 +351,14 @@ void AirspeedSensor::Loader::LoadAirspeedSensorSettings(const json& json) {
   impl_.airspeedsensor_settings_.forward_xyz =
       JsonUtils::GetVector3(json, Constant::Config::forward_xyz,
                             impl_.airspeedsensor_settings_.forward_xyz);
+
+  impl_.airspeedsensor_settings_.scale_factor =
+      JsonUtils::GetNumber<float>(json, Constant::Config::scale_factor,
+                                  impl_.airspeedsensor_settings_.scale_factor);
+
+  impl_.airspeedsensor_settings_.pressure_offset = JsonUtils::GetNumber<float>(
+      json, Constant::Config::pressure_offset,
+      impl_.airspeedsensor_settings_.pressure_offset);
 
   impl_.logger_.LogVerbose(impl_.name_, "Loaded airspeed settings");
 }

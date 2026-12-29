@@ -43,6 +43,9 @@ struct AirspeedSensorParams {
 
   Vector3 forward_xyz = {1.0f, 0.0f, 0.0f};
 
+  float scale_factor = 1.0f;     // What the airspeed is multiplied by
+  float pressure_offset = 0.0f;  // Pa, added to the pressure
+
   uint32_t noise_seed = 0;  // Other seeds give other errors
 };
 

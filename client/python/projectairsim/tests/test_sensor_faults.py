@@ -179,11 +179,44 @@ def test_readings_run_away_from_the_truth(client, tmp_path):
 
 
 @pytest.mark.runtime
+def test_a_blocked_tube_follows_the_height(client, tmp_path):
+    quiet = {"pressure-factor-sigma": 0, "uncorrelated-noise-sigma": 0}
+    airspeed = {"type": "airspeed", **quiet}
+    flight = Flight(client, tmp_path, {
+        "Right": airspeed, "Blocked": airspeed, "Barometer": {"type": "barometer", **quiet},
+        "Off": {**airspeed, "scale-factor": 0.9, "pressure-offset": -5}})
+    flight.fly(0.9, lambda: flight.drone.set_sensor_fault("Blocked", "block", 0.9), 1.5)
+
+    # Without the few steps of which a message has got lost
+    told = [{message["time_stamp"]: message[value] for message in flight.told[name]}
+            for name, value in [("Right", "diff_pressure"), ("Blocked", "diff_pressure"),
+                                ("Off", "diff_pressure"), ("Barometer", "pressure")]]
+    steps = {when: [values[when] for values in told]
+             for when in sorted(set.intersection(*map(set, told)))}
+    before = [step for when, step in steps.items() if when < 0.902e9]
+    during = [step for when, step in steps.items() if 0.902e9 < when < 1.801e9]
+    after = [step for when, step in steps.items() if when > 1.801e9]
+    assert min(len(before), len(during), len(after)) > 100
+
+    assert all(blocked == right for right, blocked, _, _ in before + after)
+    # The air in the tube stays the same, while the drone climbs and gets faster
+    right, _, _, around = before[-1]
+    in_tube = [blocked + around for _, blocked, _, around in during]
+    assert in_tube == pytest.approx([right + around] * len(in_tube), abs=0.3)
+    assert max(in_tube) - min(in_tube) < 0.05
+    right, blocked, _, _ = during[-1]
+    assert blocked > right + 5
+    assert [off for _, _, off, _ in steps.values()] == pytest.approx(
+        [0.81 * right - 5 for right, _, _, _ in steps.values()], abs=0.01)
+
+
+@pytest.mark.runtime
 @pytest.mark.parametrize("name, arguments, reason", [
     ("Gps", ("explode",), "'explode'"), ("Gps", ("stop", -1), "cannot last -1"),
     ("Gps", ("drift",), "needs 1 to 3 numbers"), ("Gps", ("stop", 0, [1]), "Only the fault"),
     ("Barometer", ("drift", 0, [1, 2]), "needs 1 to 1 numbers"),
-    ("Battery", ("drift", 0, [1]), "cannot drift")])
+    ("Battery", ("drift", 0, [1]), "cannot drift"),
+    ("Barometer", ("block",), "Only the tube of an airspeed sensor")])
 def test_faults_that_make_no_sense_are_refused(name, arguments, reason, client, tmp_path):
     flight = Flight(client, tmp_path, {name: SENSORS[name]})
     with pytest.raises(RuntimeError, match=reason):

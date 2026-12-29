@@ -75,6 +75,7 @@ sensors/radar.md
 sensors/magnetometer.md
 sensors/gps.md
 sensors/imu.md
+sensors/airspeed.md
 sensors/battery.md
 faults.md
 development/sensors/display.md

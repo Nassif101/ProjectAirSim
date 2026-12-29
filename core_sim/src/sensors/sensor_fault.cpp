@@ -18,8 +18,9 @@ SensorFault::Type GetTypeFromName(const std::string& name) {
   if (name == "stop") return SensorFault::Type::kStop;
   if (name == "freeze") return SensorFault::Type::kFreeze;
   if (name == "drift") return SensorFault::Type::kDrift;
+  if (name == "block") return SensorFault::Type::kBlock;
   throw Error("A sensor cannot have the fault '" + name +
-              "', only 'stop', 'freeze', 'drift' or 'none'.");
+              "', only 'stop', 'freeze', 'drift', 'block' or 'none'.");
 }
 
 void CheckDrift(const std::vector<float>& drift, size_t value_count) {
@@ -38,8 +39,11 @@ void CheckDrift(const std::vector<float>& drift, size_t value_count) {
 }  // namespace
 
 void SensorFault::Set(const std::string& name, double seconds,
-                      const std::vector<float>& drift, size_t value_count) {
+                      const std::vector<float>& drift, size_t value_count,
+                      bool has_tube) {
   const Type type = GetTypeFromName(name);
+  if (type == Type::kBlock && !has_tube)
+    throw Error("Only the tube of an airspeed sensor can be blocked.");
   // The clock cannot count more than 292 years
   if (!(seconds >= 0.0 && seconds < 9e9))
     throw Error("A fault cannot last " + std::to_string(seconds) + " s.");

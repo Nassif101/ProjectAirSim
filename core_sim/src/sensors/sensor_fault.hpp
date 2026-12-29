@@ -21,16 +21,18 @@ class SensorFault {
     kNone,
     kStop,    // It tells nothing any more
     kFreeze,  // It tells its last reading again and again
-    kDrift    // Its readings run away
+    kDrift,   // Its readings run away
+    kBlock    // Its tube is blocked, only for airspeed sensors
   };
 
   // The new fault starts with the next step and ends the last one. It stays for
   // so many simulated seconds, or with 0 until there is another one. `drift` is
   // what a drifting sensor adds to each of its values per second. It has
-  // `value_count` values that can drift. Throws an Error that tells what is
-  // wrong with this.
+  // `value_count` values that can drift. `has_tube` tells whether it can be
+  // blocked. Throws an Error that tells what is wrong with this.
   void Set(const std::string& type, double seconds,
-           const std::vector<float>& drift, size_t value_count);
+           const std::vector<float>& drift, size_t value_count,
+           bool has_tube = false);
 
   // To be called in every step before the sensor tells something
   void Update(TimeNano now);

@@ -185,7 +185,8 @@ class Drone {
   ASC_DECL Status UpdateActuatorFaultState(const std::string& actuator_id,
                                            bool fault_configured,
                                            bool* pf_success_out);
-  // Lets a sensor fail ("stop", "freeze" or "drift") or repairs it ("none").
+  // Lets a sensor fail ("stop", "freeze", "drift", or "block" for the tube of
+  // an airspeed sensor) or repairs it ("none").
   // The fault lasts for some seconds of simulated time, or until the next call
   // if they are 0. Only "drift" needs numbers: how much to add to each value of
   // the sensor in every second. See docs/faults.md.

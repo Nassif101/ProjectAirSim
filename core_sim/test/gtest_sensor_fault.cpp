@@ -96,8 +96,18 @@ TEST(SensorFault, RefusesWhatMakesNoSense) {
   EXPECT_THROW(fault.Set("drift", 0, {1, 2, 3, 4}, 3), projectairsim::Error);
   EXPECT_THROW(fault.Set("drift", 0, {1, infinite}, 3), projectairsim::Error);
   EXPECT_THROW(fault.Set("drift", 0, {1}, 0), projectairsim::Error);
+  EXPECT_THROW(fault.Set("block", 0, {}, 1), projectairsim::Error);
+  EXPECT_THROW(fault.Set("block", 0, {1}, 1, true), projectairsim::Error);
   // and keeps the old fault then
   EXPECT_EQ(fault.GetType(1000), Type::kFreeze);
+}
+
+TEST(SensorFault, BlocksATube) {
+  SensorFault fault;
+  fault.Set("block", 2, {}, 1, true);
+  fault.Update(1000);
+  EXPECT_EQ(fault.GetType(1000), Type::kBlock);
+  EXPECT_EQ(fault.GetType(2'000'001'000), Type::kNone);
 }
 
 namespace {
@@ -227,6 +237,22 @@ const std::vector<std::string> kTopics = {
     "radar/radar_tracks",        "Flow/optical_flow"};
 
 }  // namespace
+
+TEST(SensorFault, OnlyAirspeedSensorsHaveATube) {
+  auto scene = LoadSceneWithSensors(MakeSensors());
+  auto& robot = static_cast<projectairsim::Robot&>(scene.GetActors()[0].get());
+  int blocked = 0;
+  for (const auto& sensor : robot.GetSensors()) {
+    if (sensor.get().GetType() == projectairsim::SensorType::kAirspeed) {
+      EXPECT_NO_THROW(sensor.get().SetFault("block"));
+      ++blocked;
+    } else {
+      EXPECT_THROW(sensor.get().SetFault("block"), projectairsim::Error)
+          << sensor.get().GetId();
+    }
+  }
+  EXPECT_EQ(blocked, 1);
+}
 
 TEST(SensorFault, LetsEverySensorStop) {
   auto usual = Record([](int, const Sensors&) {});
