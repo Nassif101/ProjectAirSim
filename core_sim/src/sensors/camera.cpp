@@ -1281,13 +1281,13 @@ void Camera::Impl::OnEndUpdate() {
       topic_manager_.UnregisterTopic(image_entry.image_topic);
     }
     if (!image_entry.info_topic.IsEmpty() &&
-        topic_manager_.ContainsTopic(image_entry.image_topic.GetPath())) {
+        topic_manager_.ContainsTopic(image_entry.info_topic.GetPath())) {
       topic_manager_.UnregisterTopic(image_entry.info_topic);
     }
   }
 
 #if PROJECTAIRSIM_ENABLE_ONNX_RUNTIME
-  if (onnx_.post_process_image_entry.image_topic.IsEmpty() &&
+  if (!onnx_.post_process_image_entry.image_topic.IsEmpty() &&
       topic_manager_.ContainsTopic(
           onnx_.post_process_image_entry.image_topic.GetPath())) {
     topic_manager_.UnregisterTopic(onnx_.post_process_image_entry.image_topic);

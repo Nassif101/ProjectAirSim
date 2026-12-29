@@ -353,6 +353,36 @@ TEST(Camera, DescribesItsImagesAlsoAfterAChangeOfTheViewAngle) {
   EXPECT_EQ(count, 2);
 }
 
+TEST(Camera, TakesItsTopicsAlongWhenItStops) {
+  // Arrange: a camera that sends two types of images.
+  projectairsim::Logger logger([](const std::string&, projectairsim::LogLevel,
+                                  const std::string&) {});
+  projectairsim::TopicManager topic_manager(logger);
+  CameraServer server(logger);
+  auto camera_json = projectairsim::Robot::GetBasicCameraConfig();
+  camera_json["capture-settings"] = R"([
+      { "image-type": 0, "capture-enabled": true },
+      { "image-type": 3, "capture-enabled": true } ])"_json;
+  auto camera = projectairsim::Robot::MakeCamera(
+      "Eye", true, "ParentLink", topic_manager, server.GetServices());
+  projectairsim::Robot::LoadCamera(camera, camera_json);
+  const auto count_topics = [&] {
+    int count = 0;
+    for (const auto name : {"scene_camera", "scene_camera_info",
+                            "segmentation_camera", "segmentation_camera_info"})
+      count += topic_manager.ContainsTopic(
+          std::string("/camera_test_topic/Eye/") + name);
+    return count;
+  };
+
+  // Act and assert: a topic that stays would still call this camera when
+  // somebody subscribes to that of the camera in the next scene.
+  projectairsim::Robot::BeginUpdate(camera);
+  EXPECT_EQ(count_topics(), 4);
+  projectairsim::Robot::EndUpdate(camera);
+  EXPECT_EQ(count_topics(), 0);
+}
+
 namespace {
 // Shows how often somebody drew before it
 projectairsim::ImageMessage DrawImage(TimeNano time, uint8_t shade) {
