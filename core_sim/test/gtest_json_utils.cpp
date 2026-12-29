@@ -234,6 +234,19 @@ TEST(JsonUtils, GetObject) {
       projectairsim::Error);
 }
 
+TEST(JsonUtils, GetStrings) {
+  using projectairsim::JsonUtils;
+  using Strings = std::vector<std::string>;
+  EXPECT_EQ(JsonUtils::GetStrings(R"({"names": ["a", "b c"]})"_json, "names"),
+            Strings({"a", "b c"}));
+  EXPECT_EQ(JsonUtils::GetStrings(R"({"names": []})"_json, "names"), Strings());
+  EXPECT_EQ(JsonUtils::GetStrings("{}"_json, "names"), Strings());
+  for (const auto& wrong : {R"({"names": "a"})"_json, R"({"names": [1]})"_json,
+                            R"({"names": ["a", null]})"_json}) {
+    EXPECT_THROW(JsonUtils::GetStrings(wrong, "names"), projectairsim::Error);
+  }
+}
+
 TEST(JsonUtils, GetArray) {
   // General description:
   // Verifies get array for JsonUtils.

@@ -79,6 +79,17 @@ const json JsonUtils::GetArray(const json& data_json, const std::string& key,
   return value;
 }
 
+std::vector<std::string> JsonUtils::GetStrings(const json& data_json,
+                                               const std::string& key) {
+  std::vector<std::string> strings;
+  for (const auto& item : GetArray(data_json, key)) {
+    if (!item.is_string())
+      throw Error("'" + key + "' has to be a list of strings.");
+    strings.push_back(item.get<std::string>());
+  }
+  return strings;
+}
+
 Vector3 JsonUtils::GetVector3(const json& data_json, const std::string& key,
                               const Vector3& default_val) {
   if (HasKey(data_json, key)) {

@@ -262,7 +262,7 @@ void Gps::Impl::Initialize(const Kinematics& kinematics,
 }
 
 void Gps::Impl::LookAt(Surroundings* surroundings, const std::string& robot) {
-  sky_view_ = SkyView(robot);
+  sky_view_ = SkyView(robot, gps_settings_.hidden_objects);
   surroundings_ = surroundings;
 }
 
@@ -526,6 +526,8 @@ void Gps::Loader::LoadGpsSettings(const json& json) {
   }
   settings.noise_seed = JsonUtils::GetNumber<uint32_t>(
       json, Constant::Config::noise_seed, settings.noise_seed);
+  settings.hidden_objects =
+      JsonUtils::GetStrings(json, Constant::Config::hidden_objects);
 
   impl_.logger_.LogVerbose(impl_.name_, "Loaded GPS settings");
 }

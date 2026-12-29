@@ -101,18 +101,25 @@ std::vector<std::string> VisibleThings::GetNames() const {
 HiddenThings::HiddenThings(std::vector<std::string> names)
     : names_(std::move(names)) {}
 
+void HiddenThings::Add(const std::string& name) {
+  names_.push_back(name);
+  version_ = -1;
+}
+
+bool HiddenThings::Has(const std::string& name) const {
+  return std::any_of(
+      names_.begin(), names_.end(),
+      [&name](const std::string& pattern) { return IsLike(name, pattern); });
+}
+
 void HiddenThings::Update(const VisibleThings& things) {
   if (names_.empty()) return;
   const int version = things.GetVersion();
   if (version == version_) return;
   version_ = version;
   is_hidden_.clear();
-  for (const std::string& name : things.GetNames()) {
-    bool is_hidden = false;
-    for (const std::string& pattern : names_)
-      is_hidden = is_hidden || IsLike(name, pattern);
-    is_hidden_.push_back(is_hidden);
-  }
+  for (const std::string& name : things.GetNames())
+    is_hidden_.push_back(Has(name));
 }
 
 }  // namespace projectairsim

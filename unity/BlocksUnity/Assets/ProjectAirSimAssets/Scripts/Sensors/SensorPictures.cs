@@ -41,6 +41,7 @@ namespace UnityProjectAirSim.Sensors
         private readonly RTHandle[] _pictures = new RTHandle[(int)ImageType.Count];
         private Camera _camera;
         private RenderTexture _light;  // what falls through the lens, as linear light
+        private HiddenObjects _hidden;
 
         public CameraCaptureConfig[] Settings { get; private set; }
         public MaterialPropertyBlock Values { get; private set; }
@@ -58,9 +59,10 @@ namespace UnityProjectAirSim.Sensors
             _ => GraphicsFormat.R8G8B8A8_UNorm  // exactly the values that the client gets
         };
 
-        public void Open(CameraCaptureConfig[] settings, float verticalFov)
+        public void Open(CameraCaptureConfig[] settings, float verticalFov, HiddenObjects hidden)
         {
             Settings = settings;
+            _hidden = hidden;
             int width = settings[0].Width, height = settings[0].Height;
             foreach (var type in settings.Select(s => s.ImageType))
             {
@@ -115,8 +117,10 @@ namespace UnityProjectAirSim.Sensors
         {
             Labels.Update();
             Values.SetVector("_NoLabel", (Vector4)Labels.NoLabel);
+            _hidden.Hide();
             RenderPipeline.SubmitRenderRequest(
                 _camera, new RenderPipeline.StandardRequest { destination = _light });
+            _hidden.ShowAgain();
 
             if (!Has(ImageType.Scene)) return;
             Values.SetTexture(SourceId, _light);

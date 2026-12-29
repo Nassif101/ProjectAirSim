@@ -754,6 +754,7 @@ Sensors can be attached to parent links to measure data about the environment fr
 | `type` | `airspeed`, `barometer`, `camera`, `distance-sensor`, `gps`, `imu`, `lidar`, `magnetometer`, `optical-flow`, `radar` | Type of sensor. |
 | `enabled` | bool | Enable or disable the sensor without having to delete the config object. |
 | `parent-link` | string | Name identifier for the sensor's parent link, which the sensor will be attached to. |
+| `hidden-objects` | list of strings | [Objects that this sensor doesn't see](#objects-that-a-sensor-doesnt-see). |
 
 For each sensor type's specific settings, see the sensor pages:
 
@@ -767,6 +768,27 @@ For each sensor type's specific settings, see the sensor pages:
 - **[Magnetometer Settings](sensors/magnetometer.md)**
 - **[Optical Flow Settings](sensors/optical_flow.md)**
 - **[Radar Settings](sensors/radar.md)**
+
+### Objects that a sensor doesn't see
+
+With `hidden-objects`, a sensor looks through some objects as if they weren't there. All other sensors still see them, and robots still hit them. This way you can find out what your software does if one of its sensors misses something:
+
+``` json
+{
+  "id": "Lidar1",
+  "type": "lidar",
+  "hidden-objects": ["Window_*", "Person_1"],
+  ...
+}
+```
+
+A `*` stands for any letters, also for none. `world.list_objects(".*")` in the Python client lists the names of all objects.
+
+This works in Unity and without graphics for these sensors:
+
+- Cameras don't show the objects in any of their images, and no shadows of them either. The window of the simulator still shows them.
+- Laser scanners, distance sensors and optical flow sensors measure what is behind them.
+- The signals of the satellites pass through them on their way to a [GPS that needs an open sky](sensors/gps.md).
 
 ---
 

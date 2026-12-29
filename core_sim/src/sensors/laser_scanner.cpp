@@ -147,7 +147,9 @@ bool ScanPattern::IsInView(double azimuth_deg) const {
 
 LaserScanner::LaserScanner(const LidarSettings& settings,
                            const std::string& path, const std::string& robot)
-    : settings_(settings), pattern_(settings) {
+    : settings_(settings),
+      pattern_(settings),
+      hidden_(settings.hidden_objects) {
   interval_ = settings.report_frequency < 0.01f
                   ? kShortestInterval
                   : static_cast<TimeNano>(kSecond / settings.report_frequency);
@@ -161,7 +163,7 @@ LaserScanner::LaserScanner(const LidarSettings& settings,
             settings.origin.rotation_.cast<double>().normalized();
   scan_turn_ =
       settings.scan_orientation.cast<double>().normalized().toRotationMatrix();
-  if (settings.disable_self_hits) hidden_ = HiddenThings({robot});
+  if (settings.disable_self_hits) hidden_.Add(robot);
   noise_.Seed(path, settings.noise_seed);
 }
 

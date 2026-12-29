@@ -32,6 +32,10 @@ struct OpticalFlowSettings {
   float flow_noise_sigma = 0.0f;  // rad/s, of each measurement
   float scale_factor = 1.0f;      // what it tells if the real flow is 1
   uint32_t noise_seed = 0;
+
+  // The names of things that it doesn't see, in which a * stands for any
+  // letters
+  std::vector<std::string> hidden_objects;
 };
 
 // A small camera that only tells how far its picture moves. If it looks at the

@@ -50,6 +50,8 @@ struct GpsParams {
 
   // Whether walls, roofs and trees keep its signals away
   bool needs_open_sky = false;
+  // The names of things that let them pass, in which a * stands for any letters
+  std::vector<std::string> hidden_objects;
 
   uint32_t noise_seed = 0;
 };

@@ -614,6 +614,25 @@ TEST_F(LaserScannerTest, SeesItsOwnRobotOnlyIfItMay) {
   }
 }
 
+TEST_F(LaserScannerTest, DoesNotSeeHiddenObjects) {
+  const int own = AddWall("Drone1", 0.7, 0.3f);
+  const int wall = AddWall("Wall", 5.0, 0.3f);
+  AddWall("Smoke_1", 0.5, 0.3f);
+  settings_.hidden_objects = {"Fog*", "Smoke*"};
+  for (const int seen : {own, wall}) {
+    settings_.disable_self_hits = seen == wall;
+    Start();
+    time_ = 0;
+    scans_.clear();
+    ScanUntil(102 * kMillisecond);
+    ASSERT_EQ(scans_.size(), 1u);
+    const auto labels = scans_[0].GetSegmentationCloud();
+    ASSERT_FALSE(labels.empty());
+    for (const int label : labels)
+      EXPECT_EQ(label, surroundings_.GetThings().GetLabel(seen));
+  }
+}
+
 TEST_F(LaserScannerTest, IsBlindRightInFrontOfIt) {
   AddWall("Wall", 0.3, 0.5f);
   AddWall("Behind", 5.0, 0.5f);

@@ -168,6 +168,30 @@ TEST(HiddenThings, AreFoundByTheirNames) {
   EXPECT_TRUE(hidden.Has(wall));
 }
 
+TEST(HiddenThings, CanBeAskedForAName) {
+  HiddenThings hidden;
+  EXPECT_FALSE(hidden.Has("Chair_1"));
+  hidden.Add("Table");
+  hidden.Add("Ch*r_*");
+  EXPECT_TRUE(hidden.Has("Chair_1"));
+  EXPECT_TRUE(hidden.Has("Table"));
+  EXPECT_FALSE(hidden.Has("Table_1"));
+  EXPECT_FALSE(hidden.Has("chair_1"));
+}
+
+TEST(HiddenThings, CanGrow) {
+  VisibleThings things;
+  const int chair = things.Add("Chair");
+  const int table = things.Add("Table");
+  HiddenThings hidden({"Chair"});
+  hidden.Update(things);
+  EXPECT_FALSE(hidden.Has(table));
+  hidden.Add("Table");
+  hidden.Update(things);
+  EXPECT_TRUE(hidden.Has(chair));
+  EXPECT_TRUE(hidden.Has(table));
+}
+
 TEST(HiddenThings, NoticeWhatIsNew) {
   VisibleThings things;
   HiddenThings hidden({"Chair*"});

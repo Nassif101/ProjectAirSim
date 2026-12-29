@@ -1176,3 +1176,11 @@ void GetLabels(const char* names, int* ids, int count) {
 
 int GetLabelsVersion() { return GetSegmentationIds()->GetVersion(); }
 
+void CompareNames(const char* names, const char* wanted, int* results,
+                  int count) {
+  if (wanted == nullptr) return;
+  const projectairsim::HiddenThings hidden(SplitLines(wanted));
+  ForEachName(names, results, count, [&](const std::string& name) {
+    return hidden.Has(name) ? 1 : 0;
+  });
+}

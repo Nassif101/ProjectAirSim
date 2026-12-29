@@ -316,6 +316,8 @@ void DistanceSensor::Loader::LoadDistanceSensorSettings(
                                   settings.range_noise_sigma_max);
   settings.noise_seed = JsonUtils::GetNumber<uint32_t>(
       json, Constant::Config::noise_seed, settings.noise_seed);
+  settings.hidden_objects =
+      JsonUtils::GetStrings(json, Constant::Config::hidden_objects);
 
   if (settings.range_at_10_percent > settings.max_distance) {
     impl.logger_.LogError(

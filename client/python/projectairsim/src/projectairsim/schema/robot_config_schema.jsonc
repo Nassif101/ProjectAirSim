@@ -392,6 +392,11 @@
             "minimum": 0,
             "description": "Other seeds give other errors, the same seed always gives the same"
           },
+          "hidden-objects": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "The names of objects that a camera, lidar, distance sensor, optical flow sensor or GPS doesn't see. A * in them stands for any letters. Not in Unreal"
+          },
           //Barometer Params
           "qnh": {
             "type": "number",

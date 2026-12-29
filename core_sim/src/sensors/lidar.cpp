@@ -550,6 +550,8 @@ void Lidar::Loader::LoadErrorSettings(const nlohmann::json& json) {
                                   settings.angle_noise_sigma_deg);
   settings.noise_seed = JsonUtils::GetNumber<uint32_t>(
       json, Constant::Config::noise_seed, settings.noise_seed);
+  settings.hidden_objects =
+      JsonUtils::GetStrings(json, Constant::Config::hidden_objects);
 
   if (settings.range_at_10_percent > settings.range) {
     impl.logger_.LogError(

@@ -8,6 +8,7 @@
 #include <functional>
 #include <future>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -1064,6 +1065,45 @@ TEST(Scene, CanGiveEachObjectItsOwnId) {
   EXPECT_GT(others, 100);
   EXPECT_EQ(others + CountLabel(scans[2], 5000),
             static_cast<int>(scans[2].GetSegmentationCloud().size()));
+}
+
+TEST(Scene, HidesObjectsFromChosenSensors) {
+  const auto load = [](json sensor, bool hides) {
+    if (hides) sensor["hidden-objects"] = {"Gr*nd"};
+    return LoadSceneWithSensors(json::array({sensor}));
+  };
+  for (const bool hides : {false, true}) {
+    auto scene = load(MakeScanner(), hides);
+    auto& things = scene.LetSensorsLookAround()->GetThings();
+    const auto scans = GetScans(&scene, 34, 1);
+    ASSERT_EQ(scans.size(), 1u);
+    const int of_ground =
+        CountLabel(scans[0], things.GetLabel(things.Add("Ground")));
+    const int all = static_cast<int>(scans[0].GetSegmentationCloud().size());
+    EXPECT_GT(all - of_ground, 100);
+    if (hides)
+      EXPECT_EQ(of_ground, 0);
+    else
+      EXPECT_GT(of_ground, 5000);
+
+    auto low = load(MakeAltimeter(), hides);
+    ASSERT_NE(low.LetSensorsLookAround(), nullptr);
+    const auto distances = GetMessages<projectairsim::DistanceSensorMessage>(
+        &low, "Altimeter/distance_sensor", 10, 1);
+    ASSERT_FALSE(distances.empty());
+    const float distance = distances[0].GetCurrentDistance();
+    if (hides)
+      EXPECT_EQ(distance, std::numeric_limits<float>::infinity());
+    else
+      EXPECT_NEAR(distance, 1.75, 1e-3);
+
+    auto slow = load(MakeFlowSensor(), hides);
+    ASSERT_NE(slow.LetSensorsLookAround(), nullptr);
+    const auto flows = GetMessages<projectairsim::OpticalFlowMessage>(
+        &slow, "Flow/optical_flow", 10, 1);
+    ASSERT_FALSE(flows.empty());
+    EXPECT_EQ(flows[0].GetQuality() > 0, !hides);
+  }
 }
 
 TEST(Scene, CanLabelOnlyChosenObjects) {

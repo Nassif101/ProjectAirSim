@@ -85,9 +85,11 @@ def test_a_file_with_wrong_settings_is_refused(tmp_path):
     for right in ({"unique-ids": True}, {"initialize-ids": True}, {},
                   {"initialize-ids": True, "ignore-existing": False,
                    "use-owner-name": True, "unique-ids": False}):
-        write_scene(tmp_path, right, {})
+        write_scene(tmp_path, right, {"hidden-objects": ["Tree_*", "Person_1"]})
         load_scene_config_as_dict("scene.jsonc", str(tmp_path))
-    for segmentation, scanner in (({"unique-ids": "yes"}, {}),):
+    for segmentation, scanner in (
+            ({"unique-ids": "yes"}, {}), ({}, {"hidden-objects": "Tree_*"}),
+            ({}, {"hidden-objects": [1]})):
         write_scene(tmp_path, segmentation, scanner)
         with pytest.raises(jsonschema.exceptions.ValidationError):
             load_scene_config_as_dict("scene.jsonc", str(tmp_path))
@@ -177,3 +179,14 @@ def test_only_chosen_objects_can_have_ids(client, tmp_path, segmentation):
     assert world.set_segmentation_id_by_name("Ground", 0, False, True)
     assert world.get_segmentation_id_map() == {"Ground": 0}
     assert scan(client, world) == {0}
+
+
+@pytest.mark.runtime
+def test_a_scanner_does_not_see_hidden_objects(client, tmp_path):
+    write_scene(tmp_path, {"unique-ids": True},
+                {"hidden-objects": ["Brickwall_*", "Gr*nd"]})
+    world = World(client, "scene.jsonc", 0, str(tmp_path))
+    ids = world.get_segmentation_id_map()
+    seen = {name for name in ids if ids[name] in scan(client, world)}
+    assert seen
+    assert not {name for name in seen if name.startswith("Brickwall") or name == "Ground"}

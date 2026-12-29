@@ -260,6 +260,10 @@ namespace UnityProjectAirSim
 
         [DllImport(DLL_NAME)]
         public static extern Int32 GetLabelsVersion();
+
+        [DllImport(DLL_NAME)]
+        public static extern void CompareNames(string names, string wanted,
+                                               [Out] Int32[] results, Int32 count);
         #endregion Labels
     }
 }

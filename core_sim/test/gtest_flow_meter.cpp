@@ -317,6 +317,13 @@ TEST_F(FlowMeterTest, DoesNotSeeItsOwnRobot) {
   Expect(flight, {0, 0}, 0);
 }
 
+TEST_F(FlowMeterTest, DoesNotSeeHiddenObjects) {
+  settings_.hidden_objects = {"Fl*r"};
+  Flight flight;
+  flight.speed = {1, 0, 0};
+  Expect(flight, {0, 0}, 0);
+}
+
 TEST_F(FlowMeterTest, HasTheErrorsOfARealOne) {
   settings_.scale_factor = 1.1f;
   Flight flight;

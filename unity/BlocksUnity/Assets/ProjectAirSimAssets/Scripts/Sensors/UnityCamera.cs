@@ -26,6 +26,7 @@ namespace UnityProjectAirSim.Sensors
         private Camera _attachedCamera;  // draws in the window
 
         private CameraCaptureConfig[] _captureSettings = { };
+        private HiddenObjects _hidden;
         private Int64 _captureInterval;  // ns
         private Int64 _nextCaptureTime = 0;
         private Int64 _imageRequests = 0;  // of clients until now
@@ -110,6 +111,7 @@ namespace UnityProjectAirSim.Sensors
             }
 
             _captureSettings = camSettings.CaptureSettings;
+            _hidden = new HiddenObjects(camSettings.HiddenObjects);
             _attachedCamera.nearClipPlane = SensorPictures.NearClipPlane;
             _attachedCamera.farClipPlane = SensorPictures.FarClipPlane;
 
@@ -154,7 +156,7 @@ namespace UnityProjectAirSim.Sensors
             camObj.transform.SetParent(transform, false);
 
             var pictures = camObj.GetComponent<SensorPictures>();
-            pictures.Open(captureSettings, VerticalFov(captureSettings[0]));
+            pictures.Open(captureSettings, VerticalFov(captureSettings[0]), _hidden);
             return pictures;
         }
 

@@ -86,6 +86,8 @@ void OpticalFlowSensor::Impl::Load(ConfigJson config_json) {
   read(Constant::Config::flow_noise_sigma, settings_.flow_noise_sigma);
   read(Constant::Config::scale_factor, settings_.scale_factor);
   read(Constant::Config::noise_seed, settings_.noise_seed);
+  settings_.hidden_objects =
+      JsonUtils::GetStrings(json, Constant::Config::hidden_objects);
 
   if (!(settings_.fov_deg > 0.0f && settings_.fov_deg <= 120.0f)) {
     const float usual = OpticalFlowSettings().fov_deg;

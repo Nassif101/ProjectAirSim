@@ -62,6 +62,11 @@ class HiddenThings {
   // A * in a name stands for any letters, also for none
   explicit HiddenThings(std::vector<std::string> names);
 
+  void Add(const std::string& name);
+
+  // Whether something with this name is hidden
+  bool Has(const std::string& name) const;
+
   bool Has(int thing) const {
     return thing >= 0 && thing < static_cast<int>(is_hidden_.size()) &&
            is_hidden_[thing];

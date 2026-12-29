@@ -343,6 +343,7 @@ class Constant {
     static constexpr const char* vertical_drift_time_constant =
         "vertical-drift-time-constant";
     static constexpr const char* noise_seed = "noise-seed";
+    static constexpr const char* hidden_objects = "hidden-objects";
     //! Lidar related config parameters
     static constexpr const char* lidar = "lidar";
     static constexpr const char* lidar_type = "lidar-type";

@@ -125,6 +125,16 @@ namespace UnityProjectAirSim.Sensors
         /// <summary>Whether a new object needs another name than this</summary>
         public static bool IsTaken(string name) => _areUnique && IsKnown(name);
 
+        /// <summary>Those with one of these names. A * in them stands for any letters.</summary>
+        public static IEnumerable<Entry> Find(string[] names)
+        {
+            var entries = Entries.Values.ToArray();
+            var fits = new int[entries.Length];
+            PInvokeWrapper.CompareNames(Join(entries.Select(entry => entry.Name)),
+                                        string.Join("\n", names), fits, fits.Length);
+            return entries.Where((entry, i) => fits[i] != 0);
+        }
+
         /// <summary>
         /// The object that something belongs to. The parts of a robot or an environment actor
         /// are no objects of their own, and neither are the levels of detail of an object.

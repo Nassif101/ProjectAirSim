@@ -38,8 +38,13 @@ class SkyView {
  public:
   SkyView() {}
 
-  // `robot` is the one that carries the GPS. It is not in the way.
-  explicit SkyView(const std::string& robot) : hidden_({robot}) {}
+  // `robot` is the one that carries the GPS. Neither it nor the things with
+  // these names are in the way.
+  explicit SkyView(const std::string& robot,
+                   std::vector<std::string> hidden_objects = {})
+      : hidden_(std::move(hidden_objects)) {
+    hidden_.Add(robot);
+  }
 
   // `place` is in the scene, and `geo_point` is the same place on the Earth.
   // The satellites move with the time (s).

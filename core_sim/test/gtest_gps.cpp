@@ -712,6 +712,19 @@ TEST_F(GpsNearHouses, IsNotBlockedByItsOwnRobot) {
   EXPECT_LT(number, 14);
 }
 
+TEST_F(GpsNearHouses, IsNotBlockedByHiddenObjects) {
+  AddBox({-101, -1, -2.6}, {-99, 1, -2.5}, "Drone");
+  AddBox({-200, -90, -5.2}, {0, 90, -5}, "Roof_1");
+  json settings = kSettings;
+  for (const bool is_hidden : {false, true}) {
+    if (is_hidden) settings["hidden-objects"] = {"Tent*", "Roof*"};
+    GpsFlight flight(settings);
+    flight.LookAt(&surroundings_);
+    const int number = Wait(&flight, 5, kOutside)["satellites_used"];
+    EXPECT_EQ(number > 20, is_hidden) << number;
+  }
+}
+
 TEST_F(GpsNearHouses, LooksTenTimesPerSecond) {
   const auto counter = std::make_shared<Counter>();
   surroundings_.Add(counter);

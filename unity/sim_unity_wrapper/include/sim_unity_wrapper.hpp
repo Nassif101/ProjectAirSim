@@ -286,6 +286,11 @@ extern "C" EXPORT void GetLabels(const char* names, int* ids, int count);
 // Another number as soon as an object has got another ID
 extern "C" EXPORT int GetLabelsVersion();
 
+// For each name, 1 if it is one of `wanted` and 0 if not. A * in those stands
+// for any letters.
+extern "C" EXPORT void CompareNames(const char* names, const char* wanted,
+                                    int* results, int count);
+
 //////////////////////////// End: Labels /////////////////////////////////////
 
 #endif  // UNITY_SIM_UNITY_WRAPPER_SRC_SIM_UNITY_WRAPPER_HPP_

@@ -49,6 +49,10 @@ struct DistanceSensorSettings {
   float range_noise_sigma_max = 0.0f;
   uint32_t noise_seed = 0;
 
+  // The names of things that it doesn't see, in which a * stands for any
+  // letters
+  std::vector<std::string> hidden_objects;
+
   DistanceSensorSettings(Transform origin_in = Transform(Vector3(0, 0, -1),
                                                    Quaternion::Identity()),
                    float report_frequency_in = 0.0f,

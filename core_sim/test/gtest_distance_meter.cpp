@@ -133,6 +133,14 @@ TEST_F(DistanceMeterTest, DoesNotSeeItsOwnRobot) {
   EXPECT_NEAR(MeasureFrom(MakePose(0, 0, 0)), 10.0, 1e-4);
 }
 
+TEST_F(DistanceMeterTest, DoesNotSeeHiddenObjects) {
+  AddWall("Wall", 10.0);
+  AddWall("Smoke_1", 2.0);
+  AddWall("Drone1", 1.0);
+  settings_.hidden_objects = {"Fog*", "Smoke*"};
+  EXPECT_NEAR(MeasureFrom(MakePose(0, 0, 0)), 10.0, 1e-4);
+}
+
 TEST_F(DistanceMeterTest, MeasuresAsOftenAsItIsTold) {
   AddWall("Wall", 10.0);
   settings_.report_frequency = 100.0f;

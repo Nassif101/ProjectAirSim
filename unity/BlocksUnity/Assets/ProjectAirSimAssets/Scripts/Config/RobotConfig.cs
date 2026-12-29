@@ -303,6 +303,13 @@ namespace UnityProjectAirSim.Config
             set;
         }
 
+        [JsonProperty(PropertyName = "hidden-objects")]
+        public string[] HiddenObjects
+        {
+            get;
+            set;
+        }
+
         [JsonProperty(PropertyName = "gimbal")]
         public GimbalConfig Gimbal
         {

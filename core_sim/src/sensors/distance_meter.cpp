@@ -44,7 +44,8 @@ DistanceMeter::DistanceMeter(const DistanceSensorSettings& settings,
                              const std::string& path, const std::string& robot)
     : settings_(settings),
       directions_(GetCone(settings.beam_angle_deg)),
-      hidden_({robot}) {
+      hidden_(settings.hidden_objects) {
+  hidden_.Add(robot);
   if (settings.report_frequency >= 0.01f)
     interval_ = static_cast<TimeNano>(kSecond / settings.report_frequency);
   origin_ = Eigen::Translation3d(settings.origin.translation_.cast<double>()) *

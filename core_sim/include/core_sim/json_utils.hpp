@@ -35,6 +35,10 @@ class JsonUtils {
   static const json GetArray(const json& data_json, const std::string& key,
                              const json& default_value = "[ ]"_json);
 
+  // A list of strings, empty if there is no such key
+  static std::vector<std::string> GetStrings(const json& data_json,
+                                             const std::string& key);
+
   // GetObject collides with Win SDK wingdi.h #define GetObject GetObjectA
   static const json GetJsonObject(const json& data_json, const std::string& key,
                                   const json& default_value = "{ }"_json);

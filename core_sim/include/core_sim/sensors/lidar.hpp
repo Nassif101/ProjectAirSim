@@ -111,6 +111,10 @@ struct LidarSettings {
                                        // where it does
   uint32_t noise_seed = 0;
 
+  // The names of things that it doesn't see, in which a * stands for any
+  // letters
+  std::vector<std::string> hidden_objects;
+
   // Default values to generic cylindrical scan with values similar to Velodyne
   // Puck
   LidarSettings(LidarKind lidar_kind_in = LidarKind::kGenericCylindrical,
