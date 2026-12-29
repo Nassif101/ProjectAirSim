@@ -59,7 +59,7 @@ class Logger::Impl {
     auto buffer = std::make_unique<char[]>(size);
     std::vsnprintf(buffer.get(), size, format, args2);
     va_end(args2);
-    return std::string(buffer.release());
+    return std::string(buffer.get());
   }
 
   LoggerCallback callback_;
