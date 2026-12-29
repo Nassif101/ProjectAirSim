@@ -84,8 +84,9 @@ namespace projectairsim = microsoft::projectairsim;
 
 // A scene with a robot that hangs in the air and has these sensors. Somebody
 // listens to all of them, or nobody to any of them.
-inline projectairsim::Scene LoadSceneWithSensors(const json& sensors,
-                                                 bool is_heard = true) {
+inline projectairsim::Scene LoadSceneWithSensors(
+    const json& sensors, bool is_heard = true,
+    const std::string& world_type = "gap") {
   json config = R"({
     "id": "a",
     "clock": {"type": "engine-driven", "step-ns": 3000000},
@@ -104,6 +105,7 @@ inline projectairsim::Scene LoadSceneWithSensors(const json& sensors,
   })"_json;
   config["actors"][0]["robot-config"]["sensors"] = sensors;
   config["enable-sim-topic-callback"] = is_heard;
+  config["world"]["type"] = world_type;
   auto scene = projectairsim::Simulator::MakeScene();
   projectairsim::Simulator::LoadScene(scene, config);
   return scene;

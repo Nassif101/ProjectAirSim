@@ -347,6 +347,11 @@
             "type": "number",
             "description": "Minimum value for 2d EPH data"
           },
+          "needs-open-sky": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether walls, roofs and trees keep the signals of the satellites away from a GPS"
+          },
           "horizontal-noise-sigma": {
             "type": "number",
             "minimum": 0,

@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "../../../core_sim/test/ray_targets.hpp"
 #include "core_sim/error.hpp"
 #include "flat_ground.hpp"
 #include "flown_drone.hpp"
@@ -386,6 +387,20 @@ TEST_F(FlyOnSensors, AveragesTheNoiseOfTheGps) {
   EXPECT_LT(drone.worst_place, 0.15f);
   EXPECT_LT(drone.worst_height, 0.15f);
   EXPECT_LT(drone.worst_speed, 0.2f);
+}
+
+// It says at first that it is not exact yet, but that does not change its
+// errors
+TEST_F(FlyOnSensors, BelievesAnOrdinaryGpsFromTheStart) {
+  json sensors = GetRealSensors();
+  sensors[1].update({{"eph-initial", 50},
+                     {"eph-final", 1},
+                     {"eph-time-constant", 1e4},
+                     {"eph-min-3d", 100},
+                     {"horizontal-drift-sigma", 0}});
+  SensorDrone drone(*clock, sensors, kPrecise);
+  drone.Wait(60);
+  EXPECT_LT(drone.worst_place, 0.3f);
 }
 
 TEST_F(FlyOnSensors, KnowsItsHeightBetterWithABarometer) {
@@ -921,6 +936,16 @@ class FlyOnOpticalFlow : public FlyOnSensors {
     return {sensors[0], sensors[2], sensors[3], flow, distance};
   }
 
+  // Also with a GPS, which hears nothing through walls and roofs
+  static json GetSensorsWithGps(int seed = 1) {
+    json sensors = GetSensors(seed), gps = GetRealSensors(seed)[1];
+    gps["needs-open-sky"] = true;
+    gps["eph-final"] = 0.7;
+    gps["epv-final"] = 1.1;
+    sensors.push_back(gps);
+    return sensors;
+  }
+
   const json kSettings = {{"fly-on-sensors", true},
                           {"precise-control", true},
                           {"position-source", "optical-flow"}};
@@ -1167,6 +1192,73 @@ TEST_F(FlyOnOpticalFlow, CanDoWithoutThemIfThereIsAGps) {
     EXPECT_TRUE(drone.FlyTo({5, -3, -20}, 2)) << missing;
     EXPECT_LT(drone.worst_speed, 0.4f) << missing;
   }
+}
+
+// Its GPS gets worse and worse before it loses its position
+TEST_F(FlyOnOpticalFlow, FliesIntoAHouseAndOutAgain) {
+  surroundings.Add(std::make_shared<projectairsim::Box>(
+      surroundings.GetThings().Add("Roof"), Eigen::Vector3d(-100, -90, -24),
+      Eigen::Vector3d(-10, 90, -24.2)));
+  for (const int seed : {1, 5, 6, 8}) {
+    SensorDrone drone(*clock, GetSensorsWithGps(seed), kPrecise,
+                      Vector3::Zero(), nullptr, &surroundings);
+    drone.Wait(10);
+    drone.Forget();
+    const Vector3 before = drone.GetError();
+    EXPECT_TRUE(drone.FlyTo({-40, 0, -20}, 2));
+    EXPECT_LT((drone.GetError() - before).norm(), 1.3f) << seed;
+    drone.Wait(20);
+    EXPECT_LT((drone.GetError() - before).norm(), 1.3f) << seed;
+    EXPECT_TRUE(drone.FlyTo({0, 0, -20}, 2));
+    drone.Wait(10);
+    EXPECT_LT((drone.GetError() - before).norm(), 2) << seed;
+    EXPECT_LT(drone.worst_speed, 0.2f) << seed;
+  }
+}
+
+TEST_F(FlyOnOpticalFlow, HoversBesideAHouse) {
+  surroundings.Add(std::make_shared<projectairsim::Box>(
+      surroundings.GetThings().Add("House"), Eigen::Vector3d(2, -60, -18),
+      Eigen::Vector3d(12, 60, -28)));
+  for (const bool has_flow : {true, false}) {
+    json sensors = GetSensorsWithGps();
+    if (!has_flow) sensors.erase(3);
+    SensorDrone drone(*clock, sensors, kPrecise, {2, 1, 0}, nullptr,
+                      &surroundings);
+    drone.Wait(5);
+    drone.Forget();
+    const Vector3 before = drone.body.Position();
+    drone.Wait(60);
+    EXPECT_LT((drone.body.Position() - before).norm(), 1.5f) << has_flow;
+    EXPECT_LT(drone.worst_speed, has_flow ? 0.12f : 0.2f);
+    EXPECT_LT(drone.MeanSpeedError(), has_flow ? 0.045f : 0.075f);
+  }
+}
+
+// Echoes make its GPS wrong by several meters there
+TEST_F(FlyOnOpticalFlow, HoversInAStreet) {
+  for (const double north : {-17.0, 7.0})
+    surroundings.Add(std::make_shared<projectairsim::Box>(
+        surroundings.GetThings().Add("House"), Eigen::Vector3d(north, -90, -18),
+        Eigen::Vector3d(north + 10, 90, -28)));
+  float way = 0;  // on average, as the satellites stand elsewhere every time
+  for (const int seed : {1, 2, 3, 4, 5, 6}) {
+    for (const bool has_flow : {true, false}) {
+      json sensors = GetSensorsWithGps(seed);
+      if (!has_flow) sensors.erase(3);
+      SensorDrone drone(*clock, sensors, kPrecise, Vector3::Zero(), nullptr,
+                        &surroundings);
+      drone.Wait(5);
+      drone.Forget();
+      const Vector3 before = drone.body.Position();
+      drone.Wait(60);
+      way += (drone.body.Position() - before).norm() / 12;
+      EXPECT_LT((drone.body.Position() - before).norm(), 4) << seed;
+      EXPECT_LT(drone.worst_height, 0.5f) << seed;
+      EXPECT_LT(drone.worst_speed, 0.3f) << seed;
+    }
+  }
+  EXPECT_LT(way, 1.5f);
 }
 
 // It turns as it accelerates and brakes, and only the IMU knows how far

@@ -25,15 +25,19 @@ class GpsMessage : public Message {
 
   GpsMessage(TimeNano time_stamp, TimeMilli time_utc_millis, double latitude,
              double longitude, float altitude, float epv, float eph,
-             int position_cov_type, int fix_type, Vector3 velocity);
+             int position_cov_type, int fix_type, Vector3 velocity,
+             int satellites_used);
 
   ~GpsMessage() override;
 
   TimeNano GetTimeStamp() const;       // When the fix came out
   TimeMilli GetTimeUtcMillis() const;  // When it was measured
   GeoPoint GetGeoPoint() const;
+  float GetEph() const;    // Horizontal dilution of precision
+  float GetEpv() const;    // Vertical dilution of precision
   int GetFixType() const;  // 3 = 3D fix, less than that is worse
   Vector3 GetVelocity() const;
+  int GetSatellitesUsed() const;
 
   std::string Serialize() const override;
 

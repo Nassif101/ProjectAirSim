@@ -213,10 +213,10 @@ inline void to_json(json& j, const GpsMessage& gps_msg) {
 inline void from_json(const json& j, GpsMessage& gps_msg) {
   auto v = j.at("velocity");
   Vector3 velocity = Vector3(v.at("x"), v.at("y"), v.at("z"));
-  gps_msg =
-      GpsMessage(j.at("time_stamp"), j.at("time_utc_milli"), j.at("latitude"),
-                 j.at("longitude"), j.at("altitude"), j.at("epv"), j.at("eph"),
-                 j.at("position_cov_type"), j.at("fix_type"), velocity);
+  gps_msg = GpsMessage(j.at("time_stamp"), j.at("time_utc_millis"),
+                       j.at("latitude"), j.at("longitude"), j.at("altitude"),
+                       j.at("epv"), j.at("eph"), j.at("position_cov_type"),
+                       j.at("fix_type"), velocity, j.at("satellites_used"));
 }
 
 inline void to_json(json& j, const BatteryStateMessage& battery_msg) {

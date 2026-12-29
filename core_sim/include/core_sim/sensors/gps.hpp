@@ -47,6 +47,9 @@ struct GpsParams {
   float horizontal_drift_time_constant = 900.0f;
   float vertical_drift_time_constant = 400.0f;
 
+  // Whether walls, roofs and trees keep its signals away
+  bool needs_open_sky = false;
+
   uint32_t noise_seed = 0;
 };
 
@@ -62,6 +65,9 @@ class Gps : public Sensor {
   void Update(const TimeNano, const TimeNano) override;
   GpsMessage getOutput() const;
   void EndUpdate();
+
+  bool LooksAround() const override;
+  void LookAt(Surroundings* surroundings, const std::string& robot) override;
 
  private:
   friend class Robot;

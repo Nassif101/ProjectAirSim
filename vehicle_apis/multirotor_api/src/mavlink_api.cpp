@@ -2247,7 +2247,8 @@ void MavLinkApi::SendSensorData() {
       GeoPoint geo_point(gps_data["latitude"], gps_data["longitude"],
                          gps_data["altitude"]);
       SendHILGps(geo_point, gps_velocity, gps_velocity_xy.norm(), gps_cog,
-                 gps_data["eph"], gps_data["epv"], gps_data["fix_type"], 15);
+                 gps_data["eph"], gps_data["epv"], gps_data["fix_type"],
+                 gps_data["satellites_used"]);
     }
   }
 
@@ -2525,12 +2526,12 @@ void MavLinkApi::SendHILGps(const GeoPoint& geo_point, const Vector3& velocity,
   hil_gps.vn = static_cast<int16_t>(velocity.x() * 100);
   hil_gps.ve = static_cast<int16_t>(velocity.y() * 100);
   hil_gps.vd = static_cast<int16_t>(velocity.z() * 100);
-  hil_gps.eph = static_cast<uint16_t>(eph * 100);
-  hil_gps.epv = static_cast<uint16_t>(epv * 100);
+  hil_gps.eph = static_cast<uint16_t>(std::min(eph * 100, 65535.0f));
+  hil_gps.epv = static_cast<uint16_t>(std::min(epv * 100, 65535.0f));
   hil_gps.fix_type = static_cast<uint8_t>(fix_type);
   hil_gps.vel = static_cast<uint16_t>(velocity_xy * 100);
   hil_gps.cog = static_cast<uint16_t>(cog * 100);
-  hil_gps.satellites_visible = static_cast<uint8_t>(15);
+  hil_gps.satellites_visible = static_cast<uint8_t>(satellites_visible);
 
   if (hil_node_ != nullptr) {
     if (first_gps_message_sent_ == false) {

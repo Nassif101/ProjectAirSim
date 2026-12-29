@@ -186,7 +186,11 @@ class FakePx4 {
         std::lock_guard<std::mutex> lock(distances_lock_);
         flows_.emplace_back().decode(message);
       }
-      if (message.msgid == mavlinkcom::MavLinkHilGps::kMessageId) ++fixes;
+      if (message.msgid == mavlinkcom::MavLinkHilGps::kMessageId) {
+        std::lock_guard<std::mutex> lock(distances_lock_);
+        fix_.decode(message);
+        ++fixes;
+      }
       if (message.msgid != mavlinkcom::MavLinkHilSensor::kMessageId) return;
       reading.decode(message);
       got_reading_.post();
@@ -227,6 +231,12 @@ class FakePx4 {
     return std::exchange(flows_, {});
   }
 
+  // The last one from the GPS
+  mavlinkcom::MavLinkHilGps GetFix() {
+    std::lock_guard<std::mutex> lock(distances_lock_);
+    return fix_;
+  }
+
   mavlinkcom::MavLinkHilSensor reading;
   mavlinkcom::MavLinkSetPositionTargetLocalNed asked;
   std::atomic<int> fixes = 0;  // from the GPS
@@ -239,6 +249,7 @@ class FakePx4 {
   std::mutex distances_lock_;  // for these two
   std::vector<mavlinkcom::MavLinkDistanceSensor> distances_;
   std::vector<mavlinkcom::MavLinkHilOpticalFlow> flows_;
+  mavlinkcom::MavLinkHilGps fix_;
 };
 
 // PX4 stores the readings of the motion sensor as 16-bit numbers, which end at
@@ -478,6 +489,66 @@ TEST(MavLinkApi, TellsPx4HowFarAwayThingsAre) {
 
   api.EndUpdate();
   robot.EndUpdate();
+}
+
+TEST(MavLinkApi, TellsPx4HowWellTheGpsHears) {
+  for (const bool needs_open_sky : {false, true}) {
+    auto clock = std::make_shared<ManualClock>();
+    projectairsim::SimClock::Get(clock);
+    auto sensors = nlohmann::json::parse(R"([
+        {"id": "IMU", "type": "imu", "enabled": true, "parent-link": "body"},
+        {"id": "GPS", "type": "gps", "enabled": true, "parent-link": "body",
+         "eph-initial": 1000, "eph-final": 0.7,
+         "epv-initial": 2000, "epv-final": 1.1}])");
+    sensors[1]["needs-open-sky"] = needs_open_sky;
+    auto robot = projectairsim::Scene::MakePathTestRobot(
+        "{}", "quadrotor-x", 0.055f, 1, 1, 0, sensors.dump().c_str(),
+        FakePx4::kSettings);
+    projectairsim::Surroundings surroundings;
+    surroundings.GetThings().Add("Roof");
+    const auto roof = std::make_shared<FlatGround>();
+    roof->depth = -10;
+    roof->is_there = false;
+    surroundings.Add(roof);
+    robot.LetSensorsLookAt(&surroundings);
+    RobotFrames frames(robot);
+    robot.BeginUpdate();
+    projectairsim::MavLinkApi api(robot, &frames);
+    api.BeginUpdate();
+    FakePx4 px4;
+    constexpr TimeNano kStep = 4000000;
+    const auto step = [&] {
+      px4.SendHeartbeat();
+      clock->now += kStep;
+      robot.UpdateSensors(clock->now, kStep);
+      api.Update();
+      return px4.WaitForReading(50);
+    };
+    bool arrived = false;
+    for (int i = 0; i < 100 && !arrived; ++i) arrived = step();
+    ASSERT_TRUE(arrived);
+    // It takes some seconds until it is as exact as it gets. More than 655.35
+    // does not fit into the message.
+    for (int i = 0; i < 5; ++i) step();
+    EXPECT_EQ(px4.GetFix().eph, 65535);
+    EXPECT_EQ(px4.GetFix().epv, 65535);
+    EXPECT_EQ(px4.GetFix().fix_type, 0);
+    for (int i = 0; i < 2500; ++i) step();
+    EXPECT_NEAR(px4.GetFix().eph, 70, 2);
+    EXPECT_NEAR(px4.GetFix().epv, 110, 3);
+    EXPECT_EQ(px4.GetFix().fix_type, 3);
+    if (needs_open_sky)
+      EXPECT_GT(px4.GetFix().satellites_visible, 20);
+    else
+      EXPECT_EQ(px4.GetFix().satellites_visible, 15);
+
+    roof->is_there = true;
+    for (int i = 0; i < 50; ++i) step();
+    EXPECT_EQ(px4.GetFix().satellites_visible, needs_open_sky ? 0 : 15);
+    EXPECT_EQ(px4.GetFix().fix_type, needs_open_sky ? 0 : 3);
+    api.EndUpdate();
+    robot.EndUpdate();
+  }
 }
 
 // PX4 takes the top of the picture for what is ahead of the drone, but the

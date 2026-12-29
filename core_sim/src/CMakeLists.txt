@@ -128,6 +128,7 @@ add_library(
     sensors/laser_scanner.cpp
     sensors/lidar.cpp
     sensors/gps.cpp
+    sensors/sky_view.cpp
     sensors/radar.cpp
     sensors/battery.cpp
     client_authorization.cpp

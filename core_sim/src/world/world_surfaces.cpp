@@ -277,6 +277,7 @@ class WorldSurfaces::Impl {
       hit->reflectivity =
           GetGroundReflectivity(ray.from + hit->distance * ray.direction);
       hit->movement.setZero();
+      hit->is_leaf = false;
     }
     // The ground is nowhere below the plain. Where it is as low, both are at
     // the same place, and rounding errors must not decide what is seen.
@@ -397,6 +398,7 @@ class WorldSurfaces::Impl {
     const bool is_front = normal.dot(ray.direction.cast<float>()) <= 0.0f;
     *hit = {distance, is_front ? normal : -normal, thing,
             triangle.reflectivity};
+    hit->is_leaf = triangle.leaf >= 0;
   }
 
   std::shared_ptr<const GeneratedWorld> world_;

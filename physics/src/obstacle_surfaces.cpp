@@ -193,6 +193,7 @@ class ObstacleSurfaces::Impl {
         hit->thing = fixed.thing;
         hit->reflectivity = fixed.reflectivity;
         hit->movement.setZero();
+        hit->is_leaf = false;
       }
       return;
     }
@@ -218,6 +219,7 @@ class ObstacleSurfaces::Impl {
     hit->thing = fixed.thing;
     hit->reflectivity = fixed.reflectivity;
     hit->movement.setZero();
+    hit->is_leaf = false;
   }
 
   static void FindMoving(const Ray& ray, const Moving& moving, RayHit* hit) {
@@ -232,6 +234,7 @@ class ObstacleSurfaces::Impl {
     if (!is_found) return;
     hit->normal = (place.linear() * normal).cast<float>();
     hit->thing = moving.thing;
+    hit->is_leaf = false;
     hit->reflectivity = moving.view.reflectivity;
     hit->movement =
         moving.view.place.GetMovement(from + hit->distance * direction)

@@ -106,6 +106,7 @@ def test_get_gps_data(drone):
             "position_cov_type",
             "fix_type",
             "velocity",
+            "satellites_used",
         ]
         actual_fields = gps_data.keys()
         assert sorted(expected_fields) == sorted(actual_fields)

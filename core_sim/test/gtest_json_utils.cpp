@@ -435,3 +435,14 @@ TEST(JsonUtils, IsEmptyArray) {
   EXPECT_FALSE(projectairsim::JsonUtils::IsEmptyArray("[ { \"x\": 1 } ]"_json));
   EXPECT_TRUE(projectairsim::JsonUtils::IsEmptyArray("[ ]"_json));
 }
+
+TEST(JsonUtils, ReadsAGpsMessage) {
+  // General description:
+  // Verifies nothing gets lost if a GPS message is sent as JSON.
+  const projectairsim::GpsMessage message(6, 7, 47.5, -122.5, 8, 0.1f, 0.2f, 1,
+                                          3, {1, -2, 3}, 12);
+  const json sent = message;
+  projectairsim::GpsMessage received;
+  projectairsim::from_json(sent, received);
+  EXPECT_EQ(json(received), sent);
+}

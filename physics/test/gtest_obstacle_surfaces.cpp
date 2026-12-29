@@ -120,7 +120,8 @@ TEST_F(ObstacleSurfaces, StandStillInFrontOfThingsThatMove) {
     void Find(const Ray& ray, const HiddenThings& /*hidden*/,
               RayHit* hit) const override {
       if (hit->distance > 20.0)
-        *hit = {20.0, -ray.direction.cast<float>(), 0, 0.5f, {0, 0.1f, 0}};
+        *hit = {20.0, -ray.direction.cast<float>(), 0, 0.5f, {0, 0.1f, 0},
+                true};
     }
   };
   projectairsim::Surroundings surroundings;
@@ -134,10 +135,12 @@ TEST_F(ObstacleSurfaces, StandStillInFrontOfThingsThatMove) {
     return surroundings.Look({ray}, &hidden_)[0];
   };
   EXPECT_EQ(look().movement, Vector3f(0, 0.1f, 0));
+  EXPECT_TRUE(look().is_leaf);
 
   const int table = obstacles_.Add("Table", Box({4, 4, 1}), 0.0, At(0, 0, 10));
   EXPECT_NEAR(look().distance, 9.5, 1e-6);
   EXPECT_EQ(look().movement, Vector3f::Zero());
+  EXPECT_FALSE(look().is_leaf);
   obstacles_.Remove(table);
   HeightField field;
   field.place = {-1, -1};
@@ -147,6 +150,7 @@ TEST_F(ObstacleSurfaces, StandStillInFrontOfThingsThatMove) {
   obstacles_.AddHeightField("Terrain", field);
   EXPECT_NEAR(look().distance, 5.0, 1e-6);
   EXPECT_EQ(look().movement, Vector3f::Zero());
+  EXPECT_FALSE(look().is_leaf);
 }
 
 TEST_F(ObstacleSurfaces, GiveBackAsMuchLightAsSomebodySays) {

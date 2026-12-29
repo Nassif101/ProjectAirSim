@@ -31,6 +31,7 @@ struct RayHit {
   float reflectivity = 0.0f;  // how much infrared light it gives back, 0 to 1
   // m, how far this place on the thing moves during the whole step
   Eigen::Vector3f movement = Eigen::Vector3f::Zero();
+  bool is_leaf = false;  // whether radio waves get through, as through leaves
 };
 
 // Something that rays get to, or many such things

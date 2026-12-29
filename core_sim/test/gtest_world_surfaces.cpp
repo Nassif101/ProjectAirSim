@@ -192,6 +192,7 @@ TEST(WorldSurfaces, HaveLeavesWithHoles) {
       ASSERT_EQ(front.thing, back.thing) << right << " " << up;
       if (front.thing < 0) continue;
       ++count;
+      ASSERT_TRUE(front.is_leaf && back.is_leaf);
       ASSERT_NEAR(front.distance, 2.0, 1e-5);
       ASSERT_LT((front.normal + kNorth.cast<float>()).norm(), 1e-5f);
       ASSERT_LT((back.normal - kNorth.cast<float>()).norm(), 1e-5f);
@@ -420,10 +421,12 @@ TEST(WorldSurfaces, StandStillInFrontOfThingsThatMove) {
     hit.distance = 100.0;
     hit.thing = 7;
     hit.movement = {1, 2, 3};
+    hit.is_leaf = true;
     surfaces.Prepare(Eigen::AlignedBox3d(from, from + 100.0 * kDown));
     surfaces.Find(ray, HiddenThings(), &hit);
     EXPECT_LT(hit.distance, 6.0);
     EXPECT_EQ(hit.movement, Vector3f(0, 0, 0)) << from.transpose();
+    EXPECT_FALSE(hit.is_leaf) << from.transpose();
   }
 }
 

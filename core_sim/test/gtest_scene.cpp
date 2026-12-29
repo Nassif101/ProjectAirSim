@@ -1145,6 +1145,27 @@ std::function<void(TimeNano)> FlyNorth(projectairsim::Robot* robot,
 
 }  // namespace
 
+TEST(Scene, LetsItsGpsHearSatellites) {
+  auto gps = R"({"id": "GPS", "type": "gps", "enabled": true,
+                 "parent-link": "Frame", "update-frequency": 10,
+                 "eph-time-constant": 0.01})"_json;
+  const auto get_fix = [&gps](const std::string& world) {
+    auto scene = LoadSceneWithSensors(json::array({gps}), true, world);
+    EXPECT_EQ(scene.LetSensorsLookAround() != nullptr,
+              gps.contains("needs-open-sky"));
+    const auto fixes =
+        GetMessages<projectairsim::GpsMessage>(&scene, "GPS/gps", 68, 3);
+    EXPECT_EQ(fixes.size(), 3u);  // the first one at once
+    return fixes.back();
+  };
+  EXPECT_EQ(get_fix("rooms").GetFixType(), 3);
+  gps["needs-open-sky"] = true;
+  EXPECT_EQ(get_fix("rooms").GetFixType(), 0);
+  const auto outside = get_fix("gap");
+  EXPECT_EQ(outside.GetFixType(), 3);
+  EXPECT_GT(outside.GetSatellitesUsed(), 8);
+}
+
 TEST(Scene, LetsItsFlowSensorsMeasure) {
   using projectairsim::OpticalFlowMessage;
   auto sensor = MakeFlowSensor();

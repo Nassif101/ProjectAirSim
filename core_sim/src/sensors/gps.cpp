@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <deque>
+#include <string>
 #include <vector>
 
 #include "constant.hpp"
@@ -18,6 +19,7 @@
 #include "core_sim/topic.hpp"
 #include "json.hpp"
 #include "sensor_impl.hpp"
+#include "sky_view.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -80,7 +82,11 @@ struct GpsData {
 
   TimeNano time_stamp = 0;
   TimeMilli time_utc_millis = 0;
+  int satellites_used = 0;
 };
+
+// What it hears if nothing is ever in the way
+const GpsReception kOpenSky{15, true};
 
 class Gps::Impl : public SensorImpl {
  public:
@@ -93,6 +99,8 @@ class Gps::Impl : public SensorImpl {
   void Load(ConfigJson config_json);
 
   void Initialize(const Kinematics&, const Environment&);
+
+  void LookAt(Surroundings* surroundings, const std::string& robot);
 
   const GpsParams& GetGpsSettings() const;
 
@@ -115,6 +123,7 @@ class Gps::Impl : public SensorImpl {
   struct TrueState {
     TimeNano time;
     GeoPoint geo_point;
+    Vector3 place;  // in the scene
     Vector3 velocity;
   };
 
@@ -123,6 +132,9 @@ class Gps::Impl : public SensorImpl {
   const TrueState& GetMeasuredState(TimeNano sim_time);
 
   void UpdateDrift(TimeNano sim_time);
+
+  // Finds out how well it hears the satellites
+  void LookAtSky(const TrueState& measured);
 
   friend class Gps::Loader;
 
@@ -149,6 +161,12 @@ class Gps::Impl : public SensorImpl {
   TimeNano last_drift_time_ = 0;
 
   SensorNoise noise_;
+
+  SkyView sky_view_;
+  Surroundings* surroundings_ = nullptr;
+  GpsReception reception_;
+  TimeNano last_look_time_ = 0;
+  bool has_complained_ = false;
 
   GpsData fix_;     // The newest one that it has
   GpsData output_;  // The last one that it told
@@ -189,6 +207,12 @@ GpsMessage Gps::getOutput() const {
 }
 
 void Gps::EndUpdate() { static_cast<Gps::Impl*>(pimpl.get())->EndUpdate(); }
+
+bool Gps::LooksAround() const { return GetGpsSettings().needs_open_sky; }
+
+void Gps::LookAt(Surroundings* surroundings, const std::string& robot) {
+  static_cast<Gps::Impl*>(pimpl.get())->LookAt(surroundings, robot);
+}
 
 Gps::Impl::Impl(const std::string& id, bool is_enabled,
                 const std::string& parent_link, const Logger& logger,
@@ -232,6 +256,14 @@ void Gps::Impl::Initialize(const Kinematics& kinematics,
                    gps_settings_.vertical_drift_sigma)
                .cwiseProduct(noise_.NextVector());
   last_drift_time_ = 0;
+
+  reception_ = kOpenSky;
+  last_look_time_ = 0;
+}
+
+void Gps::Impl::LookAt(Surroundings* surroundings, const std::string& robot) {
+  sky_view_ = SkyView(robot);
+  surroundings_ = surroundings;
 }
 
 void Gps::Impl::CreateTopics() {
@@ -254,13 +286,16 @@ void Gps::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
   std::lock_guard<std::mutex> lock(update_lock_);
   UpdateFault(sim_time);
 
+  const TrueState& measured = GetMeasuredState(sim_time);
+  const bool is_first = next_fix_time_ == 0;
+  const bool is_time_for_fix = sim_time >= next_fix_time_;
+  if (is_time_for_fix && gps_settings_.needs_open_sky) LookAtSky(measured);
+
   //! Apply filter order filter for HDOP & VDOP & update GPS fix type
   UpdateFixType(fix_, sim_dt_nanos / 1.0e9);
 
-  const TrueState& measured = GetMeasuredState(sim_time);
-
   //! Keep the last fix until it is time for a new one
-  if (sim_time < next_fix_time_) return;
+  if (!is_time_for_fix) return;
   const TimeNano period =
       gps_settings_.update_frequency > 0.0f
           ? static_cast<TimeNano>(1.0e9 / gps_settings_.update_frequency)
@@ -269,19 +304,28 @@ void Gps::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
   if (next_fix_time_ <= sim_time) next_fix_time_ = sim_time + period;
 
   UpdateDrift(sim_time);
-  const Vector3 position_error = GetDriftVector(0, sim_time) + drift_ +
-                                 Vector3(gps_settings_.horizontal_noise_sigma,
-                                         gps_settings_.horizontal_noise_sigma,
-                                         gps_settings_.vertical_noise_sigma)
-                                     .cwiseProduct(noise_.NextVector());
+  const Vector3 stretch = reception_.stretch.cast<float>();
+  const Vector3 noise = Vector3(gps_settings_.horizontal_noise_sigma,
+                                gps_settings_.horizontal_noise_sigma,
+                                gps_settings_.vertical_noise_sigma)
+                            .cwiseProduct(noise_.NextVector());
+  const Vector3 position_error = GetDriftVector(0, sim_time) +
+                                 stretch.cwiseProduct(drift_ + noise) +
+                                 reception_.error.cast<float>();
+  const Vector3 velocity_error = gps_settings_.velocity_noise_sigma *
+                                 stretch.cwiseProduct(noise_.NextVector());
 
   fix_.time_stamp = sim_time;
   fix_.time_utc_millis =
       static_cast<uint64_t>(measured.time / 1.0e6);  // nanoseconds to millisec
-  fix_.geo_point = EarthUtils::NedToGeodetic(position_error,
-                                             HomeGeoPoint(measured.geo_point));
-  fix_.velocity = measured.velocity +
-                  gps_settings_.velocity_noise_sigma * noise_.NextVector();
+  fix_.satellites_used = reception_.satellites;
+  // Without enough satellites, it keeps telling the last position that it knew.
+  // At first, that is the place where it was switched on.
+  if (reception_.has_fix || is_first) {
+    fix_.geo_point = EarthUtils::NedToGeodetic(
+        position_error, HomeGeoPoint(measured.geo_point));
+    fix_.velocity = measured.velocity + velocity_error;
+  }
 
   if (!Tell(fix_, &output_)) return;
   // A frozen receiver still tells the right time
@@ -292,7 +336,7 @@ void Gps::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
                      output_.geo_point.latitude, output_.geo_point.longitude,
                      output_.geo_point.altitude, output_.epv, output_.eph,
                      output_.position_cov_type, output_.fix_type,
-                     output_.velocity);
+                     output_.velocity, output_.satellites_used);
 
   //! Publish GPS sensor output msg
   topic_manager_.PublishTopic(gps_topic_, (Message&)gps_msg);
@@ -301,6 +345,7 @@ void Gps::Impl::Update(const TimeNano sim_time, const TimeNano sim_dt_nanos) {
 // The state from `update_latency` ago, or the oldest one there is.
 const Gps::Impl::TrueState& Gps::Impl::GetMeasuredState(TimeNano sim_time) {
   past_.push_back({sim_time, ground_truth_.environment->env_info.geo_point,
+                   ground_truth_.kinematics->pose.position,
                    ground_truth_.kinematics->twist.linear});
   const TimeNano measured_time =
       sim_time - std::llround(gps_settings_.update_latency * 1.0e6) * 1000;
@@ -329,18 +374,62 @@ void Gps::Impl::UpdateDrift(TimeNano sim_time) {
                .cwiseProduct(noise_.NextVector());
 }
 
+void Gps::Impl::LookAtSky(const TrueState& measured) {
+  if (surroundings_ == nullptr) {
+    if (!has_complained_) {
+      logger_.LogError(name_,
+                       "[%s] '%s' does not work in this program yet, so this "
+                       "GPS always has an open sky.",
+                       id_.c_str(), Constant::Config::needs_open_sky);
+      has_complained_ = true;
+    }
+    return;
+  }
+  // The satellites hardly move, and neither does the robot in this time
+  constexpr double kPause = 0.1;        // s
+  constexpr double kTimeToAdapt = 1.0;  // s, a GPS smooths what it hears
+  const double pause = (measured.time - last_look_time_) * 1e-9;
+  const bool is_first = last_look_time_ == 0;
+  if (!is_first && pause < kPause) return;
+  last_look_time_ = measured.time;
+
+  // Another seed also stands for another time of the day
+  constexpr double kHour = 3600.0;  // s
+  const double time =
+      measured.time * 1e-9 + kHour * (gps_settings_.noise_seed % 1000);
+  GpsReception now = sky_view_.Look(
+      measured.geo_point, time, measured.place.cast<double>(), surroundings_);
+  if (now.has_fix && reception_.has_fix && !is_first) {
+    const double share = 1.0 - std::exp(-pause / kTimeToAdapt);
+    now.stretch =
+        reception_.stretch + share * (now.stretch - reception_.stretch);
+    now.error = reception_.error + share * (now.error - reception_.error);
+  }
+  reception_ = now;
+}
+
 void Gps::Impl::UpdateFixType(GpsData& gps_data, const TimeSec& dt) {
+  if (!reception_.has_fix) {
+    // It has to find its position again
+    epv_filter.Reset();
+    eph_filter.Reset();
+  }
   // Update eph & epv using first order filter
   epv_filter.UpdateOutput(dt);
   eph_filter.UpdateOutput(dt);
-  gps_data.epv = epv_filter.GetOutput();
-  gps_data.eph = eph_filter.GetOutput();
 
-  // Determine GPS fix type
+  // Determine GPS fix type. Beside walls the position gets worse, but it is
+  // still one.
+  const float eph = eph_filter.GetOutput();
   gps_data.fix_type =
-      gps_data.eph <= gps_settings_.eph_min_3d   ? GnssFixType::GNSS_FIX_3D_FIX
-      : gps_data.eph <= gps_settings_.eph_min_2d ? GnssFixType::GNSS_FIX_2D_FIX
-                                                 : GnssFixType::GNSS_FIX_NO_FIX;
+      eph <= gps_settings_.eph_min_3d   ? GnssFixType::GNSS_FIX_3D_FIX
+      : eph <= gps_settings_.eph_min_2d ? GnssFixType::GNSS_FIX_2D_FIX
+                                        : GnssFixType::GNSS_FIX_NO_FIX;
+
+  const Eigen::Vector3d& stretch = reception_.stretch;
+  gps_data.epv = epv_filter.GetOutput() * static_cast<float>(stretch.z());
+  gps_data.eph = eph * static_cast<float>(
+                           std::sqrt(0.5 * stretch.head<2>().squaredNorm()));
 }
 
 GpsMessage Gps::Impl::getOutput() {
@@ -348,7 +437,7 @@ GpsMessage Gps::Impl::getOutput() {
                     output_.geo_point.latitude, output_.geo_point.longitude,
                     output_.geo_point.altitude, output_.epv, output_.eph,
                     output_.position_cov_type, output_.fix_type,
-                    output_.velocity);
+                    output_.velocity, output_.satellites_used);
 }
 
 void Gps::Impl::RegisterServiceMethod() {
@@ -413,6 +502,8 @@ void Gps::Loader::LoadGpsSettings(const json& json) {
     }
   };
   auto& settings = impl_.gps_settings_;
+  settings.needs_open_sky = JsonUtils::GetBoolean(
+      json, Constant::Config::needs_open_sky, settings.needs_open_sky);
   load_positive(Constant::Config::update_frequency, settings.update_frequency);
   load_positive(Constant::Config::update_latency, settings.update_latency);
   load_positive(Constant::Config::horizontal_noise_sigma,

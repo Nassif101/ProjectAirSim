@@ -5,7 +5,9 @@
 // Tests for IMU sensors
 
 #include <cmath>
+#include <memory>
 #include <set>
+#include <string>
 #include <vector>
 
 #include "core_sim/config_json.hpp"
@@ -17,6 +19,7 @@
 #include "core_sim/sensors/sensor.hpp"
 #include "core_sim/service_manager.hpp"
 #include "gtest/gtest.h"
+#include "ray_targets.hpp"
 #include "state_manager.hpp"
 #include "topic_manager.hpp"
 
@@ -25,10 +28,16 @@ namespace projectairsim {
 
 class Robot {
  public:
+  inline static int complaints = 0;  // about a missing view of the sky
+
   static Gps MakeGps(const std::string& id, bool is_enabled,
                      const std::string& parent_link) {
     auto logger_callback = [](const std::string& component, LogLevel level,
-                              const std::string& message) {};
+                              const std::string& message) {
+      if (level == LogLevel::kError &&
+          message.find("needs-open-sky") != std::string::npos)
+        ++complaints;
+    };
     Logger logger(logger_callback);
     const std::string& parent_topic_path = "/gps_test_topic";
     return Gps(id, is_enabled, parent_link, logger, TopicManager(logger),
@@ -83,10 +92,17 @@ class GpsFlight {
     projectairsim::Robot::InitializeGps(gps_, kinematics_, environment_);
   }
 
+  void LookAt(projectairsim::Surroundings* surroundings) {
+    gps_.LookAt(surroundings, "Drone");
+  }
+
+  bool LooksAround() const { return gps_.LooksAround(); }
+
   // What the GPS says at `time`, with the robot at `position` (NED, m).
   json Read(TimeNano time, const Vector3& position = Vector3::Zero(),
             const Vector3& velocity = Vector3::Zero(), TimeNano dt = kStep) {
     environment_.SetPosition(position);
+    kinematics_.pose.position = position;
     kinematics_.twist.linear = velocity;
     gps_.Update(time, dt);
     return gps_.getOutput().getData();
@@ -233,7 +249,7 @@ TEST(Gps, MessageKeepsPositionPrecision) {
   const double centimeter = 1.0e-7;  // degrees, about 1 cm
   const projectairsim::GpsMessage gps_msg(
       0, 0, latitude + centimeter, longitude + centimeter, 122.0f, 0.1f, 0.1f,
-      0, 3, projectairsim::Vector3::Zero());
+      0, 3, projectairsim::Vector3::Zero(), 15);
   // Act: send the message through serialization, as clients receive it.
   projectairsim::GpsMessage received;
   received.Deserialize(gps_msg.Serialize());
@@ -442,3 +458,280 @@ TEST(Gps, RejectsImpossibleSettings) {
         << wrong;
   }
 }
+
+namespace {
+
+// Counts how often something looks at it
+class Counter : public projectairsim::RayTarget {
+ public:
+  void Prepare(const Eigen::AlignedBox3d& /*region*/) override { ++looks; }
+  void Find(const projectairsim::Ray& /*ray*/,
+            const projectairsim::HiddenThings& /*hidden*/,
+            projectairsim::RayHit* /*hit*/) const override {}
+
+  int looks = 0;
+};
+
+// A GPS that hears no satellites through walls and roofs
+class GpsNearHouses : public testing::Test {
+ protected:
+  // Two opposite corners (NED, m)
+  void AddBox(const Eigen::Vector3d& low, const Eigen::Vector3d& high,
+              const std::string& name = "House") {
+    surroundings_.Add(std::make_shared<projectairsim::Box>(
+        surroundings_.GetThings().Add(name), low, high));
+  }
+
+  // Everything that is south of 10 m north has an open sky, or nearly
+  void AddRoof() { AddBox({10, -90, -5}, {190, 90, -5.2}); }
+
+  // What the GPS says after some seconds at this place
+  json Wait(GpsFlight* flight, double seconds, const Vector3& place) {
+    const TimeNano end = time_ + std::llround(seconds * 1e9);
+    json reading;
+    while (time_ < end) {
+      time_ += kStep;
+      reading = flight->Read(time_, place);
+    }
+    return reading;
+  }
+
+  const json kSettings = {
+      {"needs-open-sky", true}, {"eph-final", 0.7}, {"epv-final", 1.1}};
+  const Vector3 kOutside{-100, 0, -2}, kInside{100, 0, -2};
+  projectairsim::Surroundings surroundings_;
+  TimeNano time_ = 0;
+};
+
+TEST_F(GpsNearHouses, HasAnOpenSkyByDefault) {
+  AddRoof();
+  GpsFlight flight(json::object());
+  EXPECT_FALSE(flight.LooksAround());
+  EXPECT_TRUE(GpsFlight(kSettings).LooksAround());
+  flight.LookAt(&surroundings_);
+  const json reading = Wait(&flight, 5, kInside);
+  EXPECT_EQ(reading["fix_type"], 3);
+  EXPECT_EQ(reading["satellites_used"], 15);
+  EXPECT_LT((GpsFlight::Position(reading) - kInside).norm(), 0.01);
+}
+
+TEST_F(GpsNearHouses, LosesItsPositionUnderARoof) {
+  AddRoof();
+  GpsFlight flight(kSettings);
+  flight.LookAt(&surroundings_);
+  json reading = Wait(&flight, 5, kOutside);
+  EXPECT_EQ(reading["fix_type"], 3);
+  EXPECT_GT(reading["satellites_used"], 20);
+
+  // It goes on to tell where it was
+  const Vector3 last = GpsFlight::Position(Wait(&flight, 1, kInside));
+  reading = Wait(&flight, 5, kInside + Vector3(0, 30, 0));
+  EXPECT_EQ(reading["fix_type"], 0);
+  EXPECT_EQ(reading["satellites_used"], 0);
+  EXPECT_GT(reading["eph"], 90);
+  EXPECT_GT(reading["epv"], 90);
+  EXPECT_EQ(GpsFlight::Position(reading), last);
+  EXPECT_NEAR(reading["time_utc_millis"].get<double>(), time_ * 1e-6, 1);
+
+  // Outside again, it takes about 3 s until the position is good enough
+  const Vector3 elsewhere = kOutside + Vector3(0, 20, 0);
+  EXPECT_EQ(Wait(&flight, 2, elsewhere)["fix_type"], 0);
+  reading = Wait(&flight, 2, elsewhere);
+  EXPECT_EQ(reading["fix_type"], 3);
+  EXPECT_LT((GpsFlight::Position(reading) - elsewhere).norm(), 0.01);
+}
+
+TEST_F(GpsNearHouses, TellsWhereItWasSwitchedOn) {
+  AddRoof();
+  GpsFlight flight(kSettings);
+  flight.LookAt(&surroundings_);
+  Wait(&flight, 1, kInside);
+  const json reading = Wait(&flight, 5, kInside + Vector3(3, 4, 0));
+  EXPECT_EQ(reading["fix_type"], 0);
+  EXPECT_LT((GpsFlight::Position(reading) - kInside).norm(), 0.01);
+}
+
+// All its errors grow in the same way as the numbers that it tells
+TEST_F(GpsNearHouses, IsLessExactBesideAWall) {
+  AddBox({2, -60, 0}, {12, 60, -10});
+  json settings = kSettings;
+  settings.update({{"horizontal-noise-sigma", 0.5},
+                   {"vertical-noise-sigma", 0.5},
+                   {"velocity-noise-sigma", 0.5},
+                   {"horizontal-drift-sigma", 2.0},
+                   {"vertical-drift-sigma", 2.0}});
+  // They have the same random numbers
+  GpsFlight beside_wall(settings), in_open(settings);
+  projectairsim::Surroundings nothing;
+  beside_wall.LookAt(&surroundings_);
+  in_open.LookAt(&nothing);
+  const Vector3 place(0, 0, -2);
+  Wait(&beside_wall, 10, place);
+  time_ = 0;
+  Wait(&in_open, 10, place);
+
+  std::vector<Vector3> here, there, speeds_here, speeds_there;
+  json walled, open;
+  for (int i = 0; i < 1000; ++i) {
+    time_ += kStep;
+    walled = beside_wall.Read(time_, place);
+    open = in_open.Read(time_, place);
+    here.push_back(GpsFlight::Position(walled) - place);
+    there.push_back(GpsFlight::Position(open) - place);
+    speeds_here.push_back(GpsFlight::Velocity(walled));
+    speeds_there.push_back(GpsFlight::Velocity(open));
+  }
+  const auto get_mean = [](const std::vector<Vector3>& values) -> Vector3 {
+    Vector3 sum = Vector3::Zero();
+    for (const Vector3& value : values) sum += value;
+    return sum / static_cast<float>(values.size());
+  };
+  const auto get_stretch = [&](std::vector<Vector3> larger,
+                               std::vector<Vector3> smaller) -> Vector3 {
+    const Vector3 larger_mean = get_mean(larger);
+    const Vector3 smaller_mean = get_mean(smaller);
+    for (Vector3& value : larger) value -= larger_mean;
+    for (Vector3& value : smaller) value -= smaller_mean;
+    return Size(larger).cwiseQuotient(Size(smaller));
+  };
+  const Vector3 stretch = get_stretch(here, there);
+  // It only hears satellites in the south, or high up
+  EXPECT_GT(stretch.x(), 1.8f);
+  EXPECT_LT(stretch.x(), 3.5f);
+  EXPECT_GT(stretch.y(), 1.1f);
+  EXPECT_LT(stretch.y(), stretch.x());
+  EXPECT_GT(stretch.z(), 1.1f);
+  EXPECT_LT(stretch.z(), stretch.x());
+  EXPECT_LT((get_stretch(speeds_here, speeds_there) - stretch).norm(), 0.02f);
+  EXPECT_LT(walled["satellites_used"], open["satellites_used"]);
+  EXPECT_NEAR(walled["eph"].get<float>() / open["eph"].get<float>(),
+              std::sqrt(stretch.head<2>().squaredNorm() / 2), 0.02);
+  EXPECT_NEAR(walled["epv"].get<float>() / open["epv"].get<float>(),
+              stretch.z(), 0.02);
+  // The rest comes from echoes. The drift is stretched, too.
+  const Vector3 echo = get_mean(here) - stretch.cwiseProduct(get_mean(there));
+  EXPECT_GT(echo.norm(), 0.05f);
+  EXPECT_LT(echo.norm(), 3.0f);
+}
+
+TEST_F(GpsNearHouses, NeedsAMomentToNoticeAWall) {
+  AddBox({2, -60, 0}, {12, 60, -10});
+  GpsFlight flight(kSettings);
+  flight.LookAt(&surroundings_);
+  const Vector3 beside_wall(0, 0, -2);
+  const float before = Wait(&flight, 10, kOutside)["eph"];
+  const float soon = Wait(&flight, 1, beside_wall)["eph"];
+  const float later = Wait(&flight, 9, beside_wall)["eph"];
+  EXPECT_NEAR((soon - before) / (later - before), 1 - std::exp(-1), 0.08);
+}
+
+// Before that it told no position, so there is nothing to smooth
+TEST_F(GpsNearHouses, KnowsAWallAtOnceWhenItFindsItsPosition) {
+  AddRoof();
+  AddBox({2, -60, 0}, {12, 60, -10});
+  projectairsim::Surroundings no_wall;
+  no_wall.Add(std::make_shared<projectairsim::Box>(
+      no_wall.GetThings().Add("Roof"), Eigen::Vector3d(10, -90, -5),
+      Eigen::Vector3d(190, 90, -5.2)));
+  for (const double seconds_inside : {0.0, 5.0}) {
+    GpsFlight walled(kSettings), open(kSettings);
+    walled.LookAt(&surroundings_);
+    open.LookAt(&no_wall);
+    time_ = 0;
+    // How many times less exact it is because of the wall
+    const auto compare = [&](double seconds, const Vector3& place) -> double {
+      const TimeNano start = time_;
+      const float with_wall = Wait(&walled, seconds, place)["eph"];
+      time_ = start;
+      const float without = Wait(&open, seconds, place)["eph"];
+      return with_wall / without;
+    };
+    if (seconds_inside > 0) compare(seconds_inside, kInside);
+    const Vector3 beside_wall(0, 0, -2);
+    const double at_once = compare(0.15, beside_wall);
+    EXPECT_GT(at_once, 1.5) << seconds_inside;
+    EXPECT_NEAR(at_once, compare(10, beside_wall), 0.02) << seconds_inside;
+  }
+}
+
+TEST_F(GpsNearHouses, HearsWhatThereWasWhenItMeasured) {
+  AddRoof();
+  json settings = kSettings;
+  settings["update-latency"] = 1.0;
+  GpsFlight flight(settings);
+  flight.LookAt(&surroundings_);
+  Wait(&flight, 5, kOutside);
+  EXPECT_GT(Wait(&flight, 0.9, kInside)["satellites_used"], 20);
+  EXPECT_EQ(Wait(&flight, 0.3, kInside)["satellites_used"], 0);
+}
+
+TEST_F(GpsNearHouses, KeepsItsRandomErrors) {
+  AddRoof();
+  json settings = kSettings;
+  settings.update({{"horizontal-noise-sigma", 0.5},
+                   {"horizontal-drift-sigma", 2.0},
+                   {"horizontal-drift-time-constant", 5.0},
+                   {"velocity-noise-sigma", 0.5}});
+  std::vector<json> readings;
+  for (const Vector3& place : {kInside, kOutside}) {
+    GpsFlight flight(settings);
+    flight.LookAt(&surroundings_);
+    time_ = 0;
+    Wait(&flight, 5, kOutside);
+    Wait(&flight, 5, place);
+    readings.push_back(Wait(&flight, 1, kOutside));
+  }
+  for (const char* key : {"latitude", "longitude", "altitude", "velocity"})
+    EXPECT_EQ(readings[0][key], readings[1][key]) << key;
+}
+
+TEST_F(GpsNearHouses, HasOtherSatellitesWithAnotherSeed) {
+  AddBox({2, -60, 0}, {12, 60, -10});
+  const auto get_eph = [this](int seed, const std::string& id) -> float {
+    json settings = kSettings;
+    settings["noise-seed"] = seed;
+    GpsFlight flight(settings, id);
+    flight.LookAt(&surroundings_);
+    time_ = 0;
+    return Wait(&flight, 10, {0, 0, -2})["eph"];
+  };
+  const float eph = get_eph(1, "Gps1");
+  EXPECT_EQ(get_eph(1, "Gps2"), eph);
+  EXPECT_GT(std::abs(get_eph(2, "Gps1") - eph), 0.01f);
+}
+
+TEST_F(GpsNearHouses, IsNotBlockedByItsOwnRobot) {
+  AddBox({-101, -1, -2.6}, {-99, 1, -2.5}, "Drone");
+  GpsFlight flight(kSettings);
+  flight.LookAt(&surroundings_);
+  EXPECT_GT(Wait(&flight, 1, kOutside)["satellites_used"], 20);
+  // Below this one, it only hears those that are low
+  AddBox({-101, -1, -2.6}, {-99, 1, -2.5}, "Other drone");
+  const int number = Wait(&flight, 1, kOutside)["satellites_used"];
+  EXPECT_GT(number, 4);
+  EXPECT_LT(number, 14);
+}
+
+TEST_F(GpsNearHouses, LooksTenTimesPerSecond) {
+  const auto counter = std::make_shared<Counter>();
+  surroundings_.Add(counter);
+  GpsFlight flight(kSettings);
+  flight.LookAt(&surroundings_);
+  flight.Read(kStep);
+  const int first = counter->looks;
+  EXPECT_GT(first, 0);
+  time_ = kStep;
+  Wait(&flight, 10, Vector3::Zero());
+  EXPECT_NEAR(counter->looks / first, 100, 3);
+}
+
+TEST_F(GpsNearHouses, ComplainsOnceIfItCannotLookAround) {
+  projectairsim::Robot::complaints = 0;
+  GpsFlight flight(kSettings);
+  const json reading = Wait(&flight, 5, kInside);
+  EXPECT_EQ(reading["fix_type"], 3);
+  EXPECT_EQ(reading["satellites_used"], 15);
+  EXPECT_EQ(projectairsim::Robot::complaints, 1);
+}
+
+}  // namespace

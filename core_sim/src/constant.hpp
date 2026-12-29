@@ -290,6 +290,7 @@ class Constant {
     static constexpr const char* uncorrelated_noise_sigma =
         "uncorrelated-noise-sigma";
     static constexpr const char* update_latency = "update-latency";
+    static constexpr const char* needs_open_sky = "needs-open-sky";
     static constexpr const char* update_frequency = "update-frequency";
     static constexpr const char* startup_delay = "startup-delay";
     // Battery sensor config parameters

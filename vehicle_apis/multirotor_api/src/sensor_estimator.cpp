@@ -25,6 +25,8 @@ constexpr int k3dFix = 3;
 // does not know everything about the sensors and the flight
 constexpr double kGpsNoise = 0.01;              // m
 constexpr double kGpsSpeedNoise = 0.02;         // m/s
+constexpr double kGpsDrift = 1.0;               // m, under an open sky
+constexpr double kGpsDriftLasts = 10;           // s, beside walls
 constexpr double kBarometerNoise = 0.05;        // m
 constexpr double kHeadingNoise = 2 * kDegrees;  // for each reading
 constexpr double kRestNoise = 0.01;             // m/s, for each step
@@ -328,6 +330,7 @@ void SensorEstimator::SmoothTurnRate(const Vector& turn_rate, double dt) {
 void SensorEstimator::ReadGps() {
   const GpsMessage fix = gps_->getOutput();
   if (fix.GetTimeStamp() == last_gps_time_) return;
+  const double pause = (fix.GetTimeStamp() - last_gps_time_) * 1e-9;
   last_gps_time_ = fix.GetTimeStamp();
   const TimeNano measured =
       static_cast<TimeNano>(fix.GetTimeUtcMillis()) * 1'000'000;
@@ -338,15 +341,30 @@ void SensorEstimator::ReadGps() {
       EarthUtils::GeodeticToNed(fix.GetGeoPoint(),
                                 robot_.GetEnvironment().home_geo_point)
           .cast<double>();
-  filter_.AddPosition(
-      measured, position.x(), position.y(),
-      std::max<double>(kGpsNoise, settings.horizontal_noise_sigma));
-  filter_.AddGpsHeight(
-      measured, position.z(),
-      std::max<double>(kGpsNoise, settings.vertical_noise_sigma));
+  // Beside walls it tells that it is less exact than usual. It is mostly wrong
+  // in the same way for a while, so many fixes tell no more than one.
+  const auto compare = [&settings](double told, double usual) {
+    return settings.needs_open_sky && told > usual && usual > 0.0 ? told / usual
+                                                                  : 1.0;
+  };
+  const double level = compare(fix.GetEph(), settings.eph_final);
+  const double height = compare(fix.GetEpv(), settings.epv_final);
+  const double fixes = std::max(kGpsDriftLasts / pause, 1.0);
+  const auto get_noise = [fixes](double times, double noise, double drift) {
+    return std::hypot(
+        times * std::max(kGpsNoise, noise),
+        (times - 1.0) * std::max(kGpsDrift, drift) * std::sqrt(fixes));
+  };
+  filter_.AddPosition(measured, position.x(), position.y(),
+                      get_noise(level, settings.horizontal_noise_sigma,
+                                settings.horizontal_drift_sigma));
+  filter_.AddGpsHeight(measured, position.z(),
+                       get_noise(height, settings.vertical_noise_sigma,
+                                 settings.vertical_drift_sigma));
   filter_.AddVelocity(
       measured, fix.GetVelocity().cast<double>(),
-      std::max<double>(kGpsSpeedNoise, settings.velocity_noise_sigma));
+      std::max(level, height) *
+          std::max<double>(kGpsSpeedNoise, settings.velocity_noise_sigma));
   is_ready_ = true;
 }
 

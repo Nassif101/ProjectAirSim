@@ -211,13 +211,16 @@ TEST(Message, SensorMessagesOfferTheirValues) {
   EXPECT_EQ(imu.GetTimeStamp(), 5);
 
   const projectairsim::GpsMessage gps(6, 7, 47.5, -122.5, 8, 0.1f, 0.2f, 0, 3,
-                                      vector);
+                                      vector, 12);
   EXPECT_EQ(gps.GetTimeStamp(), 6);
   EXPECT_EQ(gps.GetTimeUtcMillis(), 7);
   EXPECT_EQ(gps.GetGeoPoint().latitude, 47.5);
   EXPECT_EQ(gps.GetGeoPoint().longitude, -122.5);
   EXPECT_EQ(gps.GetGeoPoint().altitude, 8);
+  EXPECT_EQ(gps.GetEpv(), 0.1f);
+  EXPECT_EQ(gps.GetEph(), 0.2f);
   EXPECT_EQ(gps.GetFixType(), 3);
+  EXPECT_EQ(gps.GetSatellitesUsed(), 12);
   EXPECT_EQ(gps.GetVelocity(), vector);
 
   EXPECT_EQ(projectairsim::BarometerMessage(9, 10, 11, 12).GetAltitude(), 10);

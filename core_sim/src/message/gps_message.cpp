@@ -24,7 +24,8 @@ class GpsMessage::Impl : public MessageImpl {
 
   Impl(TimeNano time_stamp, TimeMilli time_utc_millis, double latitude,
        double longitude, float altitude, float epv, float eph,
-       int position_cov_type, int fix_type, Vector3 velocity);
+       int position_cov_type, int fix_type, Vector3 velocity,
+       int satellites_used);
 
   ~Impl() override {}
 
@@ -33,7 +34,8 @@ class GpsMessage::Impl : public MessageImpl {
   void Deserialize(const std::string& buffer) override;
 
   MSGPACK_DEFINE_MAP(time_stamp, time_utc_millis, latitude, longitude, altitude,
-                     epv, eph, position_cov_type, fix_type, velocity);
+                     epv, eph, position_cov_type, fix_type, velocity,
+                     satellites_used);
   json getData() const;
 
   TimeNano GetTimeStamp() const { return time_stamp; }
@@ -41,8 +43,11 @@ class GpsMessage::Impl : public MessageImpl {
   GeoPoint GetGeoPoint() const {
     return GeoPoint(latitude, longitude, altitude);
   }
+  float GetEph() const { return eph; }
+  float GetEpv() const { return epv; }
   int GetFixType() const { return fix_type; }
   Vector3 GetVelocity() const { return velocity.ToVector3(); }
+  int GetSatellitesUsed() const { return satellites_used; }
 
  private:
   TimeNano time_stamp;
@@ -55,6 +60,7 @@ class GpsMessage::Impl : public MessageImpl {
   int position_cov_type;  // Position covariance type
   int fix_type;           // GnssFixType Enum
   Vector3Msgpack velocity;
+  int satellites_used;
 };
 
 GpsMessage::GpsMessage() : Message(std::make_shared<GpsMessage::Impl>()) {}
@@ -62,10 +68,10 @@ GpsMessage::GpsMessage() : Message(std::make_shared<GpsMessage::Impl>()) {}
 GpsMessage::GpsMessage(TimeNano time_stamp, TimeMilli time_utc_millis,
                        double latitude, double longitude, float altitude,
                        float epv, float eph, int position_cov_type,
-                       int fix_type, Vector3 velocity)
+                       int fix_type, Vector3 velocity, int satellites_used)
     : Message(std::make_shared<GpsMessage::Impl>(
           time_stamp, time_utc_millis, latitude, longitude, altitude, epv, eph,
-          position_cov_type, fix_type, velocity)) {}
+          position_cov_type, fix_type, velocity, satellites_used)) {}
 
 GpsMessage::~GpsMessage() {}
 
@@ -81,12 +87,24 @@ GeoPoint GpsMessage::GetGeoPoint() const {
   return static_cast<GpsMessage::Impl*>(pimpl_.get())->GetGeoPoint();
 }
 
+float GpsMessage::GetEph() const {
+  return static_cast<GpsMessage::Impl*>(pimpl_.get())->GetEph();
+}
+
+float GpsMessage::GetEpv() const {
+  return static_cast<GpsMessage::Impl*>(pimpl_.get())->GetEpv();
+}
+
 int GpsMessage::GetFixType() const {
   return static_cast<GpsMessage::Impl*>(pimpl_.get())->GetFixType();
 }
 
 Vector3 GpsMessage::GetVelocity() const {
   return static_cast<GpsMessage::Impl*>(pimpl_.get())->GetVelocity();
+}
+
+int GpsMessage::GetSatellitesUsed() const {
+  return static_cast<GpsMessage::Impl*>(pimpl_.get())->GetSatellitesUsed();
 }
 
 std::string GpsMessage::Serialize() const {
@@ -106,7 +124,7 @@ GpsMessage::Impl::Impl() : MessageImpl(MessageType::kGps) {}
 GpsMessage::Impl::Impl(TimeNano time_stamp, TimeMilli time_utc_millis,
                        double latitude, double longitude, float altitude,
                        float epv, float eph, int position_cov_type,
-                       int fix_type, Vector3 velocity)
+                       int fix_type, Vector3 velocity, int satellites_used)
     : MessageImpl(MessageType::kGps),
       time_stamp(time_stamp),
       time_utc_millis(time_utc_millis),
@@ -117,7 +135,8 @@ GpsMessage::Impl::Impl(TimeNano time_stamp, TimeMilli time_utc_millis,
       eph(eph),
       position_cov_type(position_cov_type),
       fix_type(fix_type),
-      velocity(velocity) {}
+      velocity(velocity),
+      satellites_used(satellites_used) {}
 
 std::string GpsMessage::Impl::Serialize() {
   std::stringstream stream;
@@ -143,7 +162,8 @@ json GpsMessage::Impl::getData() const {
                {"eph", eph},
                {"position_cov_type", position_cov_type},
                {"fix_type", fix_type},
-               {"velocity", vel}});
+               {"velocity", vel},
+               {"satellites_used", satellites_used}});
 }
 
 }  // namespace projectairsim
