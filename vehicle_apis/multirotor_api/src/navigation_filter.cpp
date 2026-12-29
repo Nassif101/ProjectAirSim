@@ -33,6 +33,13 @@ constexpr double kPositionAtStart = 0.01;  // m
 constexpr double kUnknown = 1000;          // m
 
 constexpr double kUnknownHeading = M_PI;  // rad
+constexpr double kUnknownSpeed = 30;      // m/s
+
+// So long the IMU can tell the speed alone, as in PX4 (EKF2_NOAID_TOUT). After
+// that, it is guessed to be about zero.
+constexpr double kLongestGap = 5;       // s
+constexpr double kGuessInterval = 0.2;  // s
+constexpr double kGuessedSpeed = 3;     // m/s, so far it can be off
 
 // The uncertainty does not have to grow in every step
 constexpr double kGrowthInterval = 0.01;  // s
@@ -81,6 +88,7 @@ void NavigationFilter::Start(TimeNano time, const State& state) {
   turn_rate_bias_.setZero();
   barometer_offset_ = gps_height_offset_ = ground_ = 0;
   has_position_ = has_height_ = has_heading_ = false;
+  speed_time_ = guess_time_ = time;
 
   StateVector uncertainty;
   uncertainty << kTiltAtStart, kTiltAtStart, kHeadingAtStart,
@@ -123,6 +131,29 @@ void NavigationFilter::AddMotion(TimeNano time, const Vector& specific_force,
   new_force_ += force * dt;
   new_rotation_ += middle.toRotationMatrix() * dt;
   if (new_time_ >= kGrowthInterval) GrowUncertainty();
+  if (!KnowsSpeed()) GuessSpeed();
+}
+
+bool NavigationFilter::KnowsSpeed() const {
+  return (time_ - speed_time_) * 1e-9 <= kLongestGap;
+}
+
+void NavigationFilter::NoticeSpeed() {
+  if (!KnowsSpeed()) {
+    // It can be anywhere by now, and the wind can have carried it
+    has_position_ = false;
+    for (int axis = 0; axis < 2; ++axis)
+      Forget(kVelocity + axis, kUnknownSpeed);
+  }
+  speed_time_ = time_;
+}
+
+// If a level robot seems to get faster, it really leans a bit
+void NavigationFilter::GuessSpeed() {
+  if ((time_ - guess_time_) * 1e-9 < kGuessInterval) return;
+  guess_time_ = time_;
+  for (int axis = 0; axis < 2; ++axis)
+    Correct({kVelocity + axis}, -state_.velocity[axis], kGuessedSpeed);
 }
 
 void NavigationFilter::AddUnfeltMotion(const Vector& velocity_change,
@@ -135,6 +166,7 @@ void NavigationFilter::AddUnfeltMotion(const Vector& velocity_change,
 
 void NavigationFilter::AddPosition(TimeNano time, double north, double east,
                                    double noise) {
+  NoticeSpeed();
   if (!has_position_) {
     has_position_ = true;
     Forget(kPosition, kUnknown);
@@ -154,24 +186,25 @@ void NavigationFilter::AddHeight(TimeNano time, double down, double noise) {
     Forget(kGround, kUnknown);
   }
   const double past = GetPast(time).position.z() + position_corrections_.z();
-  Correct({kPosition + 2}, down - past, noise);
+  Correct({kPosition + 2}, down - past, noise, About::kHeight);
 }
 
 void NavigationFilter::AddGpsHeight(TimeNano time, double down, double noise) {
   const double past = GetPast(time).position.z() + position_corrections_.z();
   Correct({kPosition + 2, kGpsHeightOffset}, down - past - gps_height_offset_,
-          noise);
+          noise, About::kHeight);
 }
 
 void NavigationFilter::AddBarometerHeight(TimeNano time, double down,
                                           double noise) {
   const double past = GetPast(time).position.z() + position_corrections_.z();
   Correct({kPosition + 2, kBarometerOffset}, down - past - barometer_offset_,
-          noise);
+          noise, About::kHeight);
 }
 
 void NavigationFilter::AddVelocity(TimeNano time, const Vector& velocity,
                                    double noise) {
+  NoticeSpeed();
   const Vector past = GetPast(time).velocity;
   for (int axis = 0; axis < 3; ++axis)
     Correct({kVelocity + axis},
@@ -188,7 +221,7 @@ void NavigationFilter::AddHeading(TimeNano time, double heading, double noise) {
 }
 
 void NavigationFilter::AddHeadingError(double heading_error, double noise) {
-  Correct({kTurn + 2}, heading_error, noise);
+  Correct({kTurn + 2}, heading_error, noise, About::kHeading);
 }
 
 void NavigationFilter::AddDistance(TimeNano time, const Mount& sensor,
@@ -210,7 +243,7 @@ void NavigationFilter::AddDistance(TimeNano time, const Mount& sensor,
   if (std::abs(error) >
       kSurprise * std::sqrt(GetVariance(weights) + Square(noise)))
     Forget(kGround, kUnknown);
-  Correct(weights, error, noise);
+  Correct(weights, error, noise, About::kHeight);
 }
 
 void NavigationFilter::AddFlow(TimeNano start, TimeNano end,
@@ -227,6 +260,7 @@ void NavigationFilter::AddFlow(TimeNano start, TimeNano end,
       std::sqrt(GetVariance(GetHeightWeights())) / height;
   if (axes(2, 0) < kSteepEnough || height <= 0 || height_error > kWorstHeight)
     return;
+  NoticeSpeed();
   const double distance = height / axes(2, 0);
 
   // Turning the camera moves its whole picture. The rest comes from its speed.
@@ -361,25 +395,45 @@ double NavigationFilter::GetVariance(const StateVector& weights) const {
   return weights.dot(covariance_ * weights);
 }
 
+NavigationFilter::StateVector NavigationFilter::GetStates(About about) {
+  if (about == About::kEverything) return StateVector::Ones();
+  StateVector states = StateVector::Zero();
+  if (about == About::kHeading) {
+    states[kTurn + 2] = 1;
+    states.segment<3>(kTurnRateBias).setOnes();
+  } else {
+    for (const int state : {kVelocity + 2, kPosition + 2, kBarometerOffset,
+                            kGpsHeightOffset, kGround})
+      states[state] = 1;
+    states.segment<3>(kAccelerationBias).setOnes();
+  }
+  return states;
+}
+
 void NavigationFilter::Correct(std::initializer_list<int> states, double error,
-                               double noise) {
+                               double noise, About about) {
   StateVector shared = StateVector::Zero();  // with each state
   for (const int state : states) shared += covariance_.col(state);
   double variance = Square(noise);
   for (const int state : states) variance += shared[state];
-  Apply(shared, variance, error);
+  Apply(shared, variance, error, about);
 }
 
 void NavigationFilter::Correct(const StateVector& weights, double error,
-                               double noise) {
+                               double noise, About about) {
   const StateVector shared = covariance_ * weights;
-  Apply(shared, weights.dot(shared) + Square(noise), error);
+  Apply(shared, weights.dot(shared) + Square(noise), error, about);
 }
 
 void NavigationFilter::Apply(const StateVector& shared, double variance,
-                             double error) {
-  const StateVector change = shared * (error / variance);
-  covariance_ -= shared * shared.transpose() / variance;
+                             double error, About about) {
+  StateVector used = shared;
+  if (!KnowsSpeed()) used = shared.cwiseProduct(GetStates(about));
+  const StateVector change = used * (error / variance);
+  // What stays as it is does not get more certain either
+  const StateVector unused = shared - used;
+  covariance_ -=
+      (shared * shared.transpose() - unused * unused.transpose()) / variance;
 
   const Rotation turn = ToRotation(change.segment<3>(kTurn));
   state_.orientation = (turn * state_.orientation).normalized();

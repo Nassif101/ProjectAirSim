@@ -24,6 +24,8 @@ class IStateEstimator {
       const Axis3r& world_frame_val) const = 0;
   virtual Axis3r TransformVectorToBodyFromHorizontalPlaneFrame(
       const Axis3r& body_frame_val) const = 0;
+  // False if nothing tells how fast the robot moves sideways
+  virtual bool KnowsSpeed() const { return true; }
 
   virtual ~IStateEstimator() = default;
 };

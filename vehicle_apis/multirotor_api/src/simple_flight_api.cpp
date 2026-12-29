@@ -200,8 +200,10 @@ void SimpleFlightApi::SetKinematics(const Kinematics* kinematics) {
 }
 
 void SimpleFlightApi::Update() {
-  if (sensor_estimator_ != nullptr)
+  if (sensor_estimator_ != nullptr) {
     sensor_estimator_->Update(*true_kinematics_);
+    estimator_->SetKnowsSpeed(sensor_estimator_->KnowsSpeed());
+  }
 
   // The running move gives its commands here, so they come in the same steps in
   // every flight, however busy the computer is
@@ -309,14 +311,14 @@ ReadyState SimpleFlightApi::GetReadyState() const {
   if (!state.ReadyVal) {
     switch (position_source_) {
       case PositionSource::kGps:
-        state.ReadyMessage = "The GPS has no position yet.";
+        state.ReadyMessage = "The GPS does not tell a position.";
         break;
       case PositionSource::kExternal:
-        state.ReadyMessage = "No program has sent a position yet.";
+        state.ReadyMessage = "No program sends positions.";
         break;
       case PositionSource::kOpticalFlow:
         state.ReadyMessage =
-            "The optical flow and distance sensors have told nothing yet.";
+            "The optical flow and distance sensors do not see the ground.";
         break;
     }
   }

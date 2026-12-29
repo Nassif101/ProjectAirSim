@@ -73,7 +73,7 @@ By default, Simple Flight knows exactly where the drone is, how fast it moves, a
 - The height is the change since the start, as the barometer and the GPS see it.
 - `get_estimated_kinematics()` and `get_estimated_geo_location()` tell what the drone believes.  `get_ground_truth_kinematics()` and `get_ground_truth_geo_location()` still tell the truth, so you can compare them.
 - After `set_pose()` it begins again at the true position.
-- You can [let its sensors fail](../faults.md) in flight.  It goes on without one that has stopped, unless it is the IMU.  It does not notice when a sensor freezes or drifts.
+- You can [let its sensors fail](../faults.md) in flight.  It goes on without one that has stopped, unless it is the IMU.  If nothing tells its position anymore, it [only keeps level](#when-nothing-tells-its-position).  It does not notice when a sensor freezes or drifts.
 
 When the motors shake the IMU (see `vibration` in the [IMU sensor settings](../sensors/imu.md)), that must not reach the motors again, or the drone loses thrust.  So the controllers get the measured turn rate without its fast part: below 40 Hz for roll and pitch, as in PX4, and below 10 Hz for yaw.
 
@@ -113,7 +113,7 @@ An [optical flow sensor](../sensors/optical_flow.md) tells how the ground goes b
 - The heading comes from the `magnetometer`.  Without one, the drone only feels how it turns, and its heading is slowly more and more off.
 - The height comes from the distance to the ground, and from the `barometer` if there is one.  The drone notices when something lies on the ground or where the ground ends, and keeps its height there.
 - Very close to the ground, the two sensors see nothing (see their `min-distance`).  So fly up without a stop when you take off.
-- If one of the two sensors stops, the drone only feels how it accelerates, and soon drifts away.
+- If one of the two sensors stops, or the drone flies higher than they can see, it [only keeps level](#when-nothing-tells-its-position).
 
 `flow_instead_of_gps.jsonc` gives the sample drone all this, with sensors as good as real ones.  It is in `client/python/example_user_scripts/sim_config`, and you add it to the `robot-config` of a scene: `["robot_quadrotor_fastphysics.jsonc", "flow_instead_of_gps.jsonc"]`.
 
@@ -153,7 +153,7 @@ def on_scan(topic, scan):
 - The noise says how much the drone shall trust a position, compared to its motion sensor.  It is the standard deviation of the errors in m and rad.
 - The first position tells the drone where it is.  From then on, `get_ready_state()` says that it is ready, and you can take off.
 - All commands use the map of the program.  So a SLAM can begin at 0, 0 and look along its own north, without knowing where the drone has started in the scene.  The drone does not use its magnetometer any more as soon as the program sends headings.
-- Send at least a few positions per second.  Without them, the drone only feels how it accelerates, and is soon far away from where it believes it is.
+- Send at least a few positions per second.  Without them, the drone [only keeps level](#when-nothing-tells-its-position).
 - The call returns `False` for a position that is of no use any more, because it is older than 1 s, or somebody has moved the drone with `set_pose()` since then.
 
 `client/python/example_user_scripts/fly_without_gps.py` flies through a [generated building](../generated_worlds.md) like this.  It contains a small SLAM, which draws this map from the scans of a laser scanner.  The path is blue:
@@ -161,6 +161,15 @@ def on_scan(topic, scan):
 ![Walls of a building with a corridor and rooms, and a path from one end to the other](../images/map_without_gps.png)
 
 PX4 and ArduPilot do not take these positions from the simulator.  Send them to PX4 as you would on a real drone, with the MAVLink messages `ODOMETRY` or `VISION_POSITION_ESTIMATE`, or through ROS 2.  See [its guide](https://docs.px4.io/main/en/ros/external_position_estimation) for the parameters that it needs.
+
+### When nothing tells its position
+
+The GPS can fail, and a SLAM can lose its way.  Then the drone only feels how it accelerates, and that tells its speed for a few seconds.  If this lasts longer than 5 s, the drone only keeps level, as PX4 does in its [altitude mode](https://docs.px4.io/main/en/flight_modes_mc/altitude):
+
+- It keeps its height and its heading, but the wind carries it away.  Without wind, it moves by about 10 m per minute.  It does not land by itself.
+- It does not follow commands that would move it to the side, as long as they are speeds or places.  It still climbs, turns, leans, and lands when it is told to.
+- `get_ready_state()` says that it is not ready, and what is missing.
+- When it knows its position again, it goes on with its move.  If it was only holding its place, it stays where it is then.  Without `precise-control`, it flies back to its old place.
 
 ## Commanding lean, turn rates, or motors
 

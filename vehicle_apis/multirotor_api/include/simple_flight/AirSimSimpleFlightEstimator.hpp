@@ -26,6 +26,9 @@ class AirSimSimpleFlightEstimator : public simple_flight::IStateEstimator {
     kinematics_ = kinematics;
   }
 
+  void SetKnowsSpeed(bool knows_speed) { knows_speed_ = knows_speed; }
+  bool KnowsSpeed() const override { return knows_speed_; }
+
   simple_flight::Axis3r GetAngles() const override {
     simple_flight::Axis3r angles;
     Vector3 rpy = TransformUtils::ToRPY(kinematics_->pose.orientation);
@@ -125,6 +128,7 @@ class AirSimSimpleFlightEstimator : public simple_flight::IStateEstimator {
 
  private:
   const Kinematics* kinematics_;
+  bool knows_speed_ = true;
 };
 
 }  // namespace projectairsim

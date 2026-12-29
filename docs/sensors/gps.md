@@ -115,7 +115,9 @@ Flight controllers look at these numbers:
   `fix_type` is below 3. In a street with houses of 10 m height, it wanders about
   1 m while it holds its place for a minute. To fly into a building, it needs
   something else that tells where it is, for example
-  [optical flow](../controllers/simple_flight.md#with-optical-flow).
+  [optical flow](../controllers/simple_flight.md#with-optical-flow). Without that,
+  it [only keeps level](../controllers/simple_flight.md#when-nothing-tells-its-position)
+  after 5 s.
 
 ### Time stamps
 

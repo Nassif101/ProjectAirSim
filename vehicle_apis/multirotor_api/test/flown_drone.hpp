@@ -142,6 +142,7 @@ class FlownDrone : private RobotFrames, public projectairsim::SimpleFlightApi {
   }
 
   using SimpleFlightApi::GetTakeoffZ;
+  using SimpleFlightApi::MoveByVelocityBodyFrame;
 
   void SetFault(int sensor, const std::string& fault) {
     robot_.GetSensors().at(sensor).get().SetFault(fault);
@@ -200,6 +201,11 @@ class FlownDrone : private RobotFrames, public projectairsim::SimpleFlightApi {
   void CommandVelocityZ(float x, float y, float z, bool is_rate,
                         float yaw) override {
     SimpleFlightApi::CommandVelocityZ(x, y, z, is_rate, yaw);
+    Wait(GetCommandPeriod());
+  }
+  void CommandVelocityBody(float x, float y, float z, bool is_rate,
+                           float yaw) override {
+    SimpleFlightApi::CommandVelocityBody(x, y, z, is_rate, yaw);
     Wait(GetCommandPeriod());
   }
   void CommandPosition(float x, float y, float z, bool is_rate,

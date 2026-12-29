@@ -64,8 +64,12 @@ class SensorEstimator {
   const Kinematics& GetKinematics() const { return estimate_; }
 
   // False until something has told the position. For optical flow that is the
-  // start, as soon as its sensors work.
-  bool IsReady() const { return is_ready_; }
+  // start, as soon as its sensors work. Also false while the speed is unknown.
+  bool IsReady() const { return is_ready_ && knows_speed_; }
+
+  // False if nothing has told for some seconds how the robot moves. A
+  // controller should keep it level then.
+  bool KnowsSpeed() const { return knows_speed_; }
 
  private:
   NavigationFilter::Errors GetErrors() const;
@@ -96,7 +100,8 @@ class SensorEstimator {
   NavigationFilter::Vector turn_rate_;  // Smoothed, rad/s
   NavigationFilter::Vector turn_rate_change_;  // rad/s^2
   Kinematics estimate_;
-  std::atomic<bool> is_ready_{false};  // Other threads ask for it
+  std::atomic<bool> is_ready_{false};  // Other threads ask for these two
+  std::atomic<bool> knows_speed_{true};
 
   std::mutex external_lock_;                          // for these two
   std::vector<ExternalPosition> external_positions_;  // The new ones

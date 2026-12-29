@@ -57,6 +57,11 @@ class NavigationFilter {
   // Begins at a known place
   void Start(TimeNano time, const State& state);
 
+  // False if nothing has told for some seconds how the robot moves sideways.
+  // Until something does again, the filter takes it that the robot hardly
+  // moves. That is good enough to know how far one leans that keeps level.
+  bool KnowsSpeed() const;
+
   // A reading of the IMU, which is the average since the last one. The force
   // for each kilogram (m/s^2) and the angular velocity (rad/s) are along the
   // robot's own axes.
@@ -124,13 +129,25 @@ class NavigationFilter {
   void Forget(int state, double uncertainty);
   // The height above the ground is the sum of all states times these weights
   static StateVector GetHeightWeights();
+  // Something tells how the robot moves sideways
+  void NoticeSpeed();
+  void GuessSpeed();
+
+  // What a measurement may correct while the speed is unknown. Otherwise the
+  // filter would take the noise of a barometer or a compass for a sign that the
+  // robot moves sideways, and correct that by many meters.
+  enum class About { kEverything, kHeight, kHeading };
+  static StateVector GetStates(About about);
   // Something that is the sum of these states is off by `error`
-  void Correct(std::initializer_list<int> states, double error, double noise);
+  void Correct(std::initializer_list<int> states, double error, double noise,
+               About about = About::kEverything);
   // The same for the sum of all states times their weights
-  void Correct(const StateVector& weights, double error, double noise);
+  void Correct(const StateVector& weights, double error, double noise,
+               About about = About::kEverything);
   double GetVariance(const StateVector& weights) const;
   // `shared` is the covariance of such a sum with each state
-  void Apply(const StateVector& shared, double variance, double error);
+  void Apply(const StateVector& shared, double variance, double error,
+             About about);
 
   Errors errors_;
   TimeNano time_ = 0;  // of the last reading of the IMU
@@ -139,6 +156,8 @@ class NavigationFilter {
   double barometer_offset_ = 0, gps_height_offset_ = 0;
   double ground_ = 0;  // how far down it is, in m
   bool has_position_ = false, has_height_ = false, has_heading_ = false;
+  // When something has last told the speed, and when it was last guessed
+  TimeNano speed_time_ = 0, guess_time_ = 0;
   StateMatrix covariance_;  // of the errors of all these
 
   // What the IMU has told since the last GrowUncertainty()

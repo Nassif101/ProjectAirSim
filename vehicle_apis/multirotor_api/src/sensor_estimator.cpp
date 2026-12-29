@@ -260,6 +260,7 @@ void SensorEstimator::Update(const Kinematics& truth) {
       is_ready_ = true;
   }
   NoticeRest(truth);
+  knows_speed_ = filter_.KnowsSpeed();
   WriteEstimate(false);
 }
 

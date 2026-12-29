@@ -281,7 +281,7 @@ class NavigationFilterTest : public ::testing::Test {
 
 TEST_F(NavigationFilterTest, FollowsAnExactImuWithoutOtherSensors) {
   Begin();
-  const Difference worst = Fly(30);
+  const Difference worst = Fly(4.9);
   EXPECT_LT(worst.place, 0.02);
   EXPECT_LT(worst.height, 0.02);
   EXPECT_LT(worst.velocity, 0.002);
@@ -404,7 +404,11 @@ TEST_F(NavigationFilterTest, ForgetsTheHeightErrorOfTheGpsInTime) {
   Begin();
   Fly(20);
   has_gps = false;
-  Fly(100);
+  for (int time = 20; time < 120; time += 4) {
+    Fly(4);
+    filter.AddVelocity((time + 4) * 1'000'000'000LL,
+                       GetTruth(time + 4).velocity, 0.02);
+  }
   has_gps = true;
   gps_offset = Vector::Zero();
   EXPECT_LT(Fly(5).height, 0.3);
@@ -788,7 +792,172 @@ TEST_F(NavigationFilterTest, ForgetsTheErrorsOfTheImuWhenItStartsAnew) {
   acceleration_bias = turn_rate_bias = Vector::Zero();
   has_gps = has_compass = false;
   filter.Start(30'000'000'000, GetTruth(30));
-  EXPECT_LT(Fly(5).velocity, 0.01);
+  EXPECT_LT(Fly(4.9).velocity, 0.01);
+}
+
+TEST_F(NavigationFilterTest, KnowsTheSpeedForSomeSecondsWithoutHelp) {
+  errors.longest_delay = 0.1;
+  filter = Filter(errors);
+  Begin();
+  Fly(4.98);
+  EXPECT_TRUE(filter.KnowsSpeed());
+  Fly(0.03);
+  EXPECT_FALSE(filter.KnowsSpeed());
+
+  const TimeNano now = 5'010'000'000;
+  const Filter::Mount down = LookDown(Vector::Zero());
+  filter.AddHeight(now, -10, 0.1);
+  filter.AddGpsHeight(now, -10, 0.1);
+  filter.AddBarometerHeight(now, -10, 0.1);
+  filter.AddDistance(now, down, 0, 10, 0.1);
+  filter.AddHeading(now, 1, 0.1);
+  // This camera looks ahead, so nobody knows how far away its picture is
+  filter.AddFlow(now - 20'000'000, now, Filter::Mount::Identity(), {0, 0}, 0.1);
+  EXPECT_FALSE(filter.KnowsSpeed());
+  const std::vector<std::function<void(Filter*)>> helpers = {
+      [&](Filter* other) { other->AddPosition(now, 0, 0, 0.1); },
+      [&](Filter* other) { other->AddVelocity(now, Vector::Zero(), 0.1); },
+      [&](Filter* other) {
+        other->AddFlow(now - 20'000'000, now, down, {0, 0}, 0.1);
+      },
+      [&](Filter* other) { other->Start(now, State()); }};
+  for (size_t i = 0; i < helpers.size(); ++i) {
+    Filter other = filter;
+    helpers[i](&other);
+    EXPECT_TRUE(other.KnowsSpeed()) << i;
+  }
+}
+
+// What is left of the speed is only a guess, and any small surprise would move
+// it a lot
+TEST_F(NavigationFilterTest, IsNotMovedSidewaysByABarometerOrACompass) {
+  Begin();
+  const Filter::Mount down = LookDown(Vector::Zero());
+  const double height = GetTruth(0).position.z();
+  filter.AddHeight(0, height, 0.05);
+  filter.AddGpsHeight(0, height, 0.05);
+  filter.AddBarometerHeight(0, height, 0.05);
+  filter.AddDistance(0, down, 0, 10, 0.05);
+  filter.AddHeading(0, GetHeading(GetTruth(0).orientation), 0.01);
+  Fly(7);
+  const TimeNano now = 7'000'000'000;
+  const State before = filter.GetState(now);
+  const double wrong = before.position.z() + 3;
+  const std::vector<std::function<void(Filter*)>> surprises = {
+      [&](Filter* other) { other->AddHeight(now, wrong, 0.05); },
+      [&](Filter* other) { other->AddGpsHeight(now, wrong, 0.05); },
+      [&](Filter* other) { other->AddBarometerHeight(now, wrong, 0.05); },
+      [&](Filter* other) {
+        const double lean = (before.orientation * Vector::UnitZ()).z();
+        const double distance = 10 - before.position.z() + height;
+        other->AddDistance(now, down, 0, distance / lean + 0.05, 0.05);
+      },
+      [&](Filter* other) { other->AddHeadingError(0.3, 0.01); }};
+  for (size_t i = 0; i < surprises.size(); ++i) {
+    SCOPED_TRACE(i);
+    Filter other = filter;
+    surprises[i](&other);
+    const State after = other.GetState(now);
+    const double turn = std::remainder(
+        GetHeading(after.orientation) - GetHeading(before.orientation),
+        2 * M_PI);
+    const bool is_heading = i + 1 == surprises.size();
+    EXPECT_EQ(std::abs(turn) > 0.01, is_heading);
+    EXPECT_EQ(std::abs(after.position.z() - before.position.z()) > 1e-3,
+              !is_heading);
+    EXPECT_EQ(std::abs(after.velocity.z() - before.velocity.z()) > 1e-3,
+              !is_heading);
+    EXPECT_LT((after.position - before.position).head<2>().norm(), 1e-9);
+    EXPECT_LT((after.velocity - before.velocity).head<2>().norm(), 1e-9);
+    // The heading turns it without leaning it any further
+    EXPECT_NEAR((after.orientation * Vector::UnitZ()).z(),
+                (before.orientation * Vector::UnitZ()).z(), 1e-9);
+  }
+}
+
+// The wind carries a drone away that only keeps level
+class NavigationFilterDrift : public NavigationFilterTest {
+ protected:
+  NavigationFilterDrift() {
+    acceleration_bias = Vector(0.05, -0.04, 0.06);
+    turn_rate_bias = Vector(0.003, -0.002, 0.004);
+    acceleration_noise = 6e-4;
+    turn_rate_noise = 5e-4;
+    has_barometer = has_compass = true;
+    barometer_noise = gps_noise = 0.1;
+    compass_noise = 1 * kDegrees;
+    errors.acceleration_bias = 0.05;
+    errors.turn_rate_bias = 0.003;
+    filter = Filter(errors);
+  }
+
+  State GetTruth(double t) const override {
+    State truth;
+    truth.position = Vector(4 * t, -3 * t, -10);
+    truth.velocity = Vector(4, -3, 0);
+    truth.orientation = Eigen::AngleAxisd(1, Vector::UnitZ());
+    return truth;
+  }
+};
+
+TEST_F(NavigationFilterDrift, KnowsThatItKeepsLevel) {
+  for (const bool learns_first : {true, false}) {
+    Begin();
+    has_gps = learns_first;
+    Fly(30);
+    has_gps = false;
+    const Difference worst = Fly(600);
+    EXPECT_LT(worst.tilt, 3);
+    EXPECT_LT(GetDifference().tilt, 1);
+    EXPECT_LT(worst.heading, 2);
+    EXPECT_LT(worst.height, 0.5);
+    // It feels no wind, so it believes that it hardly moves
+    EXPECT_NEAR(worst.velocity, 5, 2);
+  }
+}
+
+// They change when it gets warmer, for example
+TEST_F(NavigationFilterDrift, GoesOnLearningTheErrorsOfTheImu) {
+  errors.acceleration_bias_walk = 0.01;
+  errors.turn_rate_bias_walk = 1e-3;
+  filter = Filter(errors);
+  Begin();
+  Fly(30);
+  acceleration_bias.z() = -0.4;
+  turn_rate_bias.z() = -0.01;
+  Fly(60);
+  const Difference later = Fly(60);
+  EXPECT_LT(later.height, 0.06);
+  EXPECT_LT(later.heading, 0.3);
+}
+
+TEST_F(NavigationFilterDrift, FindsItsPlaceAndSpeedAgain) {
+  Begin();
+  has_gps = true;
+  Fly(10);
+  has_gps = false;
+  Fly(60);
+  const Difference before = GetDifference();
+  EXPECT_GT(before.place, 100);
+  EXPECT_GT(before.velocity, 2);
+  // Even if they are not exact, the first ones count fully. They do not lean
+  // it.
+  const TimeNano now = 70'000'000'000;
+  const State truth = GetTruth(70);
+  Filter other = filter;
+  other.AddPosition(now, truth.position.x(), truth.position.y(), 3);
+  other.AddVelocity(now, truth.velocity, 1);
+  const Difference at_once(other.GetState(now), truth);
+  EXPECT_LT(at_once.place, 0.1);
+  EXPECT_LT(at_once.velocity, 0.1);
+  EXPECT_NEAR(at_once.tilt, before.tilt, 0.02);
+
+  has_gps = true;
+  Fly(1);
+  const Difference after = GetDifference();
+  EXPECT_LT(after.place, 0.2);
+  EXPECT_LT(after.velocity, 0.2);
+  EXPECT_NEAR(after.tilt, before.tilt, 0.3);
 }
 
 }  // namespace

@@ -604,6 +604,116 @@ TEST_F(FlyOnSensors, IgnoresSensorsThatHaveStopped) {
   }
 }
 
+// Its IMU is not good enough to hold its speed for long
+TEST_F(FlyOnSensors, KeepsLevelWhenItDoesNotKnowWhereItIs) {
+  const Vector3 wind(0, 3, 0);
+  for (const int seed : {1, 2, 3}) {
+    SensorDrone drone(*clock, GetRealSensors(seed), kPrecise, wind);
+    drone.Wait(5);
+    drone.SetFault(1, "stop");
+    drone.Wait(4.5f);
+    EXPECT_TRUE(drone.GetReadyState().ReadyVal);
+    EXPECT_LT((drone.body.Position() - drone.start).norm(), 5) << seed;
+    drone.Wait(1);
+    EXPECT_FALSE(drone.GetReadyState().ReadyVal);
+    drone.Wait(10);
+    drone.Forget();
+    float most_lean = 0, worst_speed = 0;
+    for (int i = 0; i < 60; ++i) {
+      drone.Wait(1);
+      most_lean = std::max(most_lean, drone.body.Lean() / kDegrees);
+      worst_speed =
+          std::max(worst_speed, (drone.body.Velocity() - wind).norm());
+    }
+    EXPECT_LT(most_lean, 3) << seed;
+    EXPECT_LT(worst_speed, 1.5f) << seed;
+    EXPECT_LT(drone.worst_height, 0.5f) << seed;
+    EXPECT_NEAR(drone.body.Position().z(), drone.start.z(), 0.5f) << seed;
+
+    // It does not rush back
+    drone.SetFault(1, "none");
+    drone.Wait(10);
+    EXPECT_TRUE(drone.GetReadyState().ReadyVal);
+    const Vector3 there = drone.Estimate().pose.position;
+    EXPECT_GT((there - drone.start).norm(), 100);
+    drone.Wait(20);
+    EXPECT_LT((drone.Estimate().pose.position - there).norm(), 0.3f) << seed;
+  }
+}
+
+TEST_F(FlyOnSensors, FliesBackToItsPlaceWithoutPreciseControl) {
+  SensorDrone drone(*clock, GetRealSensors(), kOn, {0, 3, 0});
+  drone.Wait(5);
+  const Vector3 before = drone.Estimate().pose.position;
+  drone.SetFault(1, "stop");
+  drone.Wait(20);
+  EXPECT_LT(drone.body.Lean(), 3 * kDegrees);
+  EXPECT_GT((drone.body.Position() - before).norm(), 30);
+  drone.SetFault(1, "none");
+  drone.Wait(30);
+  EXPECT_LT((drone.Estimate().pose.position - before).norm(), 0.5f);
+}
+
+TEST_F(FlyOnSensors, GoesOnWithItsMoveWhenItKnowsItsPlaceAgain) {
+  TimeNano left_at = std::numeric_limits<TimeNano>::max();
+  const auto fail = [&](FlownDrone& drone) {
+    if (clock->now - left_at == 4'500'000'000) drone.SetFault(1, "stop");
+    if (clock->now - left_at == 18'000'000'000) drone.SetFault(1, "none");
+  };
+  SensorDrone drone(*clock, GetRealSensors(), kPrecise, {0, 3, 0}, fail);
+  drone.Wait(5);
+  left_at = clock->now;
+  EXPECT_TRUE(drone.FlyTo({80, 0, -20}, 5));
+  EXPECT_GT(clock->now - left_at, 20'000'000'000);  // It would need 17 s
+  drone.Wait(5);
+  EXPECT_LT((drone.Estimate().pose.position - Vector3(80, 0, -20)).norm(),
+            0.3f);
+}
+
+TEST_F(FlyOnSensors, DoesNotTumbleIfItHasNeverKnownWhereItIs) {
+  for (const int seed : {1, 2, 3, 4, 5, 6}) {
+    json sensors = GetRealSensors(seed);
+    sensors[1]["eph-time-constant"] = 1e6;  // It never finds its position
+    SensorDrone drone(*clock, sensors, kPrecise, {0, 3, 0});
+    float most_lean = 0;
+    for (int i = 0; i < 60; ++i) {
+      drone.Wait(1);
+      most_lean = std::max(most_lean, drone.body.Lean() / kDegrees);
+    }
+    EXPECT_LT(most_lean, 10) << seed;
+    EXPECT_LT(drone.fastest, 7) << seed;
+    EXPECT_FALSE(drone.GetReadyState().ReadyVal);
+  }
+}
+
+TEST_F(FlyOnSensors, FollowsWhatItCanWithoutAPosition) {
+  for (const json& settings : {kPrecise, kOn}) {
+    SensorDrone drone(*clock, GetRealSensors(), settings);
+    drone.SetFault(1, "stop");
+    drone.Wait(15);
+    // Not sideways, but up, and to another heading
+    const Vector3 before = drone.body.Position();
+    drone.MoveByVelocity(8, 0, -1, 5, DrivetrainType::MaxDegreeOfFreedom, true,
+                         0, clock->now);
+    EXPECT_LT(drone.body.Lean(), 3 * kDegrees);
+    EXPECT_LT((drone.body.Position() - before).head<2>().norm(), 5);
+    EXPECT_NEAR(drone.body.Position().z(), before.z() - 5, 1.5f);
+    drone.MoveByVelocityBodyFrame(
+        8, 0, 0, 3, DrivetrainType::MaxDegreeOfFreedom, true, 0, clock->now);
+    EXPECT_LT(drone.body.Lean(), 3 * kDegrees);
+    EXPECT_TRUE(drone.RotateToYaw(2, 20, 0.09f, 1, clock->now));
+    EXPECT_NEAR(drone.body.Heading(), 2, 0.15f);
+    drone.MoveByRollPitchYawZ(0, -0.2f, 2, drone.body.Position().z(), 3,
+                              clock->now);
+    EXPECT_NEAR(drone.body.Lean(), 0.2f, 0.05f);
+    // It can land, and knows its speed again as it stands there
+    EXPECT_TRUE(drone.LandAt(drone.body.Position().z() + 3));
+    if (settings == kPrecise) EXPECT_TRUE(drone.HasLanded());
+    drone.Wait(3);
+    EXPECT_TRUE(drone.GetReadyState().ReadyVal);
+  }
+}
+
 // Finds out where a drone is, but takes a while for it, like a SLAM
 class OtherProgram {
  public:

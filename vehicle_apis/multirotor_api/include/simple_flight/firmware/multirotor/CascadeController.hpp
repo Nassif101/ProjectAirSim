@@ -6,6 +6,7 @@
 #ifndef MULTIROTOR_API_SIMPLE_FLIGHT_FIRMWARE_CASCADECONTROLLER_HPP_
 #define MULTIROTOR_API_SIMPLE_FLIGHT_FIRMWARE_CASCADECONTROLLER_HPP_
 
+#include <array>
 #include <exception>
 #include <string>
 
@@ -73,9 +74,11 @@ class CascadeController : public IController {
 
     const bool gains_changed = params_->HaveGainsChanged(seen_gains_);
     for (unsigned int axis = 0; axis < Axis4r::AxisCount(); ++axis) {
+      const bool must_keep_level = MustKeepLevel(axis);
       // re-create axis controllers if goal mode was changed since last time
-      if (goal_mode[axis] != last_goal_mode_[axis] || gains_changed) {
-        switch (goal_mode[axis]) {
+      if (goal_mode[axis] != last_goal_mode_[axis] || gains_changed ||
+          must_keep_level != keeps_level_[axis]) {
+        switch (must_keep_level ? GoalModeType::kAngleLevel : goal_mode[axis]) {
           case GoalModeType::kAngleRate:
             axis_controllers_[axis].reset(
                 new AngleRateController(params_, clock_));
@@ -111,10 +114,12 @@ class CascadeController : public IController {
                 std::to_string(axis));
         }
         last_goal_mode_[axis] = goal_mode[axis];
+        keeps_level_[axis] = must_keep_level;
 
         // initialize axis controller
         if (axis_controllers_[axis] != nullptr) {
-          axis_controllers_[axis]->Initialize(axis, goal_, state_estimator_);
+          axis_controllers_[axis]->Initialize(
+              axis, must_keep_level ? &level_goal_ : goal_, state_estimator_);
           axis_controllers_[axis]->Reset();
         }
       }
@@ -133,6 +138,27 @@ class CascadeController : public IController {
   const AxisNr& GetOutput() override { return output_; }
 
  private:
+  // Tells a controller not to lean
+  class LevelGoal : public IGoal {
+   public:
+    const Axis4r& GetGoalValue() const override { return angles_; }
+    const GoalMode& GetGoalMode() const override { return modes_; }
+
+   private:
+    Axis4r angles_ = Axis4r(0, 0, 0, 0);
+    GoalMode modes_ = GoalMode::GetUnknown();
+  };
+
+  // A drone that does not know how fast it moves would soon race off if it
+  // tried to hold its speed. If it keeps level, only the wind carries it away.
+  bool MustKeepLevel(unsigned int axis) const {
+    const GoalModeType mode = goal_->GetGoalMode()[axis];
+    return axis < 2 && !state_estimator_->KnowsSpeed() &&
+           (mode == GoalModeType::kVelocityWorld ||
+            mode == GoalModeType::kVelocityBody ||
+            mode == GoalModeType::kPositionWorld);
+  }
+
   std::unique_ptr<IAxisController> MakeVelocityController(
       VelocityFrameType frame) {
     if (params_->precise_control)
@@ -157,6 +183,8 @@ class CascadeController : public IController {
   Axis4r last_goal_val_;
 
   std::unique_ptr<IAxisController> axis_controllers_[Axis4r::AxisCount()];
+  LevelGoal level_goal_;
+  std::array<bool, Axis4r::AxisCount()> keeps_level_ = {};
 };
 
 }  // namespace simple_flight
