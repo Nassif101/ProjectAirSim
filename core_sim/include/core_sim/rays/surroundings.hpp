@@ -52,7 +52,9 @@ class RayTarget {
 // time.
 class Surroundings {
  public:
-  Surroundings();
+  // `ids` are the labels of the things
+  explicit Surroundings(std::shared_ptr<SegmentationIds> ids =
+                            std::make_shared<SegmentationIds>());
   ~Surroundings();
 
   VisibleThings& GetThings() { return things_; }

@@ -1025,6 +1025,68 @@ TEST(Scene, LetsItsScannersLookAround) {
 
 namespace {
 
+int CountLabel(const projectairsim::LidarMessage& scan, int label) {
+  const auto labels = scan.GetSegmentationCloud();
+  return static_cast<int>(std::count(labels.begin(), labels.end(), label));
+}
+
+}  // namespace
+
+TEST(Scene, CanGiveEachObjectItsOwnId) {
+  auto scene = LoadSceneWithSensors(json::array({MakeScanner()}), true, "gap",
+                                    {{"unique-ids", true}});
+  scene.OfferSegmentationIds();
+  ASSERT_NE(scene.LetSensorsLookAround(), nullptr);
+  const auto ids = scene.GetSegmentationIds();
+  const auto& world = *scene.GetWorld();
+  EXPECT_EQ(ids->Get("Ground"), 1);
+  int id = 1;
+  ASSERT_GT(world.things.size(), 3u);
+  for (const auto& thing : world.things) EXPECT_EQ(ids->Get(thing.name), ++id);
+  EXPECT_EQ(ids->Get(world.movers[0].name), ++id);
+  EXPECT_EQ(ids->Get("Drone1"), ++id);
+  EXPECT_EQ(ids->GetAll().size(), static_cast<size_t>(id));
+
+  // Its laser scanner tells them, and notices when somebody sets another one
+  int step = 0;
+  const auto scans = GetScans(&scene, 101, 3, [&](TimeNano) {
+    if (++step == 50) ids->Set("Ground", 5000, false);
+  });
+  ASSERT_EQ(scans.size(), 3u);
+  EXPECT_GT(CountLabel(scans[0], 1), 5000);
+  EXPECT_EQ(CountLabel(scans[0], 5000), 0);
+  EXPECT_GT(CountLabel(scans[1], 1), 1000);
+  EXPECT_GT(CountLabel(scans[1], 5000), 1000);
+  EXPECT_EQ(CountLabel(scans[2], 1), 0);
+  EXPECT_GT(CountLabel(scans[2], 5000), 5000);
+  int others = 0;
+  for (int i = 2; i <= id; ++i) others += CountLabel(scans[2], i);
+  EXPECT_GT(others, 100);
+  EXPECT_EQ(others + CountLabel(scans[2], 5000),
+            static_cast<int>(scans[2].GetSegmentationCloud().size()));
+}
+
+TEST(Scene, CanLabelOnlyChosenObjects) {
+  for (const json& nothing :
+       {json::object(), json{{"initialize-ids", false}}}) {
+    auto scene = LoadSceneWithSensors(json::array({MakeScanner()}), true, "gap",
+                                      nothing);
+    scene.OfferSegmentationIds();
+    ASSERT_NE(scene.LetSensorsLookAround(), nullptr);
+    const auto ids = scene.GetSegmentationIds();
+    EXPECT_TRUE(ids->GetAll().empty());
+    EXPECT_TRUE(ids->Set("ground", 7, true));
+    const auto scans = GetScans(&scene, 34, 1);
+    ASSERT_EQ(scans.size(), 1u);
+    EXPECT_GT(CountLabel(scans[0], 7), 5000);
+    EXPECT_GT(CountLabel(scans[0], -1), 100);
+    EXPECT_EQ(CountLabel(scans[0], 7) + CountLabel(scans[0], -1),
+              static_cast<int>(scans[0].GetSegmentationCloud().size()));
+  }
+}
+
+namespace {
+
 // Asks where a robot is before the rays are followed, as the physics world
 // does, and checks that all of them start on its way
 class AsksForTheWay : public projectairsim::RayTarget {

@@ -100,6 +100,7 @@ add_library(
     topic.cpp
     simulator.cpp
     scene.cpp
+    segmentation_ids.cpp
     actor.cpp
     actor/robot.cpp
     actor/env_actor.cpp

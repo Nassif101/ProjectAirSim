@@ -48,9 +48,6 @@ namespace UnityProjectAirSim.World
         delegate bool SetCloudShadowStrengthDelegate(float strength);
         SetCloudShadowStrengthDelegate SetCloudShadowStrengthDelegateInstance = SetCloudShadowStrength;
 
-        delegate bool SetSegmentationIDByNameDelegate(string meshName, int segId, bool isNameRegex, bool useOwnerName);
-        SetSegmentationIDByNameDelegate SetSegmentationIDByNameDelegateInstance = SetSegmentationIDByName;
-
         private static WorldSimApi _instance;
 
         private Dictionary<string, GameObject> _spawnedObjects;
@@ -82,9 +79,6 @@ namespace UnityProjectAirSim.World
 
             PInvokeWrapper.SetSetCloudShadowStrengthCallback(
                 Marshal.GetFunctionPointerForDelegate(SetCloudShadowStrengthDelegateInstance));
-
-            PInvokeWrapper.SetSetSegmentationIDByNameCallback(
-                Marshal.GetFunctionPointerForDelegate(SetSegmentationIDByNameDelegateInstance));
         }
 
 
@@ -96,7 +90,8 @@ namespace UnityProjectAirSim.World
                 () =>
                 {
                     var wanted = name;
-                    for (int i = 1; _instance._spawnedObjects.ContainsKey(name); ++i)
+                    for (int i = 1; _instance._spawnedObjects.ContainsKey(name) ||
+                                    Labels.IsTaken(name); ++i)
                     {
                         name = $"{wanted}_{i}";
                     }
@@ -117,6 +112,7 @@ namespace UnityProjectAirSim.World
                     if (obj != null)
                     {
                         Obstacles.Remove(obj);
+                        Labels.Remove(obj);
                         Destroy(obj);
                     }
                 },
@@ -166,8 +162,8 @@ namespace UnityProjectAirSim.World
             newObj.transform.position = UnityTransform.NEDToUnityEUN(pose.position);
             newObj.transform.rotation = UnityTransform.NEDToUnityEUN(pose.orientation);
             newObj.transform.localScale = new Vector3(scale.y, scale.z, scale.x);
-            Obstacles.Add(newObj);
             Labels.Add(newObj);
+            Obstacles.Add(newObj);
         }
 
 
@@ -233,13 +229,6 @@ namespace UnityProjectAirSim.World
             return false;
         }
 
-
-        // Segmentation methods //
-        public static bool SetSegmentationIDByName(string meshName, int segId, bool isNameRegex, bool useOwnerName)
-        {
-            Debug.LogWarning("SetSegmentationIDByName not implemented.");
-            return false;
-        }
 
         public static void Initialize()
         {

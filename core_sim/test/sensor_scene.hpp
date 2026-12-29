@@ -86,12 +86,12 @@ namespace projectairsim = microsoft::projectairsim;
 // listens to all of them, or nobody to any of them.
 inline projectairsim::Scene LoadSceneWithSensors(
     const json& sensors, bool is_heard = true,
-    const std::string& world_type = "gap") {
+    const std::string& world_type = "gap",
+    const json& segmentation = {{"initialize-ids", true}}) {
   json config = R"({
     "id": "a",
     "clock": {"type": "engine-driven", "step-ns": 3000000},
     "enable-sim-topic-callback": true,
-    "segmentation": {"initialize-ids": true},
     "world": {"type": "gap", "seed": 3, "people": 1, "other-drones": 0},
     "actors": [{
       "type": "robot",
@@ -106,6 +106,7 @@ inline projectairsim::Scene LoadSceneWithSensors(
   config["actors"][0]["robot-config"]["sensors"] = sensors;
   config["enable-sim-topic-callback"] = is_heard;
   config["world"]["type"] = world_type;
+  config["segmentation"] = segmentation;
   auto scene = projectairsim::Simulator::MakeScene();
   projectairsim::Simulator::LoadScene(scene, config);
   return scene;

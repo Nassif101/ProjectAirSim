@@ -25,7 +25,8 @@ class Surroundings::Impl {
   Workers workers;
 };
 
-Surroundings::Surroundings() : impl_(std::make_unique<Impl>()) {}
+Surroundings::Surroundings(std::shared_ptr<SegmentationIds> ids)
+    : things_(std::move(ids)), impl_(std::make_unique<Impl>()) {}
 
 Surroundings::~Surroundings() {}
 

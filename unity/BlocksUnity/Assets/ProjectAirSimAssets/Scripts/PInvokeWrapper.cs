@@ -245,8 +245,21 @@ namespace UnityProjectAirSim
         [DllImport(DLL_NAME)]
         public static extern void SetSetCloudShadowStrengthCallback(IntPtr setCloudShadowStrengthPtr);
 
-        [DllImport(DLL_NAME)]
-        public static extern void SetSetSegmentationIDByNameCallback(IntPtr setSegmentationIDByNamePtr);
         #endregion WorldApiMethods
+
+        #region Labels
+        // Names are separated by line breaks
+        [DllImport(DLL_NAME)]
+        public static extern void AddLabels(string names, [Out] Int32[] ids, Int32 count);
+
+        [DllImport(DLL_NAME)]
+        public static extern void RemoveLabels(string names, Int32 count);
+
+        [DllImport(DLL_NAME)]
+        public static extern void GetLabels(string names, [Out] Int32[] ids, Int32 count);
+
+        [DllImport(DLL_NAME)]
+        public static extern Int32 GetLabelsVersion();
+        #endregion Labels
     }
 }

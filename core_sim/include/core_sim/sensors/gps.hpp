@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "core_sim/earth_utils.hpp"
 #include "core_sim/message/gps_message.hpp"

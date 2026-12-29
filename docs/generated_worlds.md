@@ -183,7 +183,7 @@ Everything else stays where it is, and a client cannot remove it. In Unity it ca
 | `type`, `seed`, `settings` | All settings that were used, also those that the difficulty has chosen. |
 | `start`, `goal`, `area` | Where to fly from and to, and the space for it. |
 | `route` | A short way from the start to the goal, as a list of places. Nothing that stands still is between one place and the next. |
-| `things` | The name, the place and the size (`min`, `max`) of everything that stands still. |
+| `things` | The name, the place and the size (`min`, `max`) of everything that stands still. With the name you can find out [in which color](sensors/segmentation.md#ids-in-unity-and-without-graphics) a segmentation image shows it. |
 | `movers` | Who moves: name, place at the start, speed, length of the path, how long one round takes, and the box that it never leaves (`min`, `max`). |
 | `is-indoors` | Is true for `rooms` and `warehouse`. |
 | `measures` | How hard it is to fly there, see below. |

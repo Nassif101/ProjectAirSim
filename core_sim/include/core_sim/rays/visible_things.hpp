@@ -4,9 +4,12 @@
 #ifndef CORE_SIM_INCLUDE_CORE_SIM_RAYS_VISIBLE_THINGS_HPP_
 #define CORE_SIM_INCLUDE_CORE_SIM_RAYS_VISIBLE_THINGS_HPP_
 
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
+
+#include "core_sim/segmentation_ids.hpp"
 
 namespace microsoft {
 namespace projectairsim {
@@ -15,6 +18,10 @@ namespace projectairsim {
 // it at any time.
 class VisibleThings {
  public:
+  // `ids` are the labels of the things
+  explicit VisibleThings(std::shared_ptr<SegmentationIds> ids =
+                             std::make_shared<SegmentationIds>());
+
   // The number of a new thing. Several things can have the same name.
   int Add(const std::string& name);
   void Remove(int thing);
@@ -25,9 +32,6 @@ class VisibleThings {
   // The segmentation ID of a thing, the same as in the label pictures of
   // cameras, or -1 if there is no such thing or if there are no labels
   int GetLabel(int thing) const;
-
-  // Whether things have labels at all, true if nobody has said it
-  void UseLabels(bool use_labels);
 
   // Something else as soon as other things are there
   int GetVersion() const;
@@ -42,10 +46,11 @@ class VisibleThings {
     bool is_there = false;
   };
 
+  const std::shared_ptr<SegmentationIds> ids_;
   mutable std::mutex mutex_;
-  std::vector<Thing> things_;
+  mutable std::vector<Thing> things_;
+  mutable int ids_version_;  // for which the labels of the things are right
   std::vector<int> free_numbers_;
-  bool use_labels_ = true;
   int version_ = 0;
 };
 

@@ -284,7 +284,10 @@ Heights are measured from the scene's origin, not from the terrain below the rob
 | --------- | ----- | ----------- |
 | `initialize-ids` | bool | Flag to initialize the segmentation ID for the scene objects at simulation start. Defaults to `false` if omitted to reduce sim startup time. |
 | `ignore-existing` | bool | Flag to ignore any existing segmentation IDs already set and initialize them for everything. Defaults to `false` if omitted. |
-| `use-owner-name` | bool | Flag to use each mesh component's owner's name (usually the actor name) instead of the mesh component's name for hashing the segmentation ID. Defaults to `true` if omitted. |
+| `use-owner-name` | bool | Flag to use each mesh component's owner's name (usually the actor name) instead of the mesh component's name for hashing the segmentation ID. Defaults to `true` if omitted. In Unity it makes no difference, because every object has only one name. |
+| `unique-ids` | bool | Gives every object [its own ID](sensors/segmentation.md#ids-in-unity-and-without-graphics) instead of one made of the letters of its name. `initialize-ids` isn't needed then. Works in Unity and without graphics. Defaults to `false` if omitted. |
+
+How the IDs work in Unity and without graphics is described on [their own page](sensors/segmentation.md#ids-in-unity-and-without-graphics). The rest of this section is about Unreal.
 
 The segmentation IDs can be set on scene objects of class `UStaticMeshComponent`, `USkinnedMeshComponent`, and `ALandscapeProxy`, including any derived classes (instanced static meshes, etc). The IDs are set using Unreal's CustomDepth Stencil parameter so that the object can be rendered with all pixels set to the RGB color that is mapped to the **[segmentation pallet](sensors/segmentation.md#segmentation-pallet)** based on its segmentation ID.
 

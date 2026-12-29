@@ -100,12 +100,44 @@ TEST(VisibleThings, ForgetWhatIsGone) {
   EXPECT_LE(shelf, 2);
 }
 
-TEST(VisibleThings, CanGoWithoutLabels) {
-  VisibleThings things;
+TEST(VisibleThings, HaveTheLabelsThatSomebodyGivesThem) {
+  const auto ids = std::make_shared<projectairsim::SegmentationIds>(
+      projectairsim::SegmentationIds::Kind::kNone);
+  VisibleThings things(ids);
+  ids->Add("Chair");
   const int chair = things.Add("Chair");
-  things.UseLabels(false);
+  const int table = things.Add("Table");
   EXPECT_EQ(things.GetLabel(chair), -1);
-  EXPECT_EQ(things.GetLabel(things.Add("Table")), -1);
+  ids->Set("Chair", 7, false);
+  EXPECT_EQ(things.GetLabel(chair), 7);
+  EXPECT_EQ(things.GetLabel(table), -1);
+  ids->Set("Chair", 8, false);
+  EXPECT_EQ(things.GetLabel(chair), 8);
+
+  things.Remove(chair);
+  EXPECT_EQ(things.GetLabel(chair), -1);
+  EXPECT_EQ(things.GetLabel(things.Add("Chair")), 8);
+}
+
+// Whoever has the objects says which ones there are, not those who look at them
+TEST(VisibleThings, DoNotChangeWhichObjectsThereAre) {
+  const auto ids = std::make_shared<projectairsim::SegmentationIds>(
+      projectairsim::SegmentationIds::Kind::kUnique);
+  VisibleThings things(ids);
+  ids->Add("Chair");
+  const int chair = things.Add("Chair");
+  const int table = things.Add("Table");
+  EXPECT_EQ(ids->Find(".*"), std::vector<std::string>({"Chair"}));
+  EXPECT_NE(things.GetLabel(chair), things.GetLabel(table));
+
+  // They notice later that it is gone
+  const int label = things.GetLabel(chair);
+  ids->Remove("Chair");
+  EXPECT_TRUE(ids->Find(".*").empty());
+  EXPECT_EQ(things.GetLabel(chair), label);
+  ids->Add("Chair");
+  things.Remove(chair);
+  EXPECT_EQ(ids->Find(".*"), std::vector<std::string>({"Chair"}));
 }
 
 TEST(HiddenThings, AreFoundByTheirNames) {

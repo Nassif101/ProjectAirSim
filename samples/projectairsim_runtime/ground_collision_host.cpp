@@ -40,6 +40,7 @@ void GroundCollisionHost::LoadScene(Scene& scene, PhysicsWorld* physics_world) {
         for (double depth : {0.0, 1000.0})
           corners.emplace_back(x, y, settings_.ground_height_m + depth);
     physics_world->GetObstacles().Add(kGroundName, corners);
+    scene.GetSegmentationIds()->Add(kGroundName);
   }
 
   auto actors = scene.GetActors();

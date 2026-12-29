@@ -240,14 +240,13 @@ namespace UnityProjectAirSim.Robot
             if (!_reportsCollisions) return;
             CollisionInfo.has_collided = true;
             CollisionInfo.segmentation_id = -1;
-            CollisionInfo.object_name = collision.collider.name;
+            CollisionInfo.object_name = Labels.ObjectOf(collision.collider).name;
             UnityTransform.UnityEUNToNED(collision.contacts[0].normal,
                                          ref CollisionInfo.normal);
             UnityTransform.UnityEUNToNED(collision.contacts[0].point,
                                          ref CollisionInfo.impact_point);
             CollisionInfo.position = RobotKinematics.pose.position;
             CollisionInfo.penetration_depth = -collision.contacts[0].separation;
-            CollisionInfo.object_name = collision.collider.name;
             CollisionInfo.time_stamp = KinematicsUpdatedTimeStamp;
 
             PInvokeWrapper.InvokeCollisionDetection(SimRobotIndex, CollisionInfo);

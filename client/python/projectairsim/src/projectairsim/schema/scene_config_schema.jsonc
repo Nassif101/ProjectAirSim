@@ -499,11 +499,6 @@
         },
         "segmentation": {
             "type": "object",
-            "required": [
-                "initialize-ids",
-                "ignore-existing",
-                "use-owner-name"
-            ],
             "properties": {
                 "initialize-ids": {
                     "type": "boolean"
@@ -513,6 +508,11 @@
                 },
                 "use-owner-name": {
                     "type": "boolean"
+                },
+                "unique-ids": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Whether every object gets its own ID, not one made of the letters of its name. Not in Unreal"
                 }
             }
         },

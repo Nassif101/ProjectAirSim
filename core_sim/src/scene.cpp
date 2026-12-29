@@ -107,6 +107,11 @@ class Scene::Impl : public ComponentWithTopicsAndServiceMethods {
 
   std::shared_ptr<const GeneratedWorld> GetWorld() const { return world_; }
 
+  void OfferSegmentationIds();
+  std::shared_ptr<SegmentationIds> GetSegmentationIds() const {
+    return segmentation_ids_;
+  }
+
   Surroundings* LetSensorsLookAround();
 
   int GetActorIndex(const std::string& actor_id);
@@ -281,6 +286,8 @@ class Scene::Impl : public ComponentWithTopicsAndServiceMethods {
   bool clock_topic_registered_ = false;
   ClockSettings clock_settings_;
   SegmentationSettings segmentation_settings_;
+  std::shared_ptr<SegmentationIds> segmentation_ids_ =
+      std::make_shared<SegmentationIds>(SegmentationIds::Kind::kNone);
   HomeGeoPoint home_geo_point_;
   bool vr_mode_;
   TileServerSettings tile_server_settings_;
@@ -341,6 +348,12 @@ int Scene::GetEnvActorIndex(const std::string& env_actor_name) {
 
 std::shared_ptr<const GeneratedWorld> Scene::GetWorld() const {
   return pimpl_->GetWorld();
+}
+
+void Scene::OfferSegmentationIds() { pimpl_->OfferSegmentationIds(); }
+
+std::shared_ptr<SegmentationIds> Scene::GetSegmentationIds() const {
+  return pimpl_->GetSegmentationIds();
 }
 
 Surroundings* Scene::LetSensorsLookAround() {
@@ -1188,6 +1201,45 @@ void Scene::Impl::WaitForRequests() {
   }
 }
 
+void Scene::Impl::OfferSegmentationIds() {
+  // Always in the same order, so that an object has the same ID with and
+  // without graphics if each has its own one
+  if (world_ != nullptr) {
+    segmentation_ids_->Add("Ground");
+    for (const WorldThing& thing : world_->things)
+      segmentation_ids_->Add(thing.name);
+  }
+  for (const auto& actor : env_actors_) segmentation_ids_->Add(actor->GetID());
+  for (const auto& actor : actors_) segmentation_ids_->Add(actor->GetID());
+
+  // Whether a name is that of an object or of its owner makes no difference
+  // here. Every object has only one.
+  const auto ids = segmentation_ids_;
+  auto set_id = ServiceMethod(
+      "SetSegmentationIDByName",
+      {"mesh_name", "segmentation_id", "is_name_regex", "use_owner_name"});
+  std::function<bool(const std::string&, int, bool, bool)> set =
+      [ids](const std::string& name, int id, bool is_regex, bool) {
+        return ids->Set(name, id, is_regex);
+      };
+  RegisterServiceMethod(set_id, set_id.CreateMethodHandler(set));
+
+  auto get_id =
+      ServiceMethod("GetSegmentationIDByName", {"mesh_name", "use_owner_name"});
+  std::function<int(const std::string&, bool)> get =
+      [ids](const std::string& name, bool) { return ids->Get(name); };
+  RegisterServiceMethod(get_id, get_id.CreateMethodHandler(get));
+
+  auto get_all_ids = ServiceMethod("GetSegmentationIDMap", {});
+  std::function<json()> get_all = [ids] { return json(ids->GetAll()); };
+  RegisterServiceMethod(get_all_ids, get_all_ids.CreateMethodHandler(get_all));
+
+  auto list_objects = ServiceMethod("ListObjects", {"name"});
+  std::function<std::vector<std::string>(const std::string&)> find =
+      [ids](const std::string& regex) { return ids->Find(regex); };
+  RegisterServiceMethod(list_objects, list_objects.CreateMethodHandler(find));
+}
+
 Surroundings* Scene::Impl::LetSensorsLookAround() {
   std::vector<Robot*> robots;
   for (auto& actor : actors_) {
@@ -1202,9 +1254,8 @@ Surroundings* Scene::Impl::LetSensorsLookAround() {
   }
   if (robots.empty()) return nullptr;
 
-  surroundings_ = std::make_unique<Surroundings>();
+  surroundings_ = std::make_unique<Surroundings>(segmentation_ids_);
   auto& things = surroundings_->GetThings();
-  things.UseLabels(segmentation_settings_.initialize_ids);
   if (world_ != nullptr) {
     std::vector<const EnvActor*> movers;
     for (const auto& mover : world_->movers) {
@@ -1513,6 +1564,11 @@ void Scene::Loader::LoadSceneWithJSON(const json& json) {
 
   // Load segmentation settings for initializing scene object segmentation IDs
   LoadSegmentationSettings(json);
+  const auto& segmentation = impl_.segmentation_settings_;
+  impl_.segmentation_ids_ = std::make_shared<SegmentationIds>(
+      segmentation.unique_ids       ? SegmentationIds::Kind::kUnique
+      : segmentation.initialize_ids ? SegmentationIds::Kind::kFromName
+                                    : SegmentationIds::Kind::kNone);
 
   // Load is-gis-scene, to know whether GIS tiles should be rendered
   LoadGISSettings(json);
@@ -1899,6 +1955,9 @@ void Scene::Loader::LoadSegmentationSettings(const json& json) {
 
     impl_.segmentation_settings_.use_owner_name =
         JsonUtils::GetBoolean(seg_json, Constant::Config::use_owner_name, true);
+
+    impl_.segmentation_settings_.unique_ids =
+        JsonUtils::GetBoolean(seg_json, Constant::Config::unique_ids, false);
   } catch (...) {
     throw;
   }

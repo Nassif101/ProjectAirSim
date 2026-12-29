@@ -37,6 +37,8 @@ namespace UnityProjectAirSim.World
         private static readonly List<(GameObject Thing, Mesh Shape)> Solid =
             new List<(GameObject, Mesh)>();
 
+        public static bool IsShown => _world != null;
+
         /// <summary>Whether something belongs to the world that is shown.</summary>
         public static bool Has(Component part) =>
             _world != null && part.transform.IsChildOf(_world.transform);
@@ -153,8 +155,7 @@ namespace UnityProjectAirSim.World
                 var group = shown.AddComponent<LODGroup>();
                 group.SetLODs(looks.Select((look, i) =>
                 {
-                    // Its label comes from its name
-                    var part = new GameObject(thing.Name);
+                    var part = new GameObject($"Look {i}");
                     part.transform.SetParent(shown.transform, false);
                     var last = i == looks.Length - 1 ? LookSizes.Length - 1 : i;
                     return new LOD(LookSizes[last], new Renderer[] { AddLook(part, look) });

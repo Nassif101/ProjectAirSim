@@ -113,6 +113,7 @@ namespace UnityProjectAirSim.Sensors
         /// </summary>
         public void Draw()
         {
+            Labels.Update();
             Values.SetVector("_NoLabel", (Vector4)Labels.NoLabel);
             RenderPipeline.SubmitRenderRequest(
                 _camera, new RenderPipeline.StandardRequest { destination = _light });

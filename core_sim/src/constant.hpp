@@ -411,6 +411,7 @@ class Constant {
     static constexpr const char* initialize_ids = "initialize-ids";
     static constexpr const char* ignore_existing = "ignore-existing";
     static constexpr const char* use_owner_name = "use-owner-name";
+    static constexpr const char* unique_ids = "unique-ids";
     // Radar sensor config parameters
     static constexpr const char* radar = "radar";
     static constexpr const char* fov = "fov";

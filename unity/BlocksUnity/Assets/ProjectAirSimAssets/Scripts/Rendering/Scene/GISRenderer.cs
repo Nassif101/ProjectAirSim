@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 using System.Threading.Tasks;
 using UnityGLTF;
+using UnityProjectAirSim.Sensors;
 using UnityProjectAirSim.World;
 
 namespace UnityProjectAirSim.Rendering.Scene
@@ -148,6 +149,7 @@ namespace UnityProjectAirSim.Rendering.Scene
                     {
                         _renderedTiles.Remove(tileKey);
                         Obstacles.Remove(tileObj);
+                        Labels.Remove(tileObj);
                         Destroy(tileObj);
                     }
                 }

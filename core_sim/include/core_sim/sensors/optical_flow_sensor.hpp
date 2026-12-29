@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "core_sim/message/optical_flow_message.hpp"
 #include "core_sim/sensors/sensor.hpp"

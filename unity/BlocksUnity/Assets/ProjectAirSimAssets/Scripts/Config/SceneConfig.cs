@@ -294,5 +294,12 @@ namespace UnityProjectAirSim.Config
             get;
             set;
         }
+
+        [JsonProperty(PropertyName = "unique-ids")]
+        public bool UniqueIds
+        {
+            get;
+            set;
+        }
     }
 }

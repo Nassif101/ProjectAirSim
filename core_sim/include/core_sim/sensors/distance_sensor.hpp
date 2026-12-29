@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <exception>
 #include <string>
+#include <vector>
 
 #include "core_sim/message/distance_sensor_message.hpp"
 #include "core_sim/sensors/sensor.hpp"

@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using UnityProjectAirSim.Robot;
+using UnityProjectAirSim.Sensors;
 using UnityEngine;
 
 namespace UnityProjectAirSim.World
@@ -368,6 +369,9 @@ namespace UnityProjectAirSim.World
             }
         }
 
+        // The same as in the label images
+        private static string NameOf(Component part) => Labels.ObjectOf(part).name;
+
         private static Vector3 GetCenter(Collider collider)
         {
             return collider switch
@@ -451,7 +455,7 @@ namespace UnityProjectAirSim.World
             }
 
             entry.Mesh = mesh;
-            var number = PInvokeWrapper.PlaceObstacleMesh(place.name, shared.Number,
+            var number = PInvokeWrapper.PlaceObstacleMesh(NameOf(place), shared.Number,
                                                           GetColumns(entry));
             if (number < 0)
             {
@@ -490,7 +494,7 @@ namespace UnityProjectAirSim.World
             var heights = GCHandle.Alloc(data.GetHeights(0, 0, count, count),
                                          GCHandleType.Pinned);
             var number = PInvokeWrapper.AddObstacleHeights(
-                terrain.name, UnityTransform.UnityEUNToNED(terrain.transform.position),
+                NameOf(terrain), UnityTransform.UnityEUNToNED(terrain.transform.position),
                 UnityTransform.UnityEUNToNED(data.heightmapScale), count, count,
                 heights.AddrOfPinnedObject(), isSolid);
             heights.Free();
@@ -594,7 +598,7 @@ namespace UnityProjectAirSim.World
         private static int SendPoints(Transform place, Vector3[] points, float radius)
         {
             var number = PInvokeWrapper.AddObstacle(
-                place.name, ToNED(points), points.Length, radius, GetColumns(place, false));
+                NameOf(place), ToNED(points), points.Length, radius, GetColumns(place, false));
             if (number < 0)
             {
                 Debug.LogWarning($"Vehicles pass through {place.name}: the size or the " +

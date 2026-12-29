@@ -3,24 +3,13 @@
 
 #include "core_sim/rays/visible_things.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace microsoft {
 namespace projectairsim {
 
 namespace {
-
-// All letters of a name together, no matter whether they are small or capital
-// ones. Digits don't count, so Chair_1 and Chair_2 have the same label.
-int MakeLabel(const std::string& name) {
-  int label = 5;
-  for (const char letter : name) {
-    int number = static_cast<unsigned char>(letter);
-    if (number >= 'A' && number <= 'Z') number += 'a' - 'A';
-    if (number >= 'a') label += number;
-  }
-  return label % 256;
-}
 
 // Whether a name is as `pattern` says, in which a * stands for any letters
 bool IsLike(const std::string& name, const std::string& pattern) {
@@ -49,6 +38,9 @@ bool IsLike(const std::string& name, const std::string& pattern) {
 
 // class VisibleThings
 
+VisibleThings::VisibleThings(std::shared_ptr<SegmentationIds> ids)
+    : ids_(std::move(ids)), ids_version_(ids_->GetVersion()) {}
+
 int VisibleThings::Add(const std::string& name) {
   std::lock_guard<std::mutex> lock(mutex_);
   ++version_;
@@ -59,7 +51,7 @@ int VisibleThings::Add(const std::string& name) {
     number = free_numbers_.back();
     free_numbers_.pop_back();
   }
-  things_[number] = {name, MakeLabel(name), true};
+  things_[number] = {name, ids_->Reserve(name), true};
   return number;
 }
 
@@ -81,14 +73,15 @@ std::string VisibleThings::GetName(int thing) const {
 
 int VisibleThings::GetLabel(int thing) const {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (!use_labels_ || thing < 0 || thing >= static_cast<int>(things_.size()))
-    return -1;
+  if (thing < 0 || thing >= static_cast<int>(things_.size())) return -1;
+  const int ids_version = ids_->GetVersion();
+  if (ids_version != ids_version_) {
+    ids_version_ = ids_version;
+    for (Thing& known : things_) {
+      if (known.is_there) known.label = ids_->Reserve(known.name);
+    }
+  }
   return things_[thing].label;
-}
-
-void VisibleThings::UseLabels(bool use_labels) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  use_labels_ = use_labels;
 }
 
 int VisibleThings::GetVersion() const {

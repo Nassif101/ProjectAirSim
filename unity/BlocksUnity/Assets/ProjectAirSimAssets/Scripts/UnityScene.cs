@@ -120,13 +120,12 @@ namespace UnityProjectAirSim
                 }
             }
 
+            // It may change names, so nobody else must have told them before
+            Labels.Start(sceneConfig.Segmentation?.UniqueIds ?? false);
             Obstacles.SendAll();
             TurnOffUnseenCameras();
 
             CaptureSchedule.Start();
-
-            // Initialize segmentation object IDs
-            InitSegmentationIDs(sceneConfig);
 
             if (!string.IsNullOrWhiteSpace(sceneConfig.TilesDir))
             {
@@ -138,6 +137,7 @@ namespace UnityProjectAirSim
         public void UnloadUnityScene()
         {
             CaptureSchedule.Stop();
+            Labels.Stop();
             Obstacles.Stop();
             TimeOfDay.Stop();
             GeneratedWorld.Unload();
@@ -172,14 +172,6 @@ namespace UnityProjectAirSim
             {
                 camera.enabled = camera == cameras.Last() && !Application.isBatchMode;
             }
-        }
-
-        private void InitSegmentationIDs(SceneConfig sceneConfig)
-        {
-            // Initialize segmentation IDs as hash of their names
-            // TODO Support use-owner-name to find root object name
-            // TODO Support ignore-existing to only set new IDs for un-set ones
-            Labels.Start(sceneConfig.Segmentation != null && sceneConfig.Segmentation.InitializeIds);
         }
     }
 }

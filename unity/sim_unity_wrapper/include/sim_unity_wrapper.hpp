@@ -267,10 +267,25 @@ extern "C" EXPORT bool GetSunAndMoon(float* numbers);
 extern "C" EXPORT void SetSetCloudShadowStrengthCallback(
     bool (*set_cloud_shadow_strength_func)(float strength));
 
-extern "C" EXPORT void SetSetSegmentationIDByNameCallback(
-    bool (*set_segmentation_id_func)(const char* mesh_name, int seg_id,
-                                     bool is_name_regex, bool use_owner_name));
-
 //////////////////////////// End: WorldSimApi ////////////////////////////////
+
+//////////////////////////// Begin: Labels ///////////////////////////////////
+
+// The simulator knows the segmentation IDs of all objects. `names` are `count`
+// names of objects that are separated by line breaks, and `ids` gets the ID of
+// each, or -1.
+
+// There are new objects with these names
+extern "C" EXPORT void AddLabels(const char* names, int* ids, int count);
+
+// They are gone
+extern "C" EXPORT void RemoveLabels(const char* names, int count);
+
+extern "C" EXPORT void GetLabels(const char* names, int* ids, int count);
+
+// Another number as soon as an object has got another ID
+extern "C" EXPORT int GetLabelsVersion();
+
+//////////////////////////// End: Labels /////////////////////////////////////
 
 #endif  // UNITY_SIM_UNITY_WRAPPER_SRC_SIM_UNITY_WRAPPER_HPP_

@@ -307,6 +307,7 @@ void SimServer::LoadPhysicsWorld(Scene& scene) {
   physics_world_->SetWorld(scene.GetWorld());
 
   if (sensors_look_around_) {
+    scene.OfferSegmentationIds();
     if (auto* surroundings = scene.LetSensorsLookAround()) {
       physics_world_->ShowTo(surroundings);
     }

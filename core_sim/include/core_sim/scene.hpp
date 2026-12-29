@@ -26,12 +26,14 @@ class ServiceManager;
 class GeodeticConverter;
 class StateManager;
 class Logger;
+class SegmentationIds;
 class ViewportCamera;
 
 struct SegmentationSettings {
   bool initialize_ids = false;
   bool ignore_existing = false;
   bool use_owner_name = true;
+  bool unique_ids = false;
 };
 
 // Scene-level "tile-server" settings: an HTTP server inside the renderer that
@@ -79,6 +81,14 @@ class Scene {
   // The world that the simulator has made because the configuration has a
   // "world", or nullptr if the program that shows the scene brings its own
   std::shared_ptr<const GeneratedWorld> GetWorld() const;
+
+  // Offers clients the methods for the segmentation IDs and the names of all
+  // objects. A program that shows the scene and keeps the IDs itself has to
+  // offer them itself too. To be called before the scene starts.
+  void OfferSegmentationIds();
+
+  // A program that shows the scene adds the names of its own objects
+  std::shared_ptr<SegmentationIds> GetSegmentationIds() const;
 
   // From now on the laser scanners of the robots look around by themselves.
   // Without this, the program that shows the scene has to do it for them. Has

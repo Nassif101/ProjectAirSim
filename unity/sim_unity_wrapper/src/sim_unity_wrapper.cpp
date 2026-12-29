@@ -6,10 +6,14 @@
 #include "sim_unity_wrapper.hpp"
 
 #include <algorithm>
+#include <functional>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "core_sim/actor/env_actor.hpp"
 #include "core_sim/actor/robot.hpp"
@@ -17,6 +21,8 @@
 #include "core_sim/error.hpp"
 #include "core_sim/geodetic_converter.hpp"
 #include "core_sim/message/image_message.hpp"
+#include "core_sim/rays/visible_things.hpp"
+#include "core_sim/segmentation_ids.hpp"
 #include "core_sim/sensors/camera.hpp"
 #include "core_sim/service_method.hpp"
 #include "core_sim/time_of_day.hpp"
@@ -1115,26 +1121,58 @@ void SetSetCloudShadowStrengthCallback(
                               set_cloud_shadows_handler);
 }
 
-void SetSetSegmentationIDByNameCallback(
-    bool (*set_seg_id_unity)(const char* mesh_name, int seg_id,
-                             bool is_name_regex, bool use_owner_name)) {
-  if (simserver == nullptr) {
-    // TODO Log warning
-    return;
+namespace {
+
+std::vector<std::string> SplitLines(const char* text) {
+  std::vector<std::string> lines(1);
+  for (; *text != '\0'; ++text) {
+    if (*text == '\n')
+      lines.emplace_back();
+    else
+      lines.back() += *text;
   }
-
-  std::function<bool(const std::string&, int, bool, bool)> set_seg_id_wrapper =
-      [set_seg_id_unity](const std::string& mesh_name, int seg_id,
-                         bool is_name_regex, bool use_owner_name) {
-        return set_seg_id_unity(mesh_name.c_str(), seg_id, is_name_regex,
-                                use_owner_name);
-      };
-
-  auto& scene = simserver->GetScene();
-  auto set_seg_id_method = projectairsim::ServiceMethod(
-      "SetSegmentationIDByName",
-      {"mesh_name", "segmentation_id", "is_name_regex", "use_owner_name"});
-  auto set_seg_id_handler =
-      set_seg_id_method.CreateMethodHandler(set_seg_id_wrapper);
-  scene.RegisterServiceMethod(set_seg_id_method, set_seg_id_handler);
+  return lines;
 }
+
+// Does something with each name, and writes down what comes out if somebody
+// wants to know it
+void ForEachName(const char* names, int* results, int count,
+                 const std::function<int(const std::string&)>& action) {
+  if (names == nullptr) return;
+  const auto lines = SplitLines(names);
+  for (int i = 0; i < count && i < static_cast<int>(lines.size()); ++i) {
+    const int result = action(lines[i]);
+    if (results != nullptr) results[i] = result;
+  }
+}
+
+std::shared_ptr<projectairsim::SegmentationIds> GetSegmentationIds() {
+  if (simserver == nullptr)
+    return std::make_shared<projectairsim::SegmentationIds>();
+  return simserver->GetScene().GetSegmentationIds();
+}
+
+}  // namespace
+
+void AddLabels(const char* names, int* ids, int count) {
+  const auto known = GetSegmentationIds();
+  ForEachName(names, ids, count,
+              [&](const std::string& name) { return known->Add(name); });
+}
+
+void RemoveLabels(const char* names, int count) {
+  const auto known = GetSegmentationIds();
+  ForEachName(names, nullptr, count, [&](const std::string& name) {
+    known->Remove(name);
+    return 0;
+  });
+}
+
+void GetLabels(const char* names, int* ids, int count) {
+  const auto known = GetSegmentationIds();
+  ForEachName(names, ids, count,
+              [&](const std::string& name) { return known->Get(name); });
+}
+
+int GetLabelsVersion() { return GetSegmentationIds()->GetVersion(); }
+

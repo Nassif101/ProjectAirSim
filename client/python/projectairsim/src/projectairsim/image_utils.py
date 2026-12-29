@@ -574,9 +574,71 @@ COLOR_TO_ID_MAP = {
 }
 
 
-def segmentation_id_to_color(id: int) -> List:
-    return Color(SEGMENTATION_PALLETE[id])
+HIGHEST_SEGMENTATION_ID = 65535
 
 
-def segmentation_color_to_id(color: str) -> Color:
-    return COLOR_TO_ID_MAP[color]
+def segmentation_id_to_color(id: int) -> Color:
+    """Tells the color that objects with this ID have in segmentation images
+
+    Args:
+        id (int): 0 to 65535, or -1 for what has no ID in Unity
+
+    Returns:
+        Color: the color, a different one for each ID
+    """
+    if 0 <= id < len(SEGMENTATION_PALLETE):
+        return Color(SEGMENTATION_PALLETE[id])
+    if not -1 <= id <= HIGHEST_SEGMENTATION_ID:
+        raise ValueError(f"{id} is no segmentation ID")
+    # The bits of the number take turns in the three parts of the color, as in Unity
+    number = 2 * id if id >= 0 else 1 - 2 * id
+    mixed = 0
+    for bit in range(24):
+        mixed |= (number >> bit & 1) << (21 - 3 * (bit % 8) + bit // 8)
+    return Color([mixed >> 8 & 255, mixed >> 16 & 255, mixed & 255])
+
+
+def segmentation_color_to_id(color: Color) -> int:
+    """Tells which segmentation ID has this color, the reverse of
+    segmentation_id_to_color()
+
+    Args:
+        color (Color): the color of a pixel in a segmentation image
+
+    Returns:
+        int: the ID, or -1 for what has no ID in Unity
+    """
+    if color in COLOR_TO_ID_MAP:
+        return COLOR_TO_ID_MAP[color]
+    mixed = int(color.g) << 16 | int(color.r) << 8 | int(color.b)
+    number = 0
+    for bit in range(24):
+        number |= (mixed >> (21 - 3 * (bit % 8) + bit // 8) & 1) << bit
+    id = number // 2 if number % 2 == 0 else (1 - number) // 2
+    if id != -1 and not len(SEGMENTATION_PALLETE) <= id <= HIGHEST_SEGMENTATION_ID:
+        raise KeyError(f"No segmentation ID has the color {color.r, color.g, color.b}")
+    return id
+
+
+_ids_of_colors = None  # for every color there is, made when somebody needs it
+
+
+def segmentation_image_to_ids(image: np.ndarray) -> np.ndarray:
+    """Turns a segmentation image into the IDs of what its pixels show
+
+    Args:
+        image (np.ndarray): what unpack_image() makes of a segmentation image
+
+    Returns:
+        np.ndarray: the ID for each pixel, -1 where nothing has one. Which object that
+            is, World.get_segmentation_id_map() tells.
+    """
+    global _ids_of_colors
+    if _ids_of_colors is None:
+        ids = np.full(1 << 24, -1, np.int32)
+        for id in range(HIGHEST_SEGMENTATION_ID + 1):
+            color = segmentation_id_to_color(id)
+            ids[color.b << 16 | color.g << 8 | color.r] = id
+        _ids_of_colors = ids
+    blue, green, red = np.moveaxis(image.astype(np.int32), -1, 0)
+    return _ids_of_colors[blue << 16 | green << 8 | red]

@@ -1,6 +1,61 @@
 # Segmentation
 
-## Mesh names for automatically initializing IDs
+Every object in a scene can have a number, its **segmentation ID**. Segmentation images show an object in the color of its ID, and laser scanners tell the ID of what each laser has hit. So you always know what a camera or a laser really sees, for example to check what your own software recognizes.
+
+- [IDs in Unity and without graphics](#ids-in-unity-and-without-graphics)
+- [IDs in Unreal](#ids-in-unreal)
+- [Segmentation Pallet](#segmentation-pallet): the color of each ID
+
+## IDs in Unity and without graphics
+
+In Unity and in the [runtime without graphics](../development/use_source.md), the simulator itself knows the IDs of all objects, so cameras and laser scanners always tell the same ones. The [segmentation settings](../config_scene.md#segmentation-settings) of the scene decide which ID an object gets:
+
+| Setting | IDs |
+| ------- | --- |
+| `"initialize-ids": true` | 0 to 255, made of the letters of a name. Digits don't count, so `Tree_1` and `Tree_2` have the same ID, and all trees have the same color. Two different names can have the same ID by chance. |
+| `"unique-ids": true` | 1, 2, 3, and so on. Every object has its own ID, so `Tree_1` and `Tree_2` have different colors. |
+| None of them | -1 for everything, until you choose some IDs yourself. |
+
+In a [generated world](../generated_worlds.md), the same settings and the same seed always give the same unique IDs, with and without graphics. The ground comes first, then all things, then everybody who moves, and then the robots.
+
+This is how to find out the IDs and change them with the Python client:
+
+``` python
+world.list_objects("Tree_.*")  # the names of all trees
+world.get_segmentation_id_map()  # all names with their IDs: {"Ground": 1, "Tree_1": 2, ...}
+world.get_segmentation_id_by_name("Tree_1", True)
+
+# Gives all trees the ID 1000, whatever they had before
+world.set_segmentation_id_by_name("Tree_.*", 1000, True, True)
+```
+
+An ID can be up to 65535, and -1 takes it away. Names for `list_objects` and with `is_name_regex` are regular expressions, and they have to fit to the complete name.
+
+`segmentation_image_to_ids` turns a segmentation image into IDs:
+
+``` python
+from projectairsim.image_utils import segmentation_image_to_ids
+from projectairsim.utils import unpack_image
+
+ids = segmentation_image_to_ids(unpack_image(image))  # one for each pixel, -1 for none
+trees = ids == 1000
+```
+
+The colors of the IDs up to 255 are in the [table below](#segmentation-pallet). The others have a different color each too, `segmentation_id_to_color` tells which.
+
+What counts as one object in Unity:
+
+- Every object with a name of its own in the scene that can be seen or hit, for example each cube of the Blocks scene.
+- A robot or an environment actor with all its parts.
+- An object with all its levels of detail (`LODGroup`).
+
+Objects with the same name have the same ID. With `unique-ids`, all but the first get a new name when the scene starts, for example `Cube_2`. Trees and grass that belong to a terrain, and particles such as snow, have the ID of the terrain in images.
+
+## IDs in Unreal
+
+Unreal has no `unique-ids`, and its IDs go up to 255.
+
+### Mesh names for automatically initializing IDs
 
 If using Project AirSim's automatic segmentation ID initialization (**[segmentation config setting](../config_scene.md#segmentation-settings)** `initialize-ids` set to `true`), the mesh names will be used for calculating the hash to set the ID value. There are multiple names at each level of the actor hierarchy that contains the mesh, so an example for viewing the names in the Editor is explained below:
 
@@ -16,7 +71,7 @@ If the **[segmentation config setting](../config_scene.md#segmentation-settings)
 
 ![mesh](../images/segmentation_mesh_names.jpg)
 
-## Assigning segmentation IDs in Unreal Editor
+### Assigning segmentation IDs in Unreal Editor
 
 To set the segmentation IDs manually in the Unreal Editor (and be able to save them to persist in the environment), select the actor to modify in the `World Outliner` list. Next, select the mesh component in the `Details` tab and scroll down to the `Rendering` setting to enable `Render CustomDepth Pass`. Once enabled, the ID value can be set in `CustomDepth Stencil Value`.
 

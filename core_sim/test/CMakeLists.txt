@@ -28,6 +28,7 @@ add_executable(
     gtest_json_utils.cpp
     gtest_simulator.cpp
     gtest_scene.cpp
+    gtest_segmentation_ids.cpp
     gtest_robot.cpp
     gtest_control_mapper.cpp
     gtest_env_actor.cpp

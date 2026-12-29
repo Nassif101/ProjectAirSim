@@ -1360,9 +1360,9 @@ class World(object):
 
         Args:
             mesh_name (str): Name of object(s) to set the segmentation ID. If is_name_regex is True, matching is case insensitive but must be a full regex match (ex: to ignore trailing chars,add '.*' to end of pattern). If is_name_regex is False, matching must be exact including case.
-            segmentation_id (int): Segmentation ID (0-255) to assign to the object(s)
+            segmentation_id (int): Segmentation ID to assign to the object(s), 0 to 255. In Unity and without graphics it can be up to 65535, or -1 for none
             is_name_regex (bool): Flag to use regex matching or exact matching for name
-            use_owner_name (bool): Flag to match with the mesh component's owner's name (usually the actor name) to match with instead of the mesh component's name
+            use_owner_name (bool): Flag to match with the mesh component's owner's name (usually the actor name) to match with instead of the mesh component's name. In Unity and without graphics it makes no difference, because every object has only one name
 
         Returns:
             bool: Status flag that's True if any object was successfully
@@ -1391,7 +1391,8 @@ class World(object):
                              case insensitive, but must match all characters)
             use_owner_name (bool): Flag to match with the mesh component's owner's name
                                   (usually the actor name) to match with instead of the
-                                  mesh component's name
+                                  mesh component's name. In Unity and without graphics
+                                  it makes no difference
 
         Returns:
             int: The segmentation ID for the object named mesh_name,
