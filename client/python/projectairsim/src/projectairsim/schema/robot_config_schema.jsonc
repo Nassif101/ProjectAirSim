@@ -202,7 +202,7 @@
           "id": { "type": "string" },
           "type": {
             "type": "string",
-            "enum": [ "camera", "imu", "lidar", "distance-sensor", "gps", "barometer", "magnetometer", "radar", "airspeed", "battery" ]
+            "enum": [ "camera", "imu", "lidar", "distance-sensor", "gps", "barometer", "magnetometer", "optical-flow", "radar", "airspeed", "battery" ]
           },
           //Common Params
           "enabled": { "type": "boolean" },
@@ -289,6 +289,24 @@
             "minimum": 0.0,
             "maximum": 120.0,
             "description": "From one edge of the beam of a distance sensor to the other. The nearest thing in it counts"
+          },
+          //Optical Flow Params
+          "fov-degrees": {
+            "type": "number",
+            "minimum": 0.0,
+            "exclusiveMinimum": true,
+            "maximum": 120.0,
+            "description": "From one edge of the picture of an optical flow sensor to the other"
+          },
+          "max-flow-rate": {
+            "type": "number",
+            "minimum": 0.0,
+            "description": "It cannot follow a picture that moves faster than this, in rad/s"
+          },
+          "flow-noise-sigma": {
+            "type": "number",
+            "minimum": 0.0,
+            "description": "Standard deviation of the error of the flow, in rad/s"
           },
           //Radar Params
           "fov": { "$ref": "#/definitions/fov" },
@@ -392,7 +410,7 @@
           //Magnetometer Params
           "scale-factor": {
             "type": "number",
-            "description": "Value to scale magnetic field body by"
+            "description": "Value to scale magnetic field body by. For optical flow sensors: what the flow is multiplied by"
           },
           "noise-sigma": {
             "type": "string",

@@ -131,6 +131,9 @@ json MakeSensors() {
   auto altimeter = MakeAltimeter();
   altimeter["range-noise-sigma"] = 0.05;
   sensors.push_back(altimeter);
+  auto flow = MakeFlowSensor();
+  flow["flow-noise-sigma"] = 0.05;
+  sensors.push_back(flow);
   auto scanner = MakeScanner();
   scanner["range-noise-sigma"] = 0.05;
   scanner["points-per-second"] = 9500;
@@ -221,7 +224,7 @@ const std::vector<std::string> kTopics = {
     "imu/imu_kinematics",        "gps/gps",           "barometer/barometer",
     "magnetometer/magnetometer", "airspeed/airspeed", "battery/battery",
     "Altimeter/distance_sensor", "Lidar1/lidar",      "radar/radar_detections",
-    "radar/radar_tracks"};
+    "radar/radar_tracks",        "Flow/optical_flow"};
 
 }  // namespace
 
@@ -315,6 +318,11 @@ std::vector<double> GetValues(const std::string& topic, const json& message,
   if (topic == "magnetometer/magnetometer")
     return GetXyz(message["magnetic_field_body"]);
   if (topic == "airspeed/airspeed") return {message["diff_pressure"]};
+  if (topic == "Flow/optical_flow") {
+    const double time = message["integration_time"];
+    return {message["flow_x"].get<double>() / time,
+            message["flow_y"].get<double>() / time};
+  }
   return {message["current_distance"]};
 }
 
@@ -327,7 +335,8 @@ TEST(SensorFault, LetsReadingsRunAway) {
       {"barometer/barometer", {-6}},
       {"magnetometer/magnetometer", {0.1f, 0.2f, -0.3f}},
       {"airspeed/airspeed", {20}},
-      {"Altimeter/distance_sensor", {1.5f}}};
+      {"Altimeter/distance_sensor", {1.5f}},
+      {"Flow/optical_flow", {0.3f, -0.4f}}};
   auto usual = Record([](int, const Sensors&) {});
   auto drifting = Record([&](int step, const Sensors& sensors) {
     if (step != kFaultStep) return;

@@ -31,6 +31,7 @@
 #include "core_sim/sensors/gps.hpp"
 #include "core_sim/sensors/imu.hpp"
 #include "core_sim/sensors/magnetometer.hpp"
+#include "core_sim/sensors/optical_flow_sensor.hpp"
 #include "mavlink_actuator_output_map.hpp"
 #include "mavlink_heartbeat_filter.hpp"
 #include "vtolfw_api_base.hpp"
@@ -306,6 +307,8 @@ class MavLinkApi : public VTOLFWApiBase {
                      float* diff_pressure, float* pressure_alt);
   void SendDistanceSensor(const DistanceSensorSettings& settings, uint8_t id,
                           float distance);
+  void SendOpticalFlow(const OpticalFlowSettings& settings,
+                       const OpticalFlowMessage& measured);
   void SendHILGps(const GeoPoint& geo_point, const Vector3& velocity,
                   float velocity_xy, float cog, float eph, float epv,
                   int fix_type, unsigned int satellites_visible);
@@ -348,6 +351,9 @@ class MavLinkApi : public VTOLFWApiBase {
     TimeNano last_time = 0;  // of the measurement that PX4 got last
   };
   std::vector<ConnectedDistanceSensor> distance_sensors_;
+  // The first one that looks down. PX4 cannot use another one.
+  OpticalFlowSensor* optical_flow_sensor_ = nullptr;
+  TimeNano last_flow_time_ = 0;  // of the measurement that PX4 got last
 
   mutable std::mutex hil_controls_mutex_;
   MavLinkConnectionInfo connection_info_;

@@ -935,6 +935,9 @@ void TopicManager::Impl::CreateTopicList() {
           case MessageType::kDistanceSensor:
             topic_info.message_type = "distance-sensor";
             break;
+          case MessageType::kOpticalFlow:
+            topic_info.message_type = "optical-flow";
+            break;
           case MessageType::kClock:
             topic_info.message_type = "clock";
             break;

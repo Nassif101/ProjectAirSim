@@ -326,6 +326,7 @@ TEST(WorldSurfaces, ShowMoversWhereTheyWereAtThatTime) {
   EXPECT_EQ(viewer.GetName(hit), "Cart");
   EXPECT_NEAR(hit.distance, 10.0, 1e-5);
   EXPECT_FLOAT_EQ(hit.reflectivity, GetInfrared("paint_red"));
+  EXPECT_LT((hit.movement - Vector3f(1, 0, 0)).norm(), 1e-5f);
   EXPECT_NEAR(viewer.Look(from, kNorth, 0.5).distance, 9.5, 1e-5);
   EXPECT_NEAR(viewer.Look(from, kNorth, 1.0).distance, 9.0, 1e-5);
 
@@ -333,7 +334,10 @@ TEST(WorldSurfaces, ShowMoversWhereTheyWereAtThatTime) {
   step.place.end = step.place.start;
   step.place.end_turn = Eigen::AngleAxisd(M_PI / 2, kDown);
   EXPECT_NEAR(viewer.Look(from, kNorth, 1.0).distance, 9.0, 1e-5);
-  EXPECT_NEAR(viewer.Look(from, kNorth).distance, 9.5, 1e-5);
+  hit = viewer.Look(from, kNorth);
+  EXPECT_NEAR(hit.distance, 9.5, 1e-5);
+  // What is in front now was on its right side before
+  EXPECT_LT((hit.movement - Vector3f(-0.5, -0.5, 0)).norm(), 1e-5f);
   hit = viewer.Look({0, 0.2, -0.5}, kNorth, 0.5);
   EXPECT_NEAR(hit.distance, 10.0 + 0.2 - std::sqrt(0.5), 1e-5);
   EXPECT_LT((hit.normal - Vector3f(-1, 1, 0).normalized()).norm(), 1e-5f);
@@ -367,6 +371,60 @@ TEST(WorldSurfaces, ShowTheTurningPartsOfMovers) {
   EXPECT_FLOAT_EQ(hit.reflectivity, GetInfrared("plastic_black"));
   EXPECT_NEAR(hit.distance, 0.7, 1e-5);
   EXPECT_NEAR(viewer.Look({11, 0.9, -0.3}, -kNorth, 1.0).distance, 0.95, 1e-5);
+}
+
+// Rays also hit the turning parts of the cart, and some only just miss it
+TEST(WorldSurfaces, TellWhatMoves) {
+  MoverStep step;
+  step.place.start = {10, -0.5, 0};
+  step.place.end = {10, 0, 0};
+  step.start_time = step.end_time = 0.25;  // The flag shows to the side
+  GeneratedWorld world = MakeWorldWithCart();
+  AddThing("Wall", MakeBox({0, 0, -2}, {1, 20, 4}, "concrete"), {20, 0, 0},
+           &world);
+  Viewer viewer(world, [&](int) { return step; });
+  int on_cart = 0, on_flag = 0, on_wall = 0;
+  for (double east = -3.0; east < 3.0; east += 0.05) {
+    for (double height = 0.02; height < 3.0; height += 0.05) {
+      const RayHit hit = viewer.Look({0, east, -height}, kNorth);
+      const bool is_cart = viewer.GetName(hit) == "Cart";
+      EXPECT_EQ(hit.movement, is_cart ? Vector3f(0, 0.5, 0) : Vector3f(0, 0, 0))
+          << east << " " << height;
+      ++(is_cart ? (height < 1.0 ? on_cart : on_flag) : on_wall);
+    }
+  }
+  EXPECT_GT(on_cart, 300);
+  EXPECT_GT(on_flag, 300);
+  EXPECT_GT(on_wall, 3000);
+}
+
+// It does not matter what a ray has found before
+TEST(WorldSurfaces, StandStillInFrontOfThingsThatMove) {
+  auto world = std::make_shared<GeneratedWorld>();
+  world->ground.place = {-10.0, -10.0};
+  world->ground.step = 5.0;
+  world->ground.count = 5;
+  world->ground.materials = {"grass"};
+  world->ground.depths.assign(25, 0.3f);
+  world->ground.shares.assign(25, 255);
+  AddThing("Crate", MakeBox({0, 0, -0.5}, {1, 1, 1}, "wood"), {5, 0, 0},
+           world.get());
+  Surroundings surroundings;
+  WorldSurfaces surfaces(world, nullptr, &surroundings.GetThings());
+  for (const Vector3d& from :
+       std::vector<Vector3d>{{-3, 2, -5}, {5, 0, -5}, {50, 30, -5}}) {
+    Ray ray;
+    ray.from = from;
+    ray.direction = kDown;
+    RayHit hit;
+    hit.distance = 100.0;
+    hit.thing = 7;
+    hit.movement = {1, 2, 3};
+    surfaces.Prepare(Eigen::AlignedBox3d(from, from + 100.0 * kDown));
+    surfaces.Find(ray, HiddenThings(), &hit);
+    EXPECT_LT(hit.distance, 6.0);
+    EXPECT_EQ(hit.movement, Vector3f(0, 0, 0)) << from.transpose();
+  }
 }
 
 TEST(WorldSurfaces, ShowPartsThatHangOnOthers) {

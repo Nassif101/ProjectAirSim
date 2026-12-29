@@ -45,6 +45,7 @@ class Topic {
   friend class Magnetometer;
   friend class Lidar;
   friend class DistanceSensor;
+  friend class OpticalFlowSensor;
   friend class Radar;
   friend class Gps;
   friend class EnvActor;

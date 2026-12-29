@@ -276,6 +276,7 @@ class WorldSurfaces::Impl {
       hit->thing = ground_;
       hit->reflectivity =
           GetGroundReflectivity(ray.from + hit->distance * ray.direction);
+      hit->movement.setZero();
     }
     // The ground is nowhere below the plain. Where it is as low, both are at
     // the same place, and rounding errors must not decide what is seen.
@@ -354,15 +355,19 @@ class WorldSurfaces::Impl {
 
     float distance = static_cast<float>(hit->distance);
     const Model& model = *models_[mover.model];
+    bool is_hit = false;
     if (const Triangle* found = model.surface.Find(
             from.cast<float>(), direction.cast<float>(), &distance)) {
       SetHit(ray, distance, mover.number, *found, turn, hit);
+      is_hit = true;
     }
-    if (model.parts.empty()) return;
-    const auto places =
-        GetPartPlaces(world_->models[mover.model],
-                      step.end_way + part * (step.start_way - step.end_way),
-                      step.end_time + part * (step.start_time - step.end_time));
+    std::vector<Eigen::Isometry3d> places;
+    if (!model.parts.empty()) {
+      places = GetPartPlaces(
+          world_->models[mover.model],
+          step.end_way + part * (step.start_way - step.end_way),
+          step.end_time + part * (step.start_time - step.end_time));
+    }
     for (size_t i = 0; i < model.parts.size(); ++i) {
       const Vector3d to_pivot = places[i] * model.parts[i].pivot - from;
       if (to_pivot.cross(direction).norm() > model.parts[i].radius) continue;
@@ -372,7 +377,13 @@ class WorldSurfaces::Impl {
               (back.linear() * direction).cast<float>(), &distance)) {
         SetHit(ray, distance, mover.number, *found, turn * places[i].linear(),
                hit);
+        is_hit = true;
       }
+    }
+    // Its parts also turn or swing, but this leaves that out
+    if (is_hit) {
+      hit->movement = step.place.GetMovement(from + hit->distance * direction)
+                          .cast<float>();
     }
   }
 

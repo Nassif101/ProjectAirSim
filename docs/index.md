@@ -70,6 +70,7 @@ sensors/qgc_video_stream.md
 sensors/segmentation.md
 sensors/lidar.md
 sensors/distance_sensor.md
+sensors/optical_flow.md
 sensors/radar.md
 sensors/magnetometer.md
 sensors/gps.md

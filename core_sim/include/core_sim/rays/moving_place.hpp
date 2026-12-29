@@ -19,6 +19,9 @@ struct MovingPlace {
   // Where it was while so much of the step was still to come: 1 at the start of
   // the step and 0 at its end
   Eigen::Isometry3d Get(double still_to_come) const;
+  // How far something on it moves during the whole step. `place` is where that
+  // is on the thing.
+  Eigen::Vector3d GetMovement(const Eigen::Vector3d& place) const;
 
   Eigen::Vector3d start = Eigen::Vector3d::Zero();
   Eigen::Vector3d end = Eigen::Vector3d::Zero();

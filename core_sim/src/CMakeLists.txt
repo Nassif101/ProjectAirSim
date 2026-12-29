@@ -84,6 +84,7 @@ add_library(
     message/magnetometer_message.cpp
     message/message.cpp
     message/message_utils.cpp
+    message/optical_flow_message.cpp
     message/pose_stamped_message.cpp
     message/pose_message.cpp
     message/radar_detection_message.cpp
@@ -118,6 +119,8 @@ add_library(
     sensors/camera.cpp
     sensors/distance_meter.cpp
     sensors/distance_sensor.cpp
+    sensors/flow_meter.cpp
+    sensors/optical_flow_sensor.cpp
     sensors/imu.cpp
     sensors/barometer.cpp
     sensors/magnetometer.cpp

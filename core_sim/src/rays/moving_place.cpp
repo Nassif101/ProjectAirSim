@@ -24,5 +24,9 @@ Eigen::Isometry3d MovingPlace::Get(double still_to_come) const {
   return place;
 }
 
+Eigen::Vector3d MovingPlace::GetMovement(const Eigen::Vector3d& place) const {
+  return end - start + end_turn * place - start_turn * place;
+}
+
 }  // namespace projectairsim
 }  // namespace microsoft

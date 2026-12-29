@@ -52,6 +52,8 @@ class Constant {
         "microsoft::projectairsim::sensors::lidar";
     static constexpr const char* distance_sensor =
         "microsoft::projectairsim::sensors::distance_sensor";
+    static constexpr const char* optical_flow =
+        "microsoft::projectairsim::sensors::optical_flow";
     static constexpr const char* radar =
         "microsoft::projectairsim::sensors::radar";
     static constexpr const char* gps = "microsoft::projectairsim::sensors::gps";
@@ -398,6 +400,10 @@ class Constant {
     static constexpr const char* min_distance = "min-distance";
     static constexpr const char* max_distance = "max-distance";
     static constexpr const char* beam_angle_deg = "beam-angle-deg";
+    // Optical flow sensor related config parameters
+    static constexpr const char* optical_flow = "optical-flow";
+    static constexpr const char* max_flow_rate = "max-flow-rate";
+    static constexpr const char* flow_noise_sigma = "flow-noise-sigma";
     // Segmentation ID config parameters
     static constexpr const char* segmentation = "segmentation";
     static constexpr const char* initialize_ids = "initialize-ids";

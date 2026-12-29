@@ -192,6 +192,7 @@ class ObstacleSurfaces::Impl {
                               &hit->normal)) {
         hit->thing = fixed.thing;
         hit->reflectivity = fixed.reflectivity;
+        hit->movement.setZero();
       }
       return;
     }
@@ -216,6 +217,7 @@ class ObstacleSurfaces::Impl {
         (fixed.back.linear().transpose() * normal).normalized().cast<float>();
     hit->thing = fixed.thing;
     hit->reflectivity = fixed.reflectivity;
+    hit->movement.setZero();
   }
 
   static void FindMoving(const Ray& ray, const Moving& moving, RayHit* hit) {
@@ -231,6 +233,9 @@ class ObstacleSurfaces::Impl {
     hit->normal = (place.linear() * normal).cast<float>();
     hit->thing = moving.thing;
     hit->reflectivity = moving.view.reflectivity;
+    hit->movement =
+        moving.view.place.GetMovement(from + hit->distance * direction)
+            .cast<float>();
   }
 
   const Obstacles& obstacles_;

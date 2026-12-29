@@ -751,7 +751,7 @@ Sensors can be attached to parent links to measure data about the environment fr
 | Parameter | Value | Description |
 | --------- | ----- | ----------- |
 | `id` | string | Name identifier for the sensor. |
-| `type` | `airspeed`, `barometer`, `camera`, `distance-sensor`, `gps`, `imu`, `lidar`, `magnetometer`, `radar` | Type of sensor. |
+| `type` | `airspeed`, `barometer`, `camera`, `distance-sensor`, `gps`, `imu`, `lidar`, `magnetometer`, `optical-flow`, `radar` | Type of sensor. |
 | `enabled` | bool | Enable or disable the sensor without having to delete the config object. |
 | `parent-link` | string | Name identifier for the sensor's parent link, which the sensor will be attached to. |
 
@@ -765,6 +765,7 @@ For each sensor type's specific settings, see the sensor pages:
 - **[IMU Settings](sensors/imu.md)**
 - **[Lidar Settings](sensors/lidar.md)**
 - **[Magnetometer Settings](sensors/magnetometer.md)**
+- **[Optical Flow Settings](sensors/optical_flow.md)**
 - **[Radar Settings](sensors/radar.md)**
 
 ---

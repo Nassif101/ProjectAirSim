@@ -23,12 +23,14 @@
 #include "core_sim/logger.hpp"
 #include "core_sim/message/distance_sensor_message.hpp"
 #include "core_sim/message/lidar_message.hpp"
+#include "core_sim/message/optical_flow_message.hpp"
 #include "core_sim/message/request_message.hpp"
 #include "core_sim/message/response_success_message.hpp"
 #include "core_sim/rays/surroundings.hpp"
 #include "core_sim/runtime_components.hpp"
 #include "core_sim/scene.hpp"
 #include "core_sim/sensors/distance_sensor.hpp"
+#include "core_sim/sensors/optical_flow_sensor.hpp"
 #include "core_sim/service_manager.hpp"
 #include "core_sim/world/world_generator.hpp"
 #include "gtest/gtest.h"
@@ -1126,6 +1128,104 @@ TEST(Scene, MeasuresDistancesForFlightControllersToo) {
 
   EXPECT_EQ(sensor.getOutput().GetTimeStamp(), 100000000);
   EXPECT_NEAR(sensor.getOutput().GetCurrentDistance(), 1.75, 0.01);
+}
+
+namespace {
+
+// Lets a robot fly a scene to the north at this speed in m/s
+std::function<void(TimeNano)> FlyNorth(projectairsim::Robot* robot,
+                                       float speed) {
+  auto version = std::make_shared<uint64_t>(0);
+  return [robot, speed, version](TimeNano) {
+    auto kinematics = robot->GetKinematicsForStep(version.get());
+    kinematics.pose.position.x() += speed * 0.003f;
+    robot->UpdateKinematicsAfterStep(kinematics, 0, version.get());
+  };
+}
+
+}  // namespace
+
+TEST(Scene, LetsItsFlowSensorsMeasure) {
+  using projectairsim::OpticalFlowMessage;
+  auto sensor = MakeFlowSensor();
+  auto scene = LoadSceneWithSensors(json::array({sensor}));
+  ASSERT_NE(scene.LetSensorsLookAround(), nullptr);
+  auto& robot = static_cast<projectairsim::Robot&>(scene.GetActors()[0].get());
+
+  const auto measured = GetMessages<OpticalFlowMessage>(
+      &scene, "Flow/optical_flow", 34, 5, FlyNorth(&robot, 7));
+
+  ASSERT_EQ(measured.size(), 5u);  // in 102 ms
+  for (int i = 0; i < 5; ++i) {
+    EXPECT_EQ(measured[i].GetTimeStamp(), (i + 1) * 20000000);
+    EXPECT_FLOAT_EQ(measured[i].GetIntegrationTime(), 0.02f);
+    // It flies 7 m/s, 1.75 m above the ground, and faces 20 degrees to the
+    // right of north
+    const double flow = 0.02 * 7 / 1.75, angle = 20 * M_PI / 180;
+    EXPECT_NEAR(measured[i].GetFlowX(), flow * std::sin(angle), 1e-3);
+    EXPECT_NEAR(measured[i].GetFlowY(), flow * std::cos(angle), 1e-3);
+    EXPECT_EQ(measured[i].GetQuality(), 255);
+  }
+
+  // The other settings, and nobody listens
+  sensor["report-frequency"] = 10;
+  sensor["fov-degrees"] = 90;
+  sensor["scale-factor"] = 2;
+  const auto measure = [&]() {
+    auto scene = LoadSceneWithSensors(json::array({sensor}), false);
+    scene.LetSensorsLookAround();
+    auto& robot =
+        static_cast<projectairsim::Robot&>(scene.GetActors()[0].get());
+    const auto& flow = static_cast<projectairsim::OpticalFlowSensor&>(
+        robot.GetSensors()[0].get());
+    EXPECT_EQ(flow.getOutput().GetTimeStamp(), 0);
+    EXPECT_TRUE(GetMessages<OpticalFlowMessage>(&scene, "Flow/optical_flow", 34,
+                                                0, FlyNorth(&robot, 7))
+                    .empty());
+    EXPECT_EQ(flow.GetOpticalFlowSettings().fov_deg, 90);
+    EXPECT_EQ(flow.getOutput().GetTimeStamp(), 100000000);
+    EXPECT_FLOAT_EQ(flow.getOutput().GetIntegrationTime(), 0.1f);
+    return flow.getOutput();
+  };
+  EXPECT_NEAR(measure().GetFlowX(), 2 * 0.4 * std::sin(20 * M_PI / 180), 5e-3);
+  sensor["flow-noise-sigma"] = 1;
+  const float noisy = measure().GetFlowX();
+  EXPECT_GT(std::abs(noisy - 2 * 0.4 * std::sin(20 * M_PI / 180)), 1e-3);
+  EXPECT_EQ(measure().GetFlowX(), noisy);
+  sensor["noise-seed"] = 5;
+  EXPECT_NE(measure().GetFlowX(), noisy);
+  sensor["max-flow-rate"] = 3.9;
+  EXPECT_EQ(measure().GetQuality(), 0);
+  sensor["max-flow-rate"] = 10;
+  EXPECT_EQ(measure().GetQuality(), 255);
+  sensor["min-distance"] = 1.8;
+  EXPECT_EQ(measure().GetQuality(), 0);
+}
+
+TEST(Scene, TellsIfFlowSensorsCannotWork) {
+  const auto count = []() {
+    return projectairsim::Simulator::CountLogged("[Flow]");
+  };
+  auto sensor = MakeFlowSensor();
+  {
+    // Nobody lets it look around
+    auto scene = LoadSceneWithSensors(json::array({sensor}));
+    EXPECT_TRUE(GetMessages<projectairsim::OpticalFlowMessage>(
+                    &scene, "Flow/optical_flow", 34, 0)
+                    .empty());
+    EXPECT_EQ(count(), 1);
+  }
+  for (const float angle : {0.0f, -5.0f, 130.0f}) {
+    const int before = count();
+    sensor["fov-degrees"] = angle;
+    auto scene = LoadSceneWithSensors(json::array({sensor}));
+    EXPECT_EQ(count(), before + 1);
+    auto& robot =
+        static_cast<projectairsim::Robot&>(scene.GetActors()[0].get());
+    const auto& flow = static_cast<projectairsim::OpticalFlowSensor&>(
+        robot.GetSensors()[0].get());
+    EXPECT_EQ(flow.GetOpticalFlowSettings().fov_deg, 42);
+  }
 }
 
 TEST(Scene, LooksAroundOnlyIfASensorNeedsIt) {

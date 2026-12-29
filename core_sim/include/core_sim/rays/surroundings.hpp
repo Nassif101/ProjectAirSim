@@ -29,6 +29,8 @@ struct RayHit {
   Eigen::Vector3f normal = Eigen::Vector3f::Zero();  // 1 long, against the ray
   int thing = -1;  // its number in VisibleThings, -1 if there is nothing
   float reflectivity = 0.0f;  // how much infrared light it gives back, 0 to 1
+  // m, how far this place on the thing moves during the whole step
+  Eigen::Vector3f movement = Eigen::Vector3f::Zero();
 };
 
 // Something that rays get to, or many such things

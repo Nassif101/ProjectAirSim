@@ -93,6 +93,8 @@ class Robot(object):
                 self.sensors[name]["lidar"] = f"{sensor_root_topic}/lidar"
             elif sensor_type == "distance-sensor":
                 self.sensors[name]["distance_sensor"] = f"{sensor_root_topic}/distance_sensor"
+            elif sensor_type == "optical-flow":
+                self.sensors[name]["optical_flow"] = f"{sensor_root_topic}/optical_flow"
             elif sensor_type == "battery":
                 self.sensors[name]["battery"] = f"{sensor_root_topic}/battery"
             else:

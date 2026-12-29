@@ -34,6 +34,7 @@ enum class SensorType {
   kRadar = 7,
   kAirspeed = 8,
   kBattery = 9,
+  kOpticalFlow = 10,
 };
 
 // abstract base class

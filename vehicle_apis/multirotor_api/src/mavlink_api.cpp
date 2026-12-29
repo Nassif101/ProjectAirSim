@@ -18,6 +18,17 @@
 namespace microsoft {
 namespace projectairsim {
 
+namespace {
+
+// PX4 lets a sensor look 20 degrees past straight up or down
+constexpr float kNearlyVertical = 0.94f;
+
+bool LooksDown(const Quaternion& on_robot) {
+  return (on_robot * Vector3::UnitX()).z() > kNearlyVertical;
+}
+
+}  // namespace
+
 // -----------------------------------------------------------------------------
 // class MavLinkApi
 
@@ -171,6 +182,8 @@ void MavLinkApi::GetSensors(const Robot& robot) {
   barometer_sensor_ = nullptr;
   gps_sensor_ = nullptr;
   distance_sensors_.clear();
+  optical_flow_sensor_ = nullptr;
+  last_flow_time_ = 0;
 
   std::for_each(
       sensors.begin(), sensors.end(),
@@ -197,6 +210,12 @@ void MavLinkApi::GetSensors(const Robot& robot) {
           } else if (sensor.GetType() == SensorType::kDistanceSensor) {
             distance_sensors_.push_back(
                 {static_cast<DistanceSensor*>(&sensor)});
+          } else if (optical_flow_sensor_ == nullptr &&
+                     sensor.GetType() == SensorType::kOpticalFlow) {
+            auto& flow = static_cast<OpticalFlowSensor&>(sensor);
+            const auto& origin = flow.GetOpticalFlowSettings().origin;
+            if (LooksDown(origin.rotation_.normalized()))
+              optical_flow_sensor_ = &flow;
           }
         }
       });
@@ -2298,6 +2317,15 @@ void MavLinkApi::SendSensorData() {
     SendDistanceSensor(sensor->GetDistanceSensorSettings(),
                        static_cast<uint8_t>(i), measured.GetCurrentDistance());
   }
+
+  // ------------------- HIL_OPTICAL_FLOW sensor message ----------------------
+  if (optical_flow_sensor_ != nullptr) {
+    const auto measured = optical_flow_sensor_->getOutput();
+    if (measured.GetTimeStamp() != last_flow_time_) {
+      last_flow_time_ = measured.GetTimeStamp();
+      SendOpticalFlow(optical_flow_sensor_->GetOpticalFlowSettings(), measured);
+    }
+  }
 }
 
 void MavLinkApi::SendHILSensor(const Vector3* acceleration, const Vector3* gyro,
@@ -2403,9 +2431,8 @@ static mavlinkcom::MAV_SENSOR_ORIENTATION GetPx4Orientation(
     const Quaternion& on_robot) {
   using mavlinkcom::MAV_SENSOR_ORIENTATION;
   const Vector3 ahead = on_robot * Vector3::UnitX();
-  constexpr float kNearlyVertical = 0.94f;  // up to 20 degrees off
-  constexpr float kStraight = 0.9998f;      // up to 1 degree off
-  if (ahead.z() > kNearlyVertical)
+  constexpr float kStraight = 0.9998f;  // up to 1 degree off
+  if (LooksDown(on_robot))
     return MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_PITCH_270;
   if (ahead.z() < -kNearlyVertical)
     return MAV_SENSOR_ORIENTATION::MAV_SENSOR_ROTATION_PITCH_90;
@@ -2461,6 +2488,26 @@ void MavLinkApi::SendDistanceSensor(const DistanceSensorSettings& settings,
   if (hil_node_ != nullptr) {
     hil_node_->sendMessage(distance_sensor);
   }
+}
+
+void MavLinkApi::SendOpticalFlow(const OpticalFlowSettings& settings,
+                                 const OpticalFlowMessage& measured) {
+  mavlinkcom::MavLinkHilOpticalFlow flow;
+  flow.time_usec = static_cast<uint64_t>(measured.GetTimeStamp() / 1000);
+  flow.integration_time_us = static_cast<uint32_t>(
+      std::lround(measured.GetIntegrationTime() * 1000000.0f));
+  // How the ground moves below the drone. For PX4, x is how far it moves to the
+  // right and y how far backwards.
+  const Vector3 moved = settings.origin.rotation_.normalized() *
+                        Vector3(0.0f, measured.GetFlowX(), measured.GetFlowY());
+  flow.integrated_x = moved.y();
+  flow.integrated_y = -moved.x();
+  flow.quality = static_cast<uint8_t>(measured.GetQuality());
+  // PX4 takes what it does not know from its other sensors
+  flow.integrated_xgyro = flow.integrated_ygyro = flow.integrated_zgyro = NAN;
+  flow.distance = -1.0f;
+  flow.temperature = 2500;  // 0.01 degrees Celsius
+  if (hil_node_ != nullptr) hil_node_->sendMessage(flow);
 }
 
 void MavLinkApi::SendHILGps(const GeoPoint& geo_point, const Vector3& velocity,

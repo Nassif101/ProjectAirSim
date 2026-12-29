@@ -24,6 +24,7 @@
 #include "core_sim/sensors/imu.hpp"
 #include "core_sim/sensors/lidar.hpp"
 #include "core_sim/sensors/magnetometer.hpp"
+#include "core_sim/sensors/optical_flow_sensor.hpp"
 #include "core_sim/sensors/radar.hpp"
 #include "core_sim/sensors/sensor.hpp"
 #include "json.hpp"
@@ -169,6 +170,12 @@ class SensorImpl : public ComponentWithTopicsAndServiceMethods {
           parent_topic_path, service_manager, state_manager);
       distance_sensor->Load(json);
       return std::unique_ptr<Sensor>(distance_sensor);
+    } else if (type == Constant::Config::optical_flow) {
+      auto optical_flow = new OpticalFlowSensor(
+          id, is_enabled, parent_link, actor_logger, topic_manager,
+          parent_topic_path, service_manager, state_manager);
+      optical_flow->Load(json);
+      return std::unique_ptr<Sensor>(optical_flow);
     } else if (type == Constant::Config::radar) {
       auto radar =
           new Radar(id, is_enabled, parent_link, actor_logger, topic_manager,

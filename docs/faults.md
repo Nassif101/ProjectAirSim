@@ -46,6 +46,7 @@ The names are those of the sensors and actuators in the [settings of the robot](
 | `magnetometer` | The magnetic field along X, Y, and Z in Gauss. |
 | `airspeed` | The pressure in Pa. |
 | `distance-sensor` | The distance in m. It stays between the smallest and the largest one that the sensor can measure. If the sensor sees nothing, that does not change. |
+| `optical-flow` | How fast the picture moves to the right and downwards, in rad/s. The quality that it tells does not change. |
 
 A `camera`, `lidar`, `radar`, or `battery` cannot drift.
 

@@ -33,7 +33,19 @@ class Simulator {
 
   static Logger MakeLogger() {
     return Logger([](const std::string& component, LogLevel level,
-                     const std::string& message) {});
+                     const std::string& message) {
+      if (level == LogLevel::kVerbose) return;
+      std::lock_guard<std::mutex> lock(GetLogMutex());
+      GetLog().push_back(message);
+    });
+  }
+  // How many messages with this text the scenes have logged so far
+  static int CountLogged(const std::string& text) {
+    std::lock_guard<std::mutex> lock(GetLogMutex());
+    int count = 0;
+    for (const auto& message : GetLog())
+      count += message.find(text) != std::string::npos;
+    return count;
   }
 
   static Scene MakeScene(const ServiceManager& service_manager) {
@@ -52,6 +64,16 @@ class Simulator {
 
   static void LoadScene(Scene& scene, ConfigJson config_json) {
     scene.LoadWithJSON(config_json);
+  }
+
+ private:
+  static std::mutex& GetLogMutex() {
+    static std::mutex mutex;
+    return mutex;
+  }
+  static std::vector<std::string>& GetLog() {
+    static std::vector<std::string> log;
+    return log;
   }
 };
 
@@ -157,6 +179,18 @@ inline json MakeAltimeter() {
     "min-distance": 0.5,
     "max-distance": 30,
     "beam-angle-deg": 5,
+    "origin": {"xyz": "0 0 0.25", "rpy-deg": "0 -90 0"}
+  })"_json;
+}
+
+// Looks straight down too, with what is ahead at the top of its picture
+inline json MakeFlowSensor() {
+  return R"({
+    "id": "Flow",
+    "type": "optical-flow",
+    "enabled": true,
+    "parent-link": "Frame",
+    "report-frequency": 50,
     "origin": {"xyz": "0 0 0.25", "rpy-deg": "0 -90 0"}
   })"_json;
 }

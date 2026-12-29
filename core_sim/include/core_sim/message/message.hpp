@@ -47,6 +47,7 @@ enum class MessageType {
   kIntList = 29,
   kFloat = 30,
   kClock = 31,
+  kOpticalFlow = 32,
 };
 
 class Message {

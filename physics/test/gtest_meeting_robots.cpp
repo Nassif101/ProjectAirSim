@@ -920,16 +920,19 @@ TEST_F(RobotsThatMeet, AreSeenBySensors) {
   projectairsim::HiddenThings hidden;
   projectairsim::Ray ray;
   ray.farthest = 50.0;
+  Vector3d movement;
   const auto look = [&](const std::string& expected, double still_to_come) {
     ray.still_to_come = still_to_come;
     const auto hit = surroundings.Look({ray}, &hidden)[0];
     EXPECT_EQ(surroundings.GetThings().GetName(hit.thing), expected);
     if (hit.thing >= 0) EXPECT_GT(hit.reflectivity, 0.0f);
+    movement = hit.movement.cast<double>();
     return hit.distance;
   };
   const Vector3d north = Vector3d::UnitX();
   ray.from = {-10, 0, -100};
   EXPECT_NEAR(look("Person1", 0.0), 10 + 1.2 - 0.25, 1e-4);
+  EXPECT_LT((movement - 4 * kStep * north).norm(), 1e-4);
   EXPECT_NEAR(look("Person1", 1.0), 10 + 1.2 - 0.25 - 4 * kStep, 1e-4);
   EXPECT_NEAR(look("Person1", 0.5), 10 + 1.2 - 0.25 - 2 * kStep, 1e-4);
 
@@ -939,14 +942,27 @@ TEST_F(RobotsThatMeet, AreSeenBySensors) {
   ASSERT_TRUE(FindEntry(shapes_[0], ray.from - Vector3d(2, 3, -100), north,
                         &to_robot, &normal));
   EXPECT_NEAR(look("Drone1", 0.0), to_robot, 1e-4);
+  EXPECT_LT((movement + 10 * kStep * north).norm(), 1e-4);
   EXPECT_NEAR(look("Drone1", 1.0), to_robot + 10 * kStep, 1e-4);
 
   // Somebody has just put it there, so it was never on the way
   Put(0, {8, 3, -100});
   EXPECT_NEAR(look("Drone1", 0.0), to_robot + 6, 1e-4);
+  EXPECT_EQ(movement, Vector3d::Zero());
   EXPECT_NEAR(look("Drone1", 1.0), to_robot + 6, 1e-4);
   hidden = projectairsim::HiddenThings({"Drone1"});
   EXPECT_EQ(look("", 0.0), 50.0);
+
+  // While it turns, its sides move, too
+  const Vector3d middle(8, 3, -100);
+  Put(0, middle, Vector3d::Zero(), {0, 0, 100});
+  Fly(kStep);
+  ASSERT_GT(Turned(0)(1, 0), 0.2);
+  hidden = projectairsim::HiddenThings();
+  const Vector3d place = ray.from + look("Drone1", 0.0) * north;
+  const Vector3d on_robot = Turned(0).transpose() * (place - Place(0));
+  EXPECT_LT((movement - (place - middle - on_robot)).norm(), 1e-3);
+  EXPECT_LT(movement.y(), -0.05);
 
   // From inside its body it does not see itself
   hidden = projectairsim::HiddenThings();

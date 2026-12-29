@@ -18,6 +18,7 @@
 #include "MavLinkConnection.hpp"
 #include "MavLinkMessages.hpp"
 #include "Semaphore.hpp"
+#include "flat_ground.hpp"
 #include "flown_drone.hpp"
 #include "gtest/gtest.h"
 #include "json.hpp"
@@ -181,6 +182,10 @@ class FakePx4 {
         std::lock_guard<std::mutex> lock(distances_lock_);
         distances_.emplace_back().decode(message);
       }
+      if (message.msgid == mavlinkcom::MavLinkHilOpticalFlow::kMessageId) {
+        std::lock_guard<std::mutex> lock(distances_lock_);
+        flows_.emplace_back().decode(message);
+      }
       if (message.msgid == mavlinkcom::MavLinkHilGps::kMessageId) ++fixes;
       if (message.msgid != mavlinkcom::MavLinkHilSensor::kMessageId) return;
       reading.decode(message);
@@ -216,6 +221,12 @@ class FakePx4 {
     return std::exchange(distances_, {});
   }
 
+  // The same for the optical flow
+  std::vector<mavlinkcom::MavLinkHilOpticalFlow> TakeFlows() {
+    std::lock_guard<std::mutex> lock(distances_lock_);
+    return std::exchange(flows_, {});
+  }
+
   mavlinkcom::MavLinkHilSensor reading;
   mavlinkcom::MavLinkSetPositionTargetLocalNed asked;
   std::atomic<int> fixes = 0;  // from the GPS
@@ -225,8 +236,9 @@ class FakePx4 {
   std::shared_ptr<MavLinkConnection> control_;
   Semaphore got_reading_;
   Semaphore got_command_;
-  std::mutex distances_lock_;
+  std::mutex distances_lock_;  // for these two
   std::vector<mavlinkcom::MavLinkDistanceSensor> distances_;
+  std::vector<mavlinkcom::MavLinkHilOpticalFlow> flows_;
 };
 
 // PX4 stores the readings of the motion sensor as 16-bit numbers, which end at
@@ -466,6 +478,100 @@ TEST(MavLinkApi, TellsPx4HowFarAwayThingsAre) {
 
   api.EndUpdate();
   robot.EndUpdate();
+}
+
+// PX4 takes the top of the picture for what is ahead of the drone, but the
+// sensor can be mounted in any other way.
+TEST(MavLinkApi, TellsPx4HowTheGroundGoesBy) {
+  for (const std::string mounting : {"0 -90 0", "0 -90 90", "0 -90 -160"}) {
+    auto clock = std::make_shared<ManualClock>();
+    projectairsim::SimClock::Get(clock);
+    auto sensors = nlohmann::json::parse(R"([
+        {"id": "IMU", "type": "imu", "enabled": true, "parent-link": "body"},
+        {"id": "Ahead", "type": "optical-flow", "enabled": true,
+         "parent-link": "body"},
+        {"id": "Down", "type": "optical-flow", "enabled": true,
+         "parent-link": "body", "report-frequency": 50}])");
+    sensors[2]["origin"] = {{"xyz", "0 0 0"}, {"rpy-deg", mounting}};
+    // PX4 would take the flows of a second one for those of the first one
+    sensors.push_back(sensors[2]);
+    sensors[3]["id"] = "Spare";
+    sensors[3]["scale-factor"] = 2.0;
+    auto robot = projectairsim::Scene::MakePathTestRobot(
+        "{}", "quadrotor-x", 0.055f, 1, 2, 0, sensors.dump().c_str(),
+        FakePx4::kSettings);
+    projectairsim::Surroundings surroundings;
+    surroundings.GetThings().Add("Ground");
+    const auto ground = std::make_shared<FlatGround>();
+    surroundings.Add(ground);
+    robot.LetSensorsLookAt(&surroundings);
+    RobotFrames frames(robot);
+    robot.BeginUpdate();
+    projectairsim::MavLinkApi api(robot, &frames);
+    api.BeginUpdate();
+    FakePx4 px4;
+    constexpr TimeNano kStep = 4000000;
+    uint64_t version = 0;
+    const auto step = [&] {
+      px4.SendHeartbeat();
+      clock->now += kStep;
+      // It flies ahead and to the right, and rolls to the right
+      const float time = (clock->now - 500000000) * 1e-9f;
+      auto state = robot.GetKinematicsForStep(&version);
+      state.pose.position = {0.4f * time, 0.2f * time, -2.0f};
+      state.pose.orientation = projectairsim::Quaternion(
+          Eigen::AngleAxisf(0.05f * time, projectairsim::Vector3::UnitX()));
+      robot.UpdateKinematicsAfterStep(state, 0, &version);
+      robot.UpdateSensors(clock->now, kStep);
+      api.Update();
+      return px4.WaitForReading(50);
+    };
+    bool arrived = false;
+    for (int i = 0; i < 100 && !arrived; ++i) arrived = step();
+    ASSERT_TRUE(arrived);
+    // In its first step, it jumped to the start of this flight
+    for (int i = 0; i < 10; ++i) step();
+    px4.TakeFlows();
+    std::vector<mavlinkcom::MavLinkHilOpticalFlow> told;
+    for (int i = 0; i < 20; ++i) {
+      step();
+      for (const auto& flow : px4.TakeFlows()) told.push_back(flow);
+    }
+
+    // One in 5 steps
+    ASSERT_GE(told.size(), 3u) << mounting;
+    ASSERT_LE(told.size(), 4u) << mounting;
+    for (const auto& flow : told) {
+      EXPECT_EQ(flow.integration_time_us, 20000);
+      EXPECT_NEAR(flow.integrated_x, 0.02 * (0.05 - 0.2 / 2), 2e-5) << mounting;
+      EXPECT_NEAR(flow.integrated_y, 0.02 * (0.4 / 2), 2e-5) << mounting;
+      EXPECT_EQ(flow.quality, 255);
+      // It cannot tell how far away the ground is or how the drone turns. PX4
+      // has other sensors for that.
+      EXPECT_LT(flow.distance, 0);
+      EXPECT_TRUE(std::isnan(flow.integrated_xgyro));
+      EXPECT_TRUE(std::isnan(flow.integrated_ygyro));
+      EXPECT_TRUE(std::isnan(flow.integrated_zgyro));
+    }
+    EXPECT_EQ(told[1].time_usec - told[0].time_usec, 20000u);
+
+    ground->is_there = false;
+    for (int i = 0; i < 20; ++i) step();
+    told = px4.TakeFlows();
+    ASSERT_FALSE(told.empty());
+    EXPECT_EQ(told.back().quality, 0);
+    EXPECT_EQ(told.back().integrated_x, 0);
+
+    robot.GetSensors()[2].get().SetFault("stop");
+    for (int i = 0; i < 3; ++i) step();
+    px4.TakeFlows();
+    for (int i = 0; i < 20; ++i) step();
+    EXPECT_TRUE(px4.TakeFlows().empty());
+
+    px4.Stop();
+    api.EndUpdate();
+    robot.EndUpdate();
+  }
 }
 
 // Whoever works on PX4 starts it again and again while the scene stays loaded.

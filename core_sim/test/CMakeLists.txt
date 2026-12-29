@@ -79,6 +79,7 @@ add_executable(
     gtest_laser_scanner.cpp
     gtest_distance_meter.cpp
     gtest_distance_sensor.cpp
+    gtest_flow_meter.cpp
     gtest_lidar.cpp
     gtest_gps.cpp
     gtest_geodetic_converter.cpp

@@ -18,13 +18,14 @@ SCENES = str(Path(__file__).parents[2] / "example_user_scripts" / "sim_config")
 STEP = 3_000_000  # ns
 DOWN = {"type": "distance-sensor", "report-frequency": 50, "max-distance": 40,
         "origin": {"xyz": "0 0 0.1", "rpy-deg": "0 -90 0"}}
+FLOW = {"type": "optical-flow", "report-frequency": 50, "origin": DOWN["origin"]}
 SENSORS = {
     "Imu": {"type": "imu"}, "Gps": {"type": "gps"}, "Barometer": {"type": "barometer"},
     "Magnetometer": {"type": "magnetometer"}, "Airspeed": {"type": "airspeed"},
     "Battery": {"type": "battery", "battery-mode": "simple-discharge-mode",
                 "total-battery-capacity": 100, "battery-capacity-on-start": 100,
                 "battery-drain-rate-on-start": 1},
-    "Down": DOWN,
+    "Down": DOWN, "Flow": FLOW,
     "Laser": {"type": "lidar", "lidar-type": "generic_cylindrical", "range": 100,
               "number-of-channels": 16, "points-per-second": 16000,
               "report-frequency": 20, "horizontal-rotation-frequency": 20,
@@ -142,16 +143,16 @@ def test_every_sensor_stops_and_freezes_for_a_while(client, tmp_path):
 
 @pytest.mark.runtime
 def test_readings_run_away_from_the_truth(client, tmp_path):
-    right = {"Gps": SENSORS["Gps"], "Down": DOWN, "Barometer": {
+    right = {"Gps": SENSORS["Gps"], "Down": DOWN, "Flow": FLOW, "Barometer": {
         **SENSORS["Barometer"], "pressure-factor-sigma": 0, "uncorrelated-noise-sigma": 0}}
     flight = Flight(client, tmp_path, {
         **right, **{f"Wrong{name}": sensor for name, sensor in right.items()}})
 
     def set_all(fault, *drifts):
-        for name, drift in zip(right, drifts or [None] * 3):
+        for name, drift in zip(right, drifts or [None] * len(right)):
             assert flight.drone.set_sensor_fault(f"Wrong{name}", fault, 0, drift) is True
 
-    flight.fly(0.6, lambda: set_all("drift", [3, -2, 1], [1.5], [0.5]), 0.9,
+    flight.fly(0.6, lambda: set_all("drift", [3, -2, 1], [1.5], [2, -1], [0.5]), 0.9,
                lambda: set_all("none"), 0.3)
 
     metres = math.radians(1) * 6378137
@@ -162,8 +163,11 @@ def test_readings_run_away_from_the_truth(client, tmp_path):
             * math.cos(math.radians(right["latitude"])),
             right["altitude"] - wrong["altitude"]],
         "Barometer": lambda right, wrong: [wrong["altitude"] - right["altitude"]],
-        "Down": lambda right, wrong: [wrong["current_distance"] - right["current_distance"]]}
-    drifts = {"Gps": [3, -2, 1], "Barometer": [0.5], "Down": [1.5]}
+        "Down": lambda right, wrong: [wrong["current_distance"] - right["current_distance"]],
+        "Flow": lambda right, wrong: [
+            (wrong[name] - right[name]) / right["integration_time"]
+            for name in ("flow_x", "flow_y")]}
+    drifts = {"Gps": [3, -2, 1], "Barometer": [0.5], "Down": [1.5], "Flow": [2, -1]}
     for name in right:
         truth = {message["time_stamp"]: message for message in flight.told[name]}
         assert truth

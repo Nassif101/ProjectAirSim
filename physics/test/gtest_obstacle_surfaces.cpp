@@ -113,6 +113,42 @@ TEST_F(ObstacleSurfaces, AreSeenWhereTheyAre) {
   EXPECT_EQ(See({0, 0, 0}, kNorth), MakeSeen("Door", 2.95));
 }
 
+// A person can walk behind them, for example
+TEST_F(ObstacleSurfaces, StandStillInFrontOfThingsThatMove) {
+  class Walker : public projectairsim::RayTarget {
+   public:
+    void Find(const Ray& ray, const HiddenThings& /*hidden*/,
+              RayHit* hit) const override {
+      if (hit->distance > 20.0)
+        *hit = {20.0, -ray.direction.cast<float>(), 0, 0.5f, {0, 0.1f, 0}};
+    }
+  };
+  projectairsim::Surroundings surroundings;
+  surroundings.Add(std::make_shared<Walker>());
+  surroundings.Add(std::make_shared<projectairsim::ObstacleSurfaces>(
+      obstacles_, movers_, &surroundings.GetThings()));
+  const auto look = [&]() {
+    Ray ray;
+    ray.direction = kDown;
+    ray.farthest = 100.0;
+    return surroundings.Look({ray}, &hidden_)[0];
+  };
+  EXPECT_EQ(look().movement, Vector3f(0, 0.1f, 0));
+
+  const int table = obstacles_.Add("Table", Box({4, 4, 1}), 0.0, At(0, 0, 10));
+  EXPECT_NEAR(look().distance, 9.5, 1e-6);
+  EXPECT_EQ(look().movement, Vector3f::Zero());
+  obstacles_.Remove(table);
+  HeightField field;
+  field.place = {-1, -1};
+  field.step = {2, 2};
+  field.count_x = field.count_y = 2;
+  field.depths = {5, 5, 5, 5};
+  obstacles_.AddHeightField("Terrain", field);
+  EXPECT_NEAR(look().distance, 5.0, 1e-6);
+  EXPECT_EQ(look().movement, Vector3f::Zero());
+}
+
 TEST_F(ObstacleSurfaces, GiveBackAsMuchLightAsSomebodySays) {
   const int wall = obstacles_.Add("Wall", Box({0.2, 4, 3}), 0.0, At(10, 0, 0));
   EXPECT_FLOAT_EQ(Look({0, 0, 0}, kNorth).reflectivity, 0.5f);
