@@ -67,7 +67,7 @@ By default, Simple Flight knows exactly where the drone is, how fast it moves, a
 }
 ```
 
-- The drone needs an `imu` and a `gps` that are enabled.  If it also has a `barometer`, it uses that for its height, and with a `magnetometer` it works out its heading from the magnetic field instead of taking the one that the IMU reports.  If there are several sensors of one type, it uses the first.
+- The drone needs an `imu` and a `gps` that are enabled, or [something else that tells where it is](#flying-without-gps).  If it also has a `barometer`, it uses that for its height, and with a `magnetometer` it works out its heading from the magnetic field instead of taking the one that the IMU reports.  If there are several sensors of one type, it uses the first.
 - The settings of the sensors decide how large the errors are.  The GPS has none by default.  The samples in [GPS sensor settings](../sensors/gps.md) and [IMU sensor settings](../sensors/imu.md) make them like those of real sensors.  With these, the drone still flies steadily, but it can be some meters away from where it believes it is.
 - The GPS needs a few seconds to find its position.  Wait until `get_ready_state()` says that the drone is ready before you take off.  Otherwise the position changes in flight.
 - The height is the change since the start, as the barometer and the GPS see it.
@@ -85,7 +85,43 @@ The estimate comes from an error-state Kalman filter, as in PX4 and ArduPilot.  
 
 ## Flying without GPS
 
-Inside a building, a real drone has no GPS.  Something else has to find out where it is, such as a SLAM that looks at the pictures of a camera or the scans of a laser scanner, or cameras on the walls that watch the drone.  With `position-source` set to `external`, a drone that flies on its sensors gets its position from such a program, and needs no `gps`:
+Inside a building, a real drone has no GPS.  Then something else has to tell a drone that flies on its sensors where it is.  `position-source` chooses what:
+
+| `position-source` | Where the position comes from |
+| ----------------- | ----------------------------- |
+| `gps` | The GPS.  This is the default. |
+| `optical-flow` | The drone counts how far it has flown since the start, with a camera that sees the ground go by. |
+| `external` | Another program finds it out, such as a SLAM. |
+
+### With optical flow
+
+An [optical flow sensor](../sensors/optical_flow.md) tells how the ground goes by.  Together with the distance to the ground, that gives the speed of the drone.  So it can hold its place, and knows how far it has flown:
+
+``` json
+"simple-flight-api-settings": {
+  "fly-on-sensors": true,
+  "position-source": "optical-flow",
+  "precise-control": true,
+  "actuator-order": [
+    ...
+  ]
+}
+```
+
+- The drone needs an `imu`, an `optical-flow` sensor, and a `distance-sensor`.  The last two have to look down, up to 20 degrees off.
+- Nothing tells the drone where it really is, so small errors add up.  With a `flow-noise-sigma` of 0.1, a drone that hovers 2 m above the ground is typically 0.2 m off after one minute.  At twice the height it is twice as far off, and so it is with twice the noise.
+- The heading comes from the `magnetometer`.  Without one, the drone only feels how it turns, and its heading is slowly more and more off.
+- The height comes from the distance to the ground, and from the `barometer` if there is one.  The drone notices when something lies on the ground or where the ground ends, and keeps its height there.
+- Very close to the ground, the two sensors see nothing (see their `min-distance`).  So fly up without a stop when you take off.
+- If one of the two sensors stops, the drone only feels how it accelerates, and soon drifts away.
+
+`flow_instead_of_gps.jsonc` gives the sample drone all this, with sensors as good as real ones.  It is in `client/python/example_user_scripts/sim_config`, and you add it to the `robot-config` of a scene: `["robot_quadrotor_fastphysics.jsonc", "flow_instead_of_gps.jsonc"]`.
+
+A drone that flies on a GPS or on the positions of another program also uses the two sensors if it has both.  Then it still holds its place when the GPS or the program stops.
+
+### With the position of another program
+
+This is for a SLAM that looks at the pictures of a camera or the scans of a laser scanner, or for cameras on the walls that watch the drone.  With `position-source` set to `external`, the drone gets its position from such a program:
 
 ``` json
 "simple-flight-api-settings": {

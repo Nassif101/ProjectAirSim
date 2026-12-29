@@ -23,6 +23,7 @@ constexpr int kTurnRateBias = 9;
 constexpr int kAccelerationBias = 12;
 constexpr int kBarometerOffset = 15;
 constexpr int kGpsHeightOffset = 16;
+constexpr int kGround = 17;
 
 // How well the start is known
 constexpr double kTiltAtStart = 0.01;      // rad
@@ -35,6 +36,17 @@ constexpr double kUnknownHeading = M_PI;  // rad
 
 // The uncertainty does not have to grow in every step
 constexpr double kGrowthInterval = 0.01;  // s
+
+// A sensor sees the ground below if it looks down at least this steeply
+constexpr double kSteepEnough = 0.7;  // cosine of the angle to straight down
+
+// More standard deviations than this mean that a sensor has seen something else
+constexpr double kSurprise = 5;
+
+// The flow tells the speed if the height above the ground is known this well
+constexpr double kWorstHeight = 0.3;  // times the height
+// Lenses are not perfect, and the ground is not even
+constexpr double kFlowScaleError = 0.03;
 
 Rotation ToRotation(const Vector& turn) {
   const double angle = turn.norm();
@@ -67,7 +79,7 @@ void NavigationFilter::Start(TimeNano time, const State& state) {
   state_ = state;
   acceleration_bias_.setZero();
   turn_rate_bias_.setZero();
-  barometer_offset_ = gps_height_offset_ = 0;
+  barometer_offset_ = gps_height_offset_ = ground_ = 0;
   has_position_ = has_height_ = has_heading_ = false;
 
   StateVector uncertainty;
@@ -75,7 +87,7 @@ void NavigationFilter::Start(TimeNano time, const State& state) {
       Vector::Constant(kVelocityAtStart), Vector::Constant(kPositionAtStart),
       Vector::Constant(errors_.turn_rate_bias),
       Vector::Constant(errors_.acceleration_bias), kUnknown,
-      errors_.gps_height_drift;
+      errors_.gps_height_drift, kUnknown;
   covariance_ = uncertainty.cwiseAbs2().asDiagonal();
 
   new_time_ = 0;
@@ -84,7 +96,7 @@ void NavigationFilter::Start(TimeNano time, const State& state) {
 
   position_corrections_.setZero();
   velocity_corrections_.setZero();
-  heading_corrections_ = 0;
+  turn_corrections_.setIdentity();
   past_.clear();
   Remember();
 }
@@ -137,7 +149,9 @@ void NavigationFilter::AddHeight(TimeNano time, double down, double noise) {
   if (!has_height_) {
     has_height_ = true;
     Forget(kPosition + 2, kUnknown);
-    Forget(kBarometerOffset, kUnknown);  // It was relative to the old height
+    // They were relative to the old height
+    Forget(kBarometerOffset, kUnknown);
+    Forget(kGround, kUnknown);
   }
   const double past = GetPast(time).position.z() + position_corrections_.z();
   Correct({kPosition + 2}, down - past, noise);
@@ -169,12 +183,81 @@ void NavigationFilter::AddHeading(TimeNano time, double heading, double noise) {
     has_heading_ = true;
     Forget(kTurn + 2, kUnknownHeading);
   }
-  const double past = GetPast(time).heading + heading_corrections_;
+  const double past = GetHeading(LookBack(time).orientation);
   AddHeadingError(std::remainder(heading - past, 2 * M_PI), noise);
 }
 
 void NavigationFilter::AddHeadingError(double heading_error, double noise) {
   Correct({kTurn + 2}, heading_error, noise);
+}
+
+void NavigationFilter::AddDistance(TimeNano time, const Mount& sensor,
+                                   double half_beam, double distance,
+                                   double noise) {
+  if (time < past_.front().time) return;
+  const Past past = LookBack(time);
+  const Vector place = past.orientation * sensor.translation();
+  const Vector ahead = past.orientation * sensor.linear().col(0);
+  if (ahead.z() < kSteepEnough) return;
+  // A beam that reaches straight down sees the ground there first
+  const double lean = std::acos(std::min(ahead.z(), 1.0));
+  const double height =
+      place.z() + distance * std::cos(std::max(lean - half_beam, 0.0));
+
+  const double error = height - (ground_ - past.position.z());
+  const StateVector weights = GetHeightWeights();
+  // Something lies on the ground there, or the ground ends
+  if (std::abs(error) >
+      kSurprise * std::sqrt(GetVariance(weights) + Square(noise)))
+    Forget(kGround, kUnknown);
+  Correct(weights, error, noise);
+}
+
+void NavigationFilter::AddFlow(TimeNano start, TimeNano end,
+                               const Mount& camera, const Eigen::Vector2d& flow,
+                               double noise) {
+  if (start < past_.front().time || end <= start) return;
+  const double dt = (end - start) * 1e-9;
+  const TimeNano middle = start + (end - start) / 2;
+  const Past past = LookBack(middle);
+  const Eigen::Matrix3d axes = past.orientation * camera.linear();
+  const double height = ground_ - past.position.z() -
+                        (past.orientation * camera.translation()).z();
+  const double height_error =
+      std::sqrt(GetVariance(GetHeightWeights())) / height;
+  if (axes(2, 0) < kSteepEnough || height <= 0 || height_error > kWorstHeight)
+    return;
+  const double distance = height / axes(2, 0);
+
+  // Turning the camera moves its whole picture. The rest comes from its speed.
+  const Rotation before = LookBack(start).orientation;
+  const Rotation after = LookBack(end).orientation;
+  const Eigen::AngleAxisd turn(before.conjugate() * after);
+  const Vector turned =
+      camera.linear().transpose() * (turn.angle() * turn.axis());
+  const Eigen::Vector2d speeds =
+      (Eigen::Vector2d(-turned.z(), turned.y()) - flow) * distance / dt;
+  // It also swings around the middle of the robot
+  const Vector swing =
+      (after * camera.translation() - before * camera.translation()) / dt;
+
+  for (int axis = 0; axis < 2; ++axis) {
+    const Vector along = axes.col(axis + 1);
+    const Vector velocity = LookBack(middle).velocity;
+    const double error = speeds[axis] - along.dot(velocity + swing);
+    const double expected =
+        std::hypot(noise * distance,
+                   speeds[axis] * std::hypot(kFlowScaleError, height_error));
+    StateVector weights = StateVector::Zero();
+    weights.segment<3>(kTurn) = along.cross(velocity);
+    weights.segment<3>(kVelocity) = along;
+    // The larger the surprise, the less it counts. If the filter is wrong, it
+    // gets unsure in time, and nothing surprises it any more.
+    const double surprise =
+        error /
+        (kSurprise * std::sqrt(GetVariance(weights) + Square(expected)));
+    Correct(weights, error, expected * std::max(1.0, Square(surprise)));
+  }
 }
 
 NavigationFilter::State NavigationFilter::GetState(TimeNano now) const {
@@ -192,7 +275,7 @@ NavigationFilter::State NavigationFilter::GetState(TimeNano now) const {
 void NavigationFilter::Remember() {
   past_.push_back({time_, state_.position - position_corrections_,
                    state_.velocity - velocity_corrections_,
-                   GetHeading(state_.orientation) - heading_corrections_});
+                   turn_corrections_.conjugate() * state_.orientation});
   // One of them has to be as old as the oldest measurement
   const TimeNano oldest = time_ - std::llround(errors_.longest_delay * 1e9);
   while (past_.size() > 1 && past_[1].time <= oldest) past_.pop_front();
@@ -203,7 +286,7 @@ NavigationFilter::Past NavigationFilter::GetPast(TimeNano time) const {
     const State state = GetState(time);
     return {time, state.position - position_corrections_,
             state.velocity - velocity_corrections_,
-            GetHeading(state.orientation) - heading_corrections_};
+            turn_corrections_.conjugate() * state.orientation};
   }
   auto after = past_.end() - 1;
   while (after != past_.begin() && (after - 1)->time >= time) --after;
@@ -211,10 +294,16 @@ NavigationFilter::Past NavigationFilter::GetPast(TimeNano time) const {
   const Past& before = *(after - 1);
   const double share = static_cast<double>(time - before.time) /
                        static_cast<double>(after->time - before.time);
-  const double turn = std::remainder(after->heading - before.heading, 2 * M_PI);
   return {time, before.position + share * (after->position - before.position),
           before.velocity + share * (after->velocity - before.velocity),
-          before.heading + share * turn};
+          before.orientation.slerp(share, after->orientation)};
+}
+
+NavigationFilter::Past NavigationFilter::LookBack(TimeNano time) const {
+  const Past past = GetPast(time);
+  return {time, past.position + position_corrections_,
+          past.velocity + velocity_corrections_,
+          turn_corrections_ * past.orientation};
 }
 
 void NavigationFilter::Forget(int state, double uncertainty) {
@@ -244,7 +333,8 @@ void NavigationFilter::GrowUncertainty() {
       Square(errors_.gps_walk), Square(errors_.gps_walk), 0,
       Vector::Constant(Square(errors_.turn_rate_bias_walk)),
       Vector::Constant(Square(errors_.acceleration_bias_walk)),
-      Square(errors_.barometer_walk), 0;
+      Square(errors_.barometer_walk), 0,
+      Square(errors_.ground_walk) * state_.velocity.head<2>().norm();
   noise *= dt;
   noise[kGpsHeightOffset] =
       Square(errors_.gps_height_drift) * (1 - keep * keep);
@@ -260,27 +350,49 @@ void NavigationFilter::GrowUncertainty() {
   new_rotation_.setZero();
 }
 
+NavigationFilter::StateVector NavigationFilter::GetHeightWeights() {
+  StateVector weights = StateVector::Zero();
+  weights[kGround] = 1;
+  weights[kPosition + 2] = -1;
+  return weights;
+}
+
+double NavigationFilter::GetVariance(const StateVector& weights) const {
+  return weights.dot(covariance_ * weights);
+}
+
 void NavigationFilter::Correct(std::initializer_list<int> states, double error,
                                double noise) {
   StateVector shared = StateVector::Zero();  // with each state
   for (const int state : states) shared += covariance_.col(state);
   double variance = Square(noise);
   for (const int state : states) variance += shared[state];
+  Apply(shared, variance, error);
+}
 
+void NavigationFilter::Correct(const StateVector& weights, double error,
+                               double noise) {
+  const StateVector shared = covariance_ * weights;
+  Apply(shared, weights.dot(shared) + Square(noise), error);
+}
+
+void NavigationFilter::Apply(const StateVector& shared, double variance,
+                             double error) {
   const StateVector change = shared * (error / variance);
   covariance_ -= shared * shared.transpose() / variance;
 
-  state_.orientation =
-      (ToRotation(change.segment<3>(kTurn)) * state_.orientation).normalized();
+  const Rotation turn = ToRotation(change.segment<3>(kTurn));
+  state_.orientation = (turn * state_.orientation).normalized();
   state_.velocity += change.segment<3>(kVelocity);
   state_.position += change.segment<3>(kPosition);
   velocity_corrections_ += change.segment<3>(kVelocity);
   position_corrections_ += change.segment<3>(kPosition);
-  heading_corrections_ += change[kTurn + 2];
+  turn_corrections_ = (turn * turn_corrections_).normalized();
   turn_rate_bias_ += change.segment<3>(kTurnRateBias);
   acceleration_bias_ += change.segment<3>(kAccelerationBias);
   barometer_offset_ += change[kBarometerOffset];
   gps_height_offset_ += change[kGpsHeightOffset];
+  ground_ += change[kGround];
 }
 
 }  // namespace projectairsim

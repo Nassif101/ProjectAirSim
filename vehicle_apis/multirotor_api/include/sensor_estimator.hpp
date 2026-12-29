@@ -5,6 +5,7 @@
 #define MULTIROTOR_API_INCLUDE_SENSOR_ESTIMATOR_HPP_
 
 #include <atomic>
+#include <deque>
 #include <mutex>
 #include <optional>
 #include <vector>
@@ -13,22 +14,28 @@
 #include "core_sim/earth_utils.hpp"
 #include "core_sim/physics_common_types.hpp"
 #include "core_sim/sensors/barometer.hpp"
+#include "core_sim/sensors/distance_sensor.hpp"
 #include "core_sim/sensors/gps.hpp"
 #include "core_sim/sensors/imu.hpp"
 #include "core_sim/sensors/magnetometer.hpp"
+#include "core_sim/sensors/optical_flow_sensor.hpp"
 #include "navigation_filter.hpp"
 
 namespace microsoft {
 namespace projectairsim {
 
 // Works out the state of a robot from the readings of its own sensors, for a
-// controller that shall not know the truth. It needs an IMU, and either a GPS
-// or another program that finds out where the robot is. The height comes from
-// the barometer too, if there is one, and the heading from the magnetometer
-// instead of the IMU, unless the other program tells the heading.
+// controller that shall not know the truth. It needs an IMU, and something that
+// tells the position: a GPS, another program that finds out where the robot is,
+// or an optical flow sensor. With optical flow it counts how far it has moved
+// since the start. That needs a distance sensor, too, and both have to look
+// down. If there are two such sensors, they also help the GPS or the program.
+// The height comes from the barometer too, if there is one, and the heading
+// from the magnetometer instead of the IMU, unless the other program tells the
+// heading.
 class SensorEstimator {
  public:
-  enum class PositionSource { kGps, kExternal };
+  enum class PositionSource { kGps, kExternal, kOpticalFlow };
 
   // Where the robot was according to another program, such as a SLAM
   struct ExternalPosition {
@@ -56,7 +63,8 @@ class SensorEstimator {
 
   const Kinematics& GetKinematics() const { return estimate_; }
 
-  // False until the first position from the GPS or from another program
+  // False until something has told the position. For optical flow that is the
+  // start, as soon as its sensors work.
   bool IsReady() const { return is_ready_; }
 
  private:
@@ -68,14 +76,20 @@ class SensorEstimator {
   void ReadExternalPositions();
   void ReadBarometer();
   void ReadMagnetometer();
+  void ReadDistance();
+  void ReadFlow();
   void NoticeRest(const Kinematics& truth);
   void WriteEstimate(bool jumps);
 
   const Robot& robot_;
+  const PositionSource source_;
   const Imu* imu_ = nullptr;
   const Gps* gps_ = nullptr;  // Missing if another program tells the position
   const Barometer* barometer_ = nullptr;        // Can be missing
   const Magnetometer* magnetometer_ = nullptr;  // Can be missing
+  // Both look down. If one is missing, the other one is not used.
+  const OpticalFlowSensor* flow_ = nullptr;
+  const DistanceSensor* distance_ = nullptr;
 
   NavigationFilter filter_;
   NavigationFilter::State state_;       // The filter's, but without its jumps
@@ -90,12 +104,15 @@ class SensorEstimator {
   bool is_told_heading_ = false;
   TimeNano start_time_ = 0;
 
+  std::deque<OpticalFlowMessage> flows_;  // They wait for the IMU
+
   TimeNano now_ = 0, step_ = 0;  // The time of this step, and its length
   Kinematics last_truth_;
   TimeNano moved_at_ = 0;
   // When each sensor told something last
   TimeNano last_imu_time_ = -1, last_gps_time_ = -1;
   TimeNano last_barometer_time_ = 0, last_magnetometer_time_ = 0;
+  TimeNano last_distance_time_ = 0, last_flow_time_ = 0;
   TimeNano last_turn_time_ = 0;  // When the last turn rate was measured
   double magnetic_heading_ = 0;  // Where the magnetic field points to, rad
   double compass_noise_ = 0;     // rad

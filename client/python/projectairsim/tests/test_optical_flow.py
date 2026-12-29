@@ -144,3 +144,54 @@ def test_the_same_flight_gives_the_same_flow_with_the_same_errors(client, tmp_pa
     assert (get_flows(**{"flow-noise-sigma": 0.5}) == noisy).all()
     assert (get_flows(**{"flow-noise-sigma": 0.5, "noise-seed": 2}) != noisy).all()
     assert get_flows(**{"scale-factor": 1.1}) == pytest.approx(1.1 * exact, rel=1e-4)
+
+
+@pytest.mark.runtime
+def test_a_drone_holds_its_place_in_a_room(client, tmp_path):
+    """Neither a GPS nor another program tells where it is"""
+    scene = commentjson.loads((Path(SCENES) / "scene_rooms.jsonc").read_text())
+    scene["actors"][0]["robot-config"] = [str(Path(SCENES) / name) for name in (
+        "robot_quadrotor_fastphysics.jsonc", "precise_flight.jsonc",
+        "flow_instead_of_gps.jsonc")]
+    scene["world"].update({"people": 0, "other-drones": 0})
+    scene["clock"] = CLOCK
+    (tmp_path / "scene.jsonc").write_text(commentjson.dumps(scene))
+    world = World(client, "scene.jsonc", 0, str(tmp_path))
+    drone = Drone(client, world, "Drone1")
+
+    def go_on(seconds):
+        """Where the drone really was, and where it believed to be"""
+        places = []
+        for _ in range(round(seconds / 0.099)):
+            world.step(33 * STEP)
+            places.append([[kinematics["pose"]["position"][axis] for axis in "xyz"]
+                           for kinematics in (drone.get_ground_truth_kinematics(),
+                                              drone.get_estimated_kinematics())])
+        return np.array(places)
+
+    async def fly():
+        go_on(1)
+        assert drone.get_ready_state()["ready_val"]
+        drone.enable_api_control()
+        drone.arm()
+        (north, east, down), _ = go_on(0.1)[-1]
+        moving = await drone.move_to_position_async(north, east, down - 1, 0.5)
+        go_on(5)
+        truth, belief = go_on(30).swapaxes(0, 1)
+        assert np.abs(truth - [north, east, down - 1]).max(axis=0) == pytest.approx(
+            [0, 0, 0], abs=0.3)
+        assert np.abs(belief - [north, east, down - 1]).max() < 0.1
+
+        # Along the corridor, and back
+        for distance in (6, 0):
+            drone.cancel_last_task()
+            await moving
+            moving = await drone.move_to_position_async(
+                north + distance, east, down - 1, 1.0)
+            truth, belief = go_on(9).swapaxes(0, 1)
+            assert truth[-1] == pytest.approx([north + distance, east, down - 1], abs=0.4)
+            assert np.abs(truth - belief).max() < 0.4
+        drone.cancel_last_task()
+        await moving
+
+    asyncio.run(fly())

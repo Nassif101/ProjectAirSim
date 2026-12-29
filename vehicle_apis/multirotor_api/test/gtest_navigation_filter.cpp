@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <random>
 
 #include "gtest/gtest.h"
@@ -17,6 +18,14 @@ using Rotation = Filter::Rotation;
 
 constexpr double kDegrees = M_PI / 180;
 const Vector kGravity(0, 0, 9.80665);
+
+// A sensor that looks down, `turn` rad to the right of where the robot faces
+// and `lean` rad away from straight down
+Filter::Mount LookDown(const Vector& place, double turn = 0, double lean = 0) {
+  return Eigen::Translation3d(place) *
+         Eigen::AngleAxisd(turn, Vector::UnitZ()) *
+         Eigen::AngleAxisd(lean - M_PI / 2, Vector::UnitY());
+}
 
 double GetHeading(const Rotation& rotation) {
   const Vector forward = rotation * Vector::UnitX();
@@ -72,7 +81,11 @@ class NavigationFilterTest : public ::testing::Test {
     return truth;
   }
 
-  void Begin() { filter.Start(0, GetTruth(0)); }
+  void Begin() {
+    steps_ = 0;
+    time_ = 0;
+    filter.Start(0, GetTruth(0));
+  }
 
   // Returns the largest errors on the way
   Difference Fly(double seconds) {
@@ -119,6 +132,18 @@ class NavigationFilterTest : public ::testing::Test {
   bool has_compass = false;
   double compass_noise = 0;  // rad
 
+  // A camera and a distance sensor that look at the ground
+  bool sees_ground_move = false, sees_distance = false;
+  int steps_for_flow = 4, steps_until_flow_comes = 0;
+  double flow_noise = 0, distance_noise = 0;  // rad/s and m
+  double flow_scale = 1;                      // 1.1: tells 10 % too much
+  double half_beam = 0;                       // rad, of the distance sensor
+  Filter::Mount camera = LookDown(Vector::Zero());
+  Filter::Mount distance_sensor = LookDown(Vector::Zero());
+  std::function<double(double)> get_ground = [](double /*north*/) { return 0; };
+  // Something else moves in the picture meanwhile
+  std::function<bool(int)> is_disturbed = [](int /*step*/) { return false; };
+
   Filter::Errors errors;
   Filter filter{errors};
 
@@ -150,6 +175,58 @@ class NavigationFilterTest : public ::testing::Test {
       filter.AddHeadingError(error + GetNoise(compass_noise).x(),
                              std::max(compass_noise, 2 * kDegrees));
     }
+    const int seen = steps_ - steps_until_flow_comes;
+    if (seen > 0 && seen % steps_for_flow == 0) LookAtGround(seen);
+  }
+
+  Filter::Mount GetPlace(int step_number, const Filter::Mount& sensor) const {
+    const State truth = GetTruth(step_number * step);
+    return Eigen::Translation3d(truth.position) * truth.orientation * sensor;
+  }
+
+  // Up to the ground, or to a ceiling if it looks up
+  double GetDistance(const Filter::Mount& place) const {
+    const double down = place.linear()(2, 0);
+    const double height =
+        down > 0 ? get_ground(place.translation().x()) - place.translation().z()
+                 : -5;
+    return height / down;
+  }
+
+  // Its beam gets to the closest place first
+  double GetClosest(const Filter::Mount& place) const {
+    const double down = place.linear()(2, 0);
+    const double lean = std::acos(std::abs(down));
+    return GetDistance(place) * std::abs(down) /
+           std::cos(std::max(lean - half_beam, 0.0));
+  }
+
+  void LookAtGround(int end) {
+    const TimeNano now = GetNanos(end * step);
+    // Everything is too far away if it looks to the side
+    if (std::abs(GetPlace(end, camera).linear()(2, 0)) < 0.1) return;
+    if (sees_distance)
+      filter.AddDistance(now, distance_sensor, half_beam,
+                         GetClosest(GetPlace(end, distance_sensor)) +
+                             GetNoise(distance_noise).x(),
+                         std::max(distance_noise, 0.02));
+    if (!sees_ground_move) return;
+    Eigen::Vector2d flow = Eigen::Vector2d::Zero();
+    for (int i = end - steps_for_flow; i < end; ++i) {
+      const Filter::Mount from = GetPlace(i, camera),
+                          to = GetPlace(i + 1, camera);
+      const Eigen::AngleAxisd turn(from.linear().transpose() * to.linear());
+      const Vector way = to.linear().transpose() *
+                         (to.translation() - from.translation()) /
+                         GetDistance(to);
+      flow += Eigen::Vector2d(-turn.angle() * turn.axis().z() - way.y(),
+                              turn.angle() * turn.axis().y() - way.z());
+    }
+    const double dt = steps_for_flow * step;
+    flow = flow_scale * flow + dt * GetNoise(flow_noise).head<2>();
+    if (is_disturbed(end)) flow.x() += dt * 1.5;
+    filter.AddFlow(GetNanos((end - steps_for_flow) * step), now, camera, flow,
+                   std::max(flow_noise, 0.05));
   }
 
   void Move() {
@@ -434,6 +511,171 @@ TEST_F(NavigationFilterTest, FollowsPositionsFromAnotherProgram) {
   EXPECT_LT(worst.velocity, 0.12);
   EXPECT_LT(worst.tilt, 0.3);
   EXPECT_LT(worst.heading, 1);
+}
+
+// It counts how far it has flown, more than 600 m, without anything that knows
+// where it is
+class NavigationFilterFlow : public NavigationFilterTest {
+ protected:
+  NavigationFilterFlow() {
+    acceleration_bias = Vector(0.05, -0.04, 0.06);
+    turn_rate_bias = Vector(0.003, -0.002, 0.004);
+    acceleration_noise = 6e-4;
+    turn_rate_noise = 5e-4;
+    sees_ground_move = sees_distance = has_compass = true;
+    distance_noise = 0.03;
+    errors.acceleration_bias = 0.05;
+    errors.turn_rate_bias = 0.003;
+    errors.longest_delay = 0.2;
+    errors.ground_walk = 0.03;
+    filter = Filter(errors);
+  }
+
+  State GetTruth(double t) const override {
+    State truth = NavigationFilterTest::GetTruth(t);
+    const double since = std::fmod(t, 20);
+    if (flips && since < 1) {
+      const double roll = M_PI * (1 - std::cos(M_PI * since));
+      truth.orientation =
+          truth.orientation * Eigen::AngleAxisd(roll, Vector::UnitX());
+    }
+    return truth;
+  }
+
+  bool flips = false;  // over, once in 20 s
+
+  // In the first half minute it learns the errors of the IMU
+  Difference FlyFar() {
+    Begin();
+    Fly(30);
+    return Fly(90);
+  }
+};
+
+TEST_F(NavigationFilterFlow, KnowsHowFarTheGroundWentBy) {
+  for (const double noise : {0.0, 0.1}) {
+    flow_noise = noise;
+    const Difference worst = FlyFar();
+    EXPECT_LT(worst.place, noise > 0 ? 5 : 0.5);
+    EXPECT_LT(worst.height, 0.15);
+    EXPECT_LT(worst.velocity, noise > 0 ? 0.45 : 0.1);
+    EXPECT_LT(worst.tilt, noise > 0 ? 0.6 : 0.3);
+  }
+}
+
+TEST_F(NavigationFilterFlow, KnowsWhereItsSensorsAre) {
+  camera = LookDown(Vector(0.4, -0.3, 0.2), 2, 0.2);
+  distance_sensor = LookDown(Vector(-0.5, 0.2, 0.1), -1, 0.15);
+  const Difference worst = FlyFar();
+  EXPECT_LT(worst.place, 0.5);
+  EXPECT_LT(worst.height, 0.15);
+  EXPECT_LT(worst.velocity, 0.1);
+}
+
+TEST_F(NavigationFilterFlow, KnowsHowWideABeamIs) {
+  half_beam = 0.2;
+  const Difference worst = FlyFar();
+  EXPECT_LT(worst.height, 0.15);
+  EXPECT_LT(worst.velocity, 0.1);
+}
+
+TEST_F(NavigationFilterFlow, KnowsHowOldAPictureIs) {
+  steps_until_flow_comes = 40;
+  const Difference worst = FlyFar();
+  EXPECT_LT(worst.place, 0.5);
+  EXPECT_LT(worst.height, 0.15);
+  EXPECT_LT(worst.velocity, 0.1);
+}
+
+// It speeds up and turns until the next picture
+TEST_F(NavigationFilterFlow, KnowsHowLongItTakesUntilTheNextPicture) {
+  steps_for_flow = 50;
+  const Difference worst = FlyFar();
+  EXPECT_LT(worst.place, 1.2);
+  EXPECT_LT(worst.velocity, 0.2);
+}
+
+TEST_F(NavigationFilterFlow, DoesNotUseWhatIsTooOld) {
+  Begin();
+  Fly(5);
+  const State before = filter.GetState(5'000'000'000);
+  filter.AddFlow(3'000'000'000, 3'012'000'000, camera, {0.1, 0.1}, 0.05);
+  filter.AddDistance(3'000'000'000, distance_sensor, 0, 5, 0.02);
+  const State after = filter.GetState(5'000'000'000);
+  EXPECT_EQ(after.velocity, before.velocity);
+  EXPECT_EQ(after.position, before.position);
+}
+
+// It sees the ceiling for a moment
+TEST_F(NavigationFilterFlow, CanFlipOver) {
+  flips = true;
+  const Difference worst = FlyFar();
+  EXPECT_LT(worst.height, 0.15);
+  EXPECT_LT(worst.velocity, 0.15);
+}
+
+// If the flow is 4 % off, the speed is, too. A GPS knows it better if the
+// ground goes by fast.
+TEST_F(NavigationFilterFlow, KnowsThatCamerasAreNotExact) {
+  get_ground = [](double) { return -8; };  // 2 to 12 m below the drone
+  flow_scale = 1.04;
+  has_gps = true;
+  gps_noise = 0.05;
+  const Difference worst = FlyFar();
+  EXPECT_LT(worst.velocity, 0.15);
+}
+
+// The height of the ground belongs to the old zero, and it has to find it again
+TEST_F(NavigationFilterFlow, TakesOverHeightsWithAnotherZero) {
+  Begin();
+  Fly(6);
+  const TimeNano now = 6'000'000'000;
+  const State truth = GetTruth(6);
+  const Filter::Mount place = Eigen::Translation3d(truth.position) *
+                              truth.orientation * distance_sensor;
+  const double height = truth.position.z() + 0.2;
+  filter.AddHeight(now, height, 0.02);
+  for (int i = 0; i < 20; ++i)
+    filter.AddDistance(now, distance_sensor, 0,
+                       -place.translation().z() / place.linear()(2, 0), 0.02);
+  EXPECT_NEAR(filter.GetState(now).position.z(), height, 0.001);
+}
+
+TEST_F(NavigationFilterFlow, KeepsItsHeightAboveARoof) {
+  get_ground = [](double north) {
+    return north > 20 && north < 50 ? -4.0 : 0.0;
+  };
+  const Difference worst = FlyFar();
+  EXPECT_LT(worst.height, 0.2);
+  EXPECT_LT(worst.velocity, 0.15);
+}
+
+TEST_F(NavigationFilterFlow, KeepsItsHeightAboveHillsWithABarometer) {
+  get_ground = [](double north) { return 1.5 * std::sin(north / 10); };
+  has_barometer = true;
+  barometer_noise = 0.1;
+  errors.ground_walk = Filter::Errors().ground_walk;
+  filter = Filter(errors);
+  const Difference worst = FlyFar();
+  EXPECT_LT(worst.height, 0.08);
+  EXPECT_LT(worst.velocity, 0.1);
+}
+
+TEST_F(NavigationFilterFlow, HasNoEffectWithoutADistance) {
+  sees_distance = false;
+  Begin();
+  Fly(5);
+  const State seen = filter.GetState(5'000'000'000);
+  const Difference with_flow = GetDifference();
+  EXPECT_GT(with_flow.velocity, 0.05);
+  filter.AddFlow(4'988'000'000, 5'000'000'000, camera, {0.5, -0.5}, 0.05);
+  EXPECT_EQ(filter.GetState(5'000'000'000).velocity, seen.velocity);
+}
+
+// People walk by below it, for example
+TEST_F(NavigationFilterFlow, IsNotFooledBySomethingElseThatMoves) {
+  is_disturbed = [](int step) { return step % 1000 < 100; };
+  EXPECT_LT(FlyFar().velocity, 0.15);
 }
 
 // The drone turns by 5 degrees until an answer comes

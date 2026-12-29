@@ -79,7 +79,7 @@ class DistanceSensor : public Sensor {
   void EndUpdate();
 
   // The latest measurement. Its time is 0 if there is none yet.
-  DistanceSensorMessage getOutput();
+  DistanceSensorMessage getOutput() const;
 
  private:
   friend class Robot;

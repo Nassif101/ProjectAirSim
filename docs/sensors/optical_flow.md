@@ -36,6 +36,7 @@ The turn rates come from the IMU. The distance comes from a [distance sensor](di
 
 ## Flow for flight controllers
 
+- **Simple Flight** can [hold its place with it](../controllers/simple_flight.md#with-optical-flow) where there is no GPS. It takes the first sensor in the file that looks down, and also needs a distance sensor that looks down.
 - **PX4** gets the flow of the first sensor in the file that looks down. Up to 20 degrees off still count as down. It also needs a distance sensor that looks down. [PX4's guide](https://docs.px4.io/main/en/sensor/optical_flow) tells which of its parameters turn the flow on. You do not need `SENS_FLOW_ROT` if the sensor is turned on the drone, because PX4 gets the flow in the directions of the drone.
 - **ArduPilot** does not get it. It can simulate a flow sensor by itself, with its parameter `SIM_FLOW_ENABLE`.
 

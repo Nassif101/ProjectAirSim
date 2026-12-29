@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core_sim/error.hpp"
+#include "flat_ground.hpp"
 #include "flown_drone.hpp"
 #include "gtest/gtest.h"
 
@@ -83,14 +84,14 @@ class SensorDrone : public FlownDrone {
  public:
   using Program = std::function<void(FlownDrone&)>;
 
-  // It hovers at `start`. The program does something in every step.
+  // It hovers at `start`. The program does something in every step. Some
+  // sensors look at the surroundings.
   SensorDrone(ManualClock& clock, const json& sensors, const json& settings,
               const Vector3& wind = Vector3::Zero(),
-              const Program& program = nullptr)
-      : FlownDrone(projectairsim::Scene::MakePathTestRobot(
-                       settings.dump().c_str(), "quadrotor-x", 0.055f, 1, 0, 0,
-                       sensors.dump().c_str()),
-                   clock, wind, 1, program),
+              const Program& program = nullptr,
+              projectairsim::Surroundings* surroundings = nullptr)
+      : FlownDrone(MakeRobot(sensors, settings, surroundings), clock, wind, 1,
+                   program),
         now_(clock.now) {
     on_step = [this, program] {
       if (program) program(*this);
@@ -145,6 +146,16 @@ class SensorDrone : public FlownDrone {
   float worst_tilt = 0, worst_heading = 0;  // degrees
 
  private:
+  static projectairsim::Robot MakeRobot(
+      const json& sensors, const json& settings,
+      projectairsim::Surroundings* surroundings) {
+    auto robot = projectairsim::Scene::MakePathTestRobot(
+        settings.dump().c_str(), "quadrotor-x", 0.055f, 1, 0, 0,
+        sensors.dump().c_str());
+    if (surroundings != nullptr) robot.LetSensorsLookAt(surroundings);
+    return robot;
+  }
+
   void Compare() {
     const Kinematics estimate = Estimate();
     const Vector3 error = GetError();
@@ -868,6 +879,7 @@ TEST_F(FlyOnSensors, OnlyTakesPositionsIfItIsToldTo) {
                projectairsim::Error);
   for (const json& settings :
        {json{{"position-source", "external"}},  // It knows the truth
+        json{{"position-source", "optical-flow"}},
         json{{"position-source", "slam"}, {"fly-on-sensors", true}},
         json{{"position-source", ""}}}) {
     const auto robot = projectairsim::Scene::MakePathTestRobot(
@@ -881,6 +893,392 @@ TEST_F(FlyOnSensors, OnlyTakesPositionsIfItIsToldTo) {
       EXPECT_NE(message.find("position-source"), std::string::npos) << message;
     }
   }
+}
+
+// A camera and a distance sensor below the drone see the ground, which is 2 m
+// lower than the start
+class FlyOnOpticalFlow : public FlyOnSensors {
+ protected:
+  FlyOnOpticalFlow() {
+    surroundings.GetThings().Add("Ground");
+    surroundings.Add(ground);
+    ground->depth = -18;
+  }
+
+  // In a building, so without a GPS
+  static json GetSensors(int seed = 1) {
+    json flow = GetSensor("optical-flow"),
+         distance = GetSensor("distance-sensor");
+    flow["origin"] = {{"xyz", "0.1 0 0.03"}, {"rpy-deg", "0 -90 0"}};
+    flow["flow-noise-sigma"] = 0.1;
+    distance["origin"] = {{"xyz", "-0.1 0 0.03"}, {"rpy-deg", "0 -90 0"}};
+    distance["report-frequency"] = 50;
+    distance["min-distance"] = 0.1;
+    distance["max-distance"] = 12;
+    distance["range-noise-sigma"] = distance["range-noise-sigma-max"] = 0.02;
+    flow["noise-seed"] = distance["noise-seed"] = seed;
+    const json sensors = GetRealSensors(seed);
+    return {sensors[0], sensors[2], sensors[3], flow, distance};
+  }
+
+  const json kSettings = {{"fly-on-sensors", true},
+                          {"precise-control", true},
+                          {"position-source", "optical-flow"}};
+  std::shared_ptr<FlatGround> ground = std::make_shared<FlatGround>();
+  projectairsim::Surroundings surroundings;
+};
+
+TEST_F(FlyOnOpticalFlow, HoldsItsPlace) {
+  for (const int seed : {1, 3, 5}) {
+    SensorDrone drone(*clock, GetSensors(seed), kSettings, Vector3(2, -1, 0),
+                      nullptr, &surroundings);
+    EXPECT_TRUE(drone.GetReadyState().ReadyVal);
+    float furthest = 0;
+    drone.on_step = [&] {
+      furthest =
+          std::max(furthest, (drone.body.Position() - drone.start).norm());
+    };
+    drone.Wait(60);
+    EXPECT_LT(furthest, 0.6f) << seed;
+  }
+}
+
+// Only the noise of the flow makes it wander about
+TEST_F(FlyOnOpticalFlow, HardlyMovesWithAGoodCamera) {
+  json sensors = GetSensors();
+  sensors[3]["flow-noise-sigma"] = 0;
+  SensorDrone drone(*clock, sensors, kSettings, Vector3(2, -1, 0), nullptr,
+                    &surroundings);
+  drone.Wait(60);
+  EXPECT_LT((drone.body.Position() - drone.start).norm(), 0.1f);
+}
+
+TEST_F(FlyOnOpticalFlow, FliesAround) {
+  for (const int seed : {1, 3, 5}) {
+    SensorDrone drone(*clock, GetSensors(seed), kSettings, Vector3::Zero(),
+                      nullptr, &surroundings);
+    drone.Forget();
+    EXPECT_TRUE(drone.FlyAround());
+    EXPECT_LT(drone.worst_place, 0.7f) << seed;
+    EXPECT_LT(drone.worst_height, 0.2f) << seed;
+    EXPECT_LT(drone.worst_speed, 0.3f) << seed;
+    EXPECT_LT(drone.worst_tilt, 1.2f) << seed;
+  }
+}
+
+// On the ground its sensors are too close to see anything
+TEST_F(FlyOnOpticalFlow, TakesOffAndLands) {
+  for (const int seed : {1, 3, 5}) {
+    SensorDrone drone(*clock, GetSensors(seed), kSettings, Vector3(1, 1, 0),
+                      nullptr, &surroundings);
+    EXPECT_TRUE(drone.LandAt(-18.08f)) << seed;
+    drone.Wait(60);
+    EXPECT_TRUE(drone.HasLanded()) << seed;
+    EXPECT_FLOAT_EQ(drone.body.Position().z(), -18.08f) << seed;
+    EXPECT_TRUE(drone.TakeOff()) << seed;
+    const Vector3 error = drone.GetError();
+    EXPECT_TRUE(drone.FlyTo({3, -2, -20}, 1)) << seed;
+    EXPECT_LT((drone.GetError() - error).norm(), 0.4f) << seed;
+    EXPECT_LT(error.norm(), 0.6f) << seed;
+  }
+}
+
+// It has no barometer. The floor tells how high it is, but not the table.
+TEST_F(FlyOnOpticalFlow, KeepsItsHeightAboveATable) {
+  json sensors = GetSensors();
+  sensors.erase(1);
+  const auto fly_over = [this](const FlownDrone& drone) {
+    const float north = drone.body.Position().x();
+    ground->depth = north > 1 && north < 3 ? -18.8 : -18;
+  };
+  SensorDrone drone(*clock, sensors, kSettings, Vector3::Zero(), fly_over,
+                    &surroundings);
+  drone.Forget();
+  EXPECT_TRUE(drone.FlyTo({5, 0, -20}, 1));
+  EXPECT_TRUE(drone.FlyTo({0, 0, -20}, 1));
+  EXPECT_LT(drone.worst_height, 0.12f);
+  EXPECT_LT(drone.worst_speed, 0.3f);
+}
+
+// The barometer knows better than the ground
+TEST_F(FlyOnOpticalFlow, KeepsItsHeightAboveHills) {
+  const auto fly_over = [this](const FlownDrone& drone) {
+    ground->depth = -18 + 1.5 * std::sin(drone.body.Position().x() / 5);
+  };
+  for (const int seed : {1, 3, 5}) {
+    SensorDrone drone(*clock, GetSensors(seed), kSettings, Vector3::Zero(),
+                      fly_over, &surroundings);
+    drone.Forget();
+    EXPECT_TRUE(drone.FlyTo({40, 0, -22}, 3)) << seed;
+    EXPECT_LT(drone.worst_height, 0.2f) << seed;
+  }
+}
+
+TEST_F(FlyOnOpticalFlow, KnowsItsHeightAfterALongWayWithoutABarometer) {
+  for (const int seed : {1, 3, 5}) {
+    json sensors = GetSensors(seed);
+    sensors.erase(1);
+    SensorDrone drone(*clock, sensors, kSettings, Vector3::Zero(), nullptr,
+                      &surroundings);
+    drone.Forget();
+    EXPECT_TRUE(drone.FlyTo({80, 0, -20}, 4)) << seed;
+    EXPECT_LT(drone.worst_height, 0.1f) << seed;
+  }
+}
+
+TEST_F(FlyOnOpticalFlow, HoldsItsPlaceWithASlowCamera) {
+  json sensors = GetSensors();
+  sensors[3]["report-frequency"] = 5;
+  SensorDrone drone(*clock, sensors, kSettings, Vector3(2, -1, 0), nullptr,
+                    &surroundings);
+  drone.Forget();
+  drone.Wait(30);
+  EXPECT_LT((drone.body.Position() - drone.start).norm(), 1.0f);
+  EXPECT_LT(drone.worst_speed, 0.3f);
+}
+
+// It goes on with the height that the IMU knows, and not with the last distance
+TEST_F(FlyOnOpticalFlow, SurvivesWhenItsDistanceSensorStops) {
+  json sensors = GetSensors();
+  sensors.erase(1);  // Barometer
+  SensorDrone drone(*clock, sensors, kSettings, Vector3::Zero(), nullptr,
+                    &surroundings);
+  drone.Wait(5);
+  const Vector3 error = drone.GetError();
+  drone.SetFault(3, "stop");
+  EXPECT_TRUE(drone.FlyTo({0, 0, -23}, 1));
+  EXPECT_LT((drone.GetError() - error).norm(), 0.07f);
+}
+
+// Less than 1 m above the ground it only knows that the ground is close
+TEST_F(FlyOnOpticalFlow, TakesOffWithADistanceSensorForGreaterHeights) {
+  for (const bool has_barometer : {true, false}) {
+    json sensors = GetSensors();
+    sensors[4]["min-distance"] = 1.0;
+    if (!has_barometer) sensors.erase(1);
+    SensorDrone drone(*clock, sensors, kSettings, Vector3::Zero(), nullptr,
+                      &surroundings);
+    EXPECT_TRUE(drone.LandAt(-18.08f));
+    drone.Wait(5);
+    EXPECT_LT(drone.GetError().norm(), 0.3f) << has_barometer;
+    EXPECT_TRUE(drone.TakeOff()) << has_barometer;
+    EXPECT_LT(drone.GetError().norm(), 0.3f) << has_barometer;
+  }
+}
+
+TEST_F(FlyOnOpticalFlow, DoesNotTrustANoisyCameraMuch) {
+  json sensors = GetSensors();
+  sensors[3]["flow-noise-sigma"] = 0.6;
+  SensorDrone drone(*clock, sensors, kSettings, Vector3(2, -1, 0), nullptr,
+                    &surroundings);
+  drone.Wait(5);
+  drone.Forget();
+  drone.Wait(30);
+  EXPECT_LT(drone.MeanSpeedError(), 0.2f);
+}
+
+TEST_F(FlyOnOpticalFlow, DoesNotTrustANoisyDistanceSensorMuch) {
+  json sensors = GetSensors();
+  sensors[4]["range-noise-sigma"] = sensors[4]["range-noise-sigma-max"] = 0.4;
+  sensors.erase(1);
+  SensorDrone drone(*clock, sensors, kSettings, Vector3(2, -1, 0), nullptr,
+                    &surroundings);
+  drone.Wait(5);
+  drone.Forget();
+  drone.Wait(30);
+  EXPECT_LT(drone.worst_height, 0.3f);
+}
+
+// It only sees a strip in the south. While the drone climbs, this strip moves
+// to the middle of the picture, as if the drone flew south. The GPS knows
+// better.
+TEST_F(FlyOnOpticalFlow, TrustsItsCameraLessIfItHardlySeesAnything) {
+  json sensors = GetSensors();
+  sensors[4]["origin"]["xyz"] = "-1 0 0";
+  sensors.push_back(GetRealSensors()[1]);
+  const auto look_over_edge = [this](const FlownDrone& drone) {
+    const Vector3 place = drone.body.Position();
+    ground->edge = place.x() - 0.2 * (ground->depth - place.z());
+  };
+  SensorDrone drone(*clock, sensors, kPrecise, Vector3::Zero(), look_over_edge,
+                    &surroundings);
+  drone.Forget();
+  EXPECT_TRUE(drone.FlyTo({0, 0, -24}, 2));
+  EXPECT_LT(drone.MeanSpeedError(), 0.04f);
+}
+
+// The drone leans in the wind, but the beam still gets to the ground right
+// below it
+TEST_F(FlyOnOpticalFlow, KnowsHowWideTheBeamOfItsDistanceSensorIs) {
+  json sensors = GetSensors();
+  sensors.erase(1);
+  sensors[3]["beam-angle-deg"] = 40;
+  sensors[3]["max-distance"] = 30;
+  ground->depth = 0;
+  SensorDrone drone(*clock, sensors, kSettings, Vector3(12, 0, 0), nullptr,
+                    &surroundings);
+  drone.Wait(10);
+  const Vector3 up = drone.Estimate().pose.orientation * Vector3::UnitZ();
+  EXPECT_LT(up.z(), std::cos(0.4f));
+  EXPECT_LT(std::abs(drone.GetError().z()), 0.1f);
+}
+
+TEST_F(FlyOnOpticalFlow, FindsItsSpeedAgainAfterItSawNothing) {
+  SensorDrone drone(*clock, GetSensors(), kSettings, Vector3(2, -1, 0), nullptr,
+                    &surroundings);
+  ground->is_there = false;
+  drone.Wait(10);
+  ground->is_there = true;
+  drone.Wait(5);
+  drone.Forget();
+  drone.Wait(10);
+  EXPECT_LT(drone.MeanSpeedError(), 0.06f);
+  EXPECT_LT(drone.body.Position().head<2>().norm(), 5);
+}
+
+// It goes on from the last place that the GPS has told
+TEST_F(FlyOnOpticalFlow, HelpsWhenTheGpsStops) {
+  json sensors = GetSensors();
+  sensors.push_back(GetRealSensors()[1]);
+  for (const bool sees_ground : {true, false}) {
+    SensorDrone drone(*clock, sensors, kPrecise, Vector3::Zero(), nullptr,
+                      sees_ground ? &surroundings : nullptr);
+    drone.SetFault(5, "stop");
+    const Vector3 error = drone.GetError();
+    EXPECT_TRUE(drone.FlyTo({5, -3, -20}, 2));
+    drone.Wait(30);
+    const float moved = (drone.GetError() - error).head<2>().norm();
+    if (sees_ground)
+      EXPECT_LT(moved, 0.5f);
+    else
+      EXPECT_GT(moved, 2);
+  }
+}
+
+// One of them alone is of no use
+TEST_F(FlyOnOpticalFlow, CanDoWithoutThemIfThereIsAGps) {
+  for (const int missing : {3, 4}) {
+    json sensors = GetSensors();
+    sensors.erase(missing);
+    sensors.push_back(GetRealSensors()[1]);
+    SensorDrone drone(*clock, sensors, kPrecise, Vector3::Zero(), nullptr,
+                      &surroundings);
+    drone.Forget();
+    EXPECT_TRUE(drone.FlyTo({5, -3, -20}, 2)) << missing;
+    EXPECT_LT(drone.worst_speed, 0.4f) << missing;
+  }
+}
+
+// It turns as it accelerates and brakes, and only the IMU knows how far
+TEST_F(FlyOnOpticalFlow, WaitsForALateImu) {
+  json sensors = GetSensors();
+  sensors[0].erase("vibration");
+  sensors[0]["update-latency"] = 0.01;
+  sensors[3]["flow-noise-sigma"] = 0;
+  SensorDrone drone(*clock, sensors, kSettings, Vector3::Zero(), nullptr,
+                    &surroundings);
+  drone.Forget();
+  EXPECT_TRUE(drone.FlyAround());
+  EXPECT_LT(drone.worst_speed, 0.12f);
+  EXPECT_LT(drone.MeanSpeedError(), 0.042f);
+}
+
+TEST_F(FlyOnOpticalFlow, NeedsSensorsThatLookDown) {
+  json ahead = GetSensors();
+  ahead[3].erase("origin");
+  json up = GetSensors();
+  up[4]["origin"] = {{"xyz", "0 0 0"}, {"rpy-deg", "0 90 0"}};
+  json disabled = GetSensors();
+  disabled[4]["enabled"] = false;
+  const json sensors = GetSensors();
+  for (const auto& [given, missing] : std::vector<std::pair<json, std::string>>{
+           {{sensors[3], sensors[4]}, "no enabled IMU"},
+           {{sensors[0], sensors[4]}, "no enabled optical flow sensor"},
+           {{sensors[0], sensors[3]}, "no enabled distance sensor"},
+           {ahead, "no enabled optical flow sensor"},
+           {up, "no enabled distance sensor"},
+           {disabled, "no enabled distance sensor"}}) {
+    const auto robot = projectairsim::Scene::MakePathTestRobot(
+        kSettings.dump().c_str(), "quadrotor-x", 0.055f, 1, 0, 0,
+        given.dump().c_str());
+    try {
+      projectairsim::SimpleFlightApi api(robot, nullptr);
+      ADD_FAILURE() << "accepts " << given;
+    } catch (const projectairsim::Error& error) {
+      const std::string message = error.what();
+      EXPECT_NE(message.find(missing), std::string::npos) << message;
+      EXPECT_EQ(message.find("GPS"), std::string::npos) << message;
+    }
+  }
+}
+
+// It needs both, and with a GPS they are not enough
+TEST_F(FlyOnOpticalFlow, IsNotReadyIfOneOfItsSensorsHasStopped) {
+  json with_gps = GetSensors();
+  with_gps.push_back(GetRealSensors()[1]);
+  for (const auto& [sensors, stopped, settings] :
+       std::vector<std::tuple<json, int, json>>{{GetSensors(), 3, kSettings},
+                                                {GetSensors(), 4, kSettings},
+                                                {with_gps, 5, kPrecise}}) {
+    auto robot = projectairsim::Scene::MakePathTestRobot(
+        settings.dump().c_str(), "quadrotor-x", 0.055f, 1, 0, 0,
+        sensors.dump().c_str());
+    robot.LetSensorsLookAt(&surroundings);
+    robot.GetSensors()[stopped].get().SetFault("stop");
+    projectairsim::SimpleFlightApi api(robot, nullptr);
+    api.BeginUpdate();
+    Kinematics truth;
+    api.SetKinematics(&truth);
+    robot.BeginUpdate();
+    for (int i = 0; i < 100; ++i) {
+      clock->now += 3'000'000;
+      robot.UpdateSensors(clock->now, 3'000'000);
+      api.Update();
+    }
+    EXPECT_FALSE(api.GetReadyState().ReadyVal) << stopped;
+    robot.GetSensors()[stopped].get().SetFault("none");
+    for (int i = 0; i < 1000; ++i) {
+      clock->now += 3'000'000;
+      robot.UpdateSensors(clock->now, 3'000'000);
+      api.Update();
+    }
+    EXPECT_TRUE(api.GetReadyState().ReadyVal) << stopped;
+    api.EndUpdate();
+    robot.EndUpdate();
+  }
+}
+
+TEST_F(FlyOnOpticalFlow, TakesNoPositionsOfOtherPrograms) {
+  SensorDrone drone(*clock, GetSensors(), kSettings, Vector3::Zero(), nullptr,
+                    &surroundings);
+  EXPECT_THROW(drone.SendExternalPosition({0, 0}, {}, -1, 0.1, 0.1),
+               projectairsim::Error);
+}
+
+TEST_F(FlyOnOpticalFlow, IsReadyWhenItsSensorsAre) {
+  const auto robot = projectairsim::Scene::MakePathTestRobot(
+      kSettings.dump().c_str(), "quadrotor-x", 0.055f, 1, 0, 0,
+      GetSensors().dump().c_str());
+  auto sensors = robot;
+  sensors.LetSensorsLookAt(&surroundings);
+  projectairsim::SimpleFlightApi api(robot, nullptr);
+  api.BeginUpdate();
+  Kinematics truth;
+  api.SetKinematics(&truth);
+  sensors.BeginUpdate();
+  const auto step = [&] {
+    clock->now += 3'000'000;
+    sensors.UpdateSensors(clock->now, 3'000'000);
+    api.Update();
+    return api.GetReadyState();
+  };
+  const auto state = step();
+  EXPECT_FALSE(state.ReadyVal);
+  EXPECT_NE(state.ReadyMessage.find("flow"), std::string::npos);
+  for (int i = 0; i < 10; ++i) step();
+  EXPECT_TRUE(api.GetReadyState().ReadyVal);
+  api.EndUpdate();
+  sensors.EndUpdate();
 }
 
 TEST_F(FlyOnSensors, KnowsWhereItIsAfterSetPose) {

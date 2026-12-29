@@ -186,7 +186,8 @@ class SimpleFlightApi : public VTOLFWApiBase {
   std::unique_ptr<AirSimSimpleFlightEstimatorFW> estimator_fw_;
   // Only if it flies on its sensors. Otherwise it knows the truth.
   std::unique_ptr<SensorEstimator> sensor_estimator_;
-  bool takes_external_positions_ = false;
+  using PositionSource = SensorEstimator::PositionSource;
+  PositionSource position_source_ = PositionSource::kGps;
   const Kinematics* true_kinematics_ = nullptr;
   std::unique_ptr<simple_flight::IFirmware> firmware_;
   uint64_t millis_rc_input_last_update_ =

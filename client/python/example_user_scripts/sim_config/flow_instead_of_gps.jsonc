@@ -1,0 +1,62 @@
+// Makes a multirotor that Simple Flight controls fly without GPS. A camera below it sees
+// how the ground goes by, so it can hold its place and counts how far it has flown.
+// Add it to a robot in a scene:
+//   "robot-config": ["robot_quadrotor_fastphysics.jsonc", "flow_instead_of_gps.jsonc"]
+{
+  "controller": {
+    "simple-flight-api-settings": {
+      "fly-on-sensors": true,
+      "position-source": "optical-flow"
+    }
+  },
+  // The errors are as large as those of real sensors
+  "sensors": [
+    {
+      "id": "IMU1",
+      "update-frequency": 250,
+      "accelerometer": {
+        "turn-on-bias-sigma": 0.05
+      },
+      "gyroscope": {
+        "turn-on-bias-sigma": 0.0025
+      }
+    },
+    {
+      "id": "Barometer",
+      "enabled": true,
+      "pressure-factor-sigma": 1e-4,
+      "uncorrelated-noise-sigma": 1.2
+    },
+    {
+      "id": "Magnetometer",
+      "enabled": true
+    },
+    {
+      "id": "Flow",
+      "type": "optical-flow",
+      "enabled": true,
+      "parent-link": "Frame",
+      "report-frequency": 100,
+      "flow-noise-sigma": 0.1,
+      "origin": {
+        "xyz": "0.05 0 0.05",
+        "rpy-deg": "0 -90 0"
+      }
+    },
+    {
+      "id": "Down",
+      "type": "distance-sensor",
+      "enabled": true,
+      "parent-link": "Frame",
+      "report-frequency": 50,
+      "min-distance": 0.1,
+      "max-distance": 12,
+      "range-noise-sigma": 0.02,
+      "range-noise-sigma-max": 0.02,
+      "origin": {
+        "xyz": "-0.05 0 0.05",
+        "rpy-deg": "0 -90 0"
+      }
+    }
+  ]
+}

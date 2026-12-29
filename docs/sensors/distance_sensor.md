@@ -24,6 +24,7 @@ Every measurement is a message on the topic `distance_sensor` of the sensor.
 
 ## Distances for flight controllers
 
+- **Simple Flight** only uses a sensor that looks down, and only together with an [optical flow sensor](optical_flow.md).
 - **PX4** gets the distances of all sensors, with their range and direction. For its height above the ground it only uses a sensor that looks down. Up to 20 degrees off still count as down. Tell PX4 about such an angle with its parameter `EKF2_RNG_PITCH`.
 - **ArduPilot** gets the distances of the first sensor in the file, if `use-distance-sensor` is true in the [settings of the controller](../controllers/ardupilot.md). It should look down.
 - **Simulink** gets those of the first sensor, too.

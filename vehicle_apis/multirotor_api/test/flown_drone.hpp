@@ -153,7 +153,9 @@ class FlownDrone : private RobotFrames, public projectairsim::SimpleFlightApi {
       const TimeNano step = std::lround(QuadBody::kStep * 1e6) * 1000;
       clock_.now += step;
       if (!robot_.GetSensors().empty()) {
-        robot_.UpdateKinematics(body.state);
+        // As the physics do it, so that its sensors know how it has moved
+        robot_.GetKinematicsForStep(&version_);
+        robot_.UpdateKinematicsAfterStep(body.state, 0, &version_);
         robot_.UpdateEnvironment(step);
         robot_.UpdateSensors(clock_.now, step);
       }
@@ -247,6 +249,7 @@ class FlownDrone : private RobotFrames, public projectairsim::SimpleFlightApi {
  private:
   projectairsim::Robot robot_;
   ManualClock& clock_;
+  uint64_t version_ = 0;  // of the state of the robot
 };
 
 #endif  // MULTIROTOR_API_TEST_FLOWN_DRONE_HPP_

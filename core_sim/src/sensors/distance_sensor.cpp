@@ -163,7 +163,7 @@ void DistanceSensor::EndUpdate() {
   static_cast<DistanceSensor::Impl*>(pimpl.get())->EndUpdate();
 }
 
-DistanceSensorMessage DistanceSensor::getOutput() {
+DistanceSensorMessage DistanceSensor::getOutput() const {
   return static_cast<DistanceSensor::Impl*>(pimpl.get())->getOutput();
 }
 

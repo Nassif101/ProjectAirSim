@@ -20,7 +20,7 @@ namespace projectairsim {
 // correct. From these corrections the filter also learns the constant errors of
 // the IMU and how far the heights of the barometer and of the GPS are off.
 //
-// It is an error-state Kalman filter with 17 states. Positions and speeds are
+// It is an error-state Kalman filter with 18 states. Positions and speeds are
 // along north, east and down.
 class NavigationFilter {
  public:
@@ -40,6 +40,7 @@ class NavigationFilter {
     double gps_height_drift = 0;           // m
     double gps_height_drift_time = 400;    // s, over which it changes
     double barometer_walk = 0.02;          // m
+    double ground_walk = 0.1;              // m, after flying one meter instead
     double longest_delay = 0;  // s, the age of a measurement that comes in
   };
 
@@ -81,11 +82,27 @@ class NavigationFilter {
   // How much further to the right the robot really faces now, in rad
   void AddHeadingError(double heading_error, double noise);
 
+  // Where a sensor is on the robot. It looks along its X axis. On its picture,
+  // Y is to the right and Z downwards.
+  using Mount = Eigen::Isometry3d;
+
+  // How far away the nearest ground is, in m, for a sensor that looks down. Its
+  // beam reaches `half_beam` rad to all sides. This tells how high the robot is
+  // above the ground, but also how high the ground is.
+  void AddDistance(TimeNano time, const Mount& sensor, double half_beam,
+                   double distance, double noise);
+  // How far the picture of a camera that looks down has moved to the right and
+  // downwards from `start` to `end`, in rad. The noise is in rad/s. Together
+  // with the height above the ground this tells how fast the robot is, so it
+  // has no effect before the first distance.
+  void AddFlow(TimeNano start, TimeNano end, const Mount& camera,
+               const Eigen::Vector2d& flow, double noise);
+
   // The last reading of the IMU also tells what has happened since then
   State GetState(TimeNano now) const;
 
  private:
-  static constexpr int kStates = 17;
+  static constexpr int kStates = 18;
   using StateVector = Eigen::Matrix<double, kStates, 1>;
   using StateMatrix = Eigen::Matrix<double, kStates, kStates>;
 
@@ -94,23 +111,33 @@ class NavigationFilter {
   struct Past {
     TimeNano time;
     Vector position, velocity;
-    double heading;  // rad
+    Rotation orientation;
   };
 
   void Remember();
   Past GetPast(TimeNano time) const;
+  // The same as well as it is known now, with the corrections
+  Past LookBack(TimeNano time) const;
   // The uncertainty grows with the time since the last call
   void GrowUncertainty();
   // From now on this state can be anything, about so far from where it is
   void Forget(int state, double uncertainty);
+  // The height above the ground is the sum of all states times these weights
+  static StateVector GetHeightWeights();
   // Something that is the sum of these states is off by `error`
   void Correct(std::initializer_list<int> states, double error, double noise);
+  // The same for the sum of all states times their weights
+  void Correct(const StateVector& weights, double error, double noise);
+  double GetVariance(const StateVector& weights) const;
+  // `shared` is the covariance of such a sum with each state
+  void Apply(const StateVector& shared, double variance, double error);
 
   Errors errors_;
   TimeNano time_ = 0;  // of the last reading of the IMU
   State state_;
   Vector acceleration_bias_, turn_rate_bias_;
   double barometer_offset_ = 0, gps_height_offset_ = 0;
+  double ground_ = 0;  // how far down it is, in m
   bool has_position_ = false, has_height_ = false, has_heading_ = false;
   StateMatrix covariance_;  // of the errors of all these
 
@@ -121,7 +148,7 @@ class NavigationFilter {
 
   std::deque<Past> past_;  // oldest first
   Vector position_corrections_, velocity_corrections_;
-  double heading_corrections_ = 0;
+  Rotation turn_corrections_;
 };
 
 }  // namespace projectairsim

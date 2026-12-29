@@ -75,20 +75,22 @@ void SimpleFlightApi::LoadSettings(const Robot& robot) {
 
   const auto position_source =
       simple_flight_api_settings_json.value("position-source", "gps");
-  if (position_source != "gps" && position_source != "external") {
+  if (position_source == "external") {
+    position_source_ = PositionSource::kExternal;
+  } else if (position_source == "optical-flow") {
+    position_source_ = PositionSource::kOpticalFlow;
+  } else if (position_source != "gps") {
     throw Error("The 'position-source' of Simple Flight is '" +
-                position_source + "', but has to be 'gps' or 'external'.");
+                position_source +
+                "', but has to be 'gps', 'external', or 'optical-flow'.");
   }
-  takes_external_positions_ = position_source == "external";
   if (simple_flight_api_settings_json.value("fly-on-sensors", false)) {
-    sensor_estimator_ = std::make_unique<SensorEstimator>(
-        sim_robot_, takes_external_positions_
-                        ? SensorEstimator::PositionSource::kExternal
-                        : SensorEstimator::PositionSource::kGps);
-  } else if (takes_external_positions_) {
-    throw Error(
-        "Simple Flight only uses the 'position-source' 'external' if "
-        "'fly-on-sensors' is true. Otherwise it knows the truth.");
+    sensor_estimator_ =
+        std::make_unique<SensorEstimator>(sim_robot_, position_source_);
+  } else if (position_source_ != PositionSource::kGps) {
+    throw Error("Simple Flight only uses the 'position-source' '" +
+                position_source +
+                "' if 'fly-on-sensors' is true. Otherwise it knows the truth.");
   }
 
   // Get SimpleFlight parameters and store in map
@@ -305,9 +307,18 @@ ReadyState SimpleFlightApi::GetReadyState() const {
   ReadyState state;
   state.ReadyVal = sensor_estimator_ == nullptr || sensor_estimator_->IsReady();
   if (!state.ReadyVal) {
-    state.ReadyMessage = takes_external_positions_
-                             ? "No program has sent a position yet."
-                             : "The GPS has no position yet.";
+    switch (position_source_) {
+      case PositionSource::kGps:
+        state.ReadyMessage = "The GPS has no position yet.";
+        break;
+      case PositionSource::kExternal:
+        state.ReadyMessage = "No program has sent a position yet.";
+        break;
+      case PositionSource::kOpticalFlow:
+        state.ReadyMessage =
+            "The optical flow and distance sensors have told nothing yet.";
+        break;
+    }
   }
   return state;
 }
@@ -317,7 +328,7 @@ bool SimpleFlightApi::SendExternalPosition(const std::vector<double>& position,
                                            int64_t time_stamp,
                                            double position_noise,
                                            double heading_noise) {
-  if (!takes_external_positions_) {
+  if (position_source_ != PositionSource::kExternal) {
     throw Error(
         "Simple Flight only takes positions from other programs if "
         "'position-source' is 'external' in its settings.");

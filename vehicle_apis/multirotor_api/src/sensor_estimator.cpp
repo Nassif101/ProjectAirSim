@@ -28,6 +28,9 @@ constexpr double kGpsSpeedNoise = 0.02;         // m/s
 constexpr double kBarometerNoise = 0.05;        // m
 constexpr double kHeadingNoise = 2 * kDegrees;  // for each reading
 constexpr double kRestNoise = 0.01;             // m/s, for each step
+constexpr double kDistanceNoise = 0.02;         // m
+constexpr double kUnevenGround = 0.01;          // m, for each m of distance
+constexpr double kFlowNoise = 0.05;             // rad/s
 
 // A fix changes the position over this time instead of at once. Otherwise it
 // would look as if the robot jumped.
@@ -41,6 +44,10 @@ constexpr double kTurnRateCutoff[] = {40, 40, 10};  // Hz
 
 // So old a position from another program may be
 constexpr double kLongestDelay = 1;  // s
+
+// Without anything else that tells the height, the ground below counts as a
+// floor. Its height only changes so much after flying one meter.
+constexpr double kFloorWalk = 0.03;  // m
 
 // What the IMU does not feel is told to the filter if it is more than this
 constexpr float kUnfeltSpeed = 0.05f;           // m/s
@@ -67,10 +74,20 @@ Rotation ToRotation(const Vector& turn) {
   return Rotation(Eigen::AngleAxisd(angle, turn / angle));
 }
 
+NavigationFilter::Mount ToMount(const Transform& origin) {
+  return Eigen::Translation3d(origin.translation_.cast<double>()) *
+         origin.rotation_.cast<double>().normalized();
+}
+
+// Up to 20 degrees off, as for PX4
+bool LooksDown(const Transform& origin) {
+  return ToMount(origin).linear()(2, 0) > 0.94;
+}
+
 }  // namespace
 
 SensorEstimator::SensorEstimator(const Robot& robot, PositionSource source)
-    : robot_(robot), filter_(NavigationFilter::Errors()) {
+    : robot_(robot), source_(source), filter_(NavigationFilter::Errors()) {
   const bool needs_gps = source == PositionSource::kGps;
   for (const auto& sensor_ref : robot.GetSensors()) {
     const Sensor& sensor = sensor_ref.get();
@@ -87,12 +104,39 @@ SensorEstimator::SensorEstimator(const Robot& robot, PositionSource source)
     else if (sensor.GetType() == SensorType::kMagnetometer &&
              magnetometer_ == nullptr)
       magnetometer_ = static_cast<const Magnetometer*>(&sensor);
+    else if (sensor.GetType() == SensorType::kOpticalFlow && flow_ == nullptr) {
+      const auto& flow = static_cast<const OpticalFlowSensor&>(sensor);
+      if (LooksDown(flow.GetOpticalFlowSettings().origin)) flow_ = &flow;
+    } else if (sensor.GetType() == SensorType::kDistanceSensor &&
+               distance_ == nullptr) {
+      const auto& distance = static_cast<const DistanceSensor&>(sensor);
+      if (LooksDown(distance.GetDistanceSensorSettings().origin))
+        distance_ = &distance;
+    }
   }
-  if (imu_ == nullptr || (gps_ == nullptr && needs_gps)) {
+
+  const bool needs_flow = source == PositionSource::kOpticalFlow;
+  std::string missing;
+  if (imu_ == nullptr)
+    missing = "IMU";
+  else if (needs_gps && gps_ == nullptr)
+    missing = "GPS";
+  else if (needs_flow && flow_ == nullptr)
+    missing = "optical flow sensor that looks down";
+  else if (needs_flow && distance_ == nullptr)
+    missing = "distance sensor that looks down";
+  if (!missing.empty()) {
     throw Error(std::string("'fly-on-sensors' needs an IMU") +
-                (needs_gps ? " and a GPS" : "") + ", but robot '" +
-                robot.GetID() + "' has no enabled " +
-                (imu_ == nullptr ? "IMU" : "GPS") + " in its 'sensors'.");
+                (needs_gps ? " and a GPS" : "") +
+                (needs_flow ? ", and an optical flow sensor and a distance "
+                              "sensor that look down"
+                            : "") +
+                ", but robot '" + robot.GetID() + "' has no enabled " +
+                missing + " in its 'sensors'.");
+  }
+  if (flow_ == nullptr || distance_ == nullptr) {
+    flow_ = nullptr;
+    distance_ = nullptr;
   }
   if (magnetometer_ != nullptr &&
       magnetometer_->GetMagnetometerSettings().scale_factor <= 0) {
@@ -123,15 +167,24 @@ NavigationFilter::Errors SensorEstimator::GetErrors() const {
   at_least(errors.turn_rate_bias_walk,
            gyro.bias_stability / std::sqrt(gyro.tau));
 
-  errors.longest_delay = kLongestDelay + 0.1;
+  if (source_ == PositionSource::kExternal)
+    errors.longest_delay = kLongestDelay;
   if (gps_ != nullptr) {
     const auto& gps = gps_->GetGpsSettings();
     at_least(errors.gps_walk, GetWalk(gps.horizontal_drift_sigma,
                                       gps.horizontal_drift_time_constant));
     errors.gps_height_drift = gps.vertical_drift_sigma;
     errors.gps_height_drift_time = gps.vertical_drift_time_constant;
-    errors.longest_delay = gps.update_latency + 0.1;
+    errors.longest_delay = gps.update_latency;
   }
+  if (flow_ != nullptr) {
+    // It is told at the end of a measurement
+    const float frequency = flow_->GetOpticalFlowSettings().report_frequency;
+    if (frequency > 0) at_least(errors.longest_delay, 1 / frequency);
+    if (gps_ == nullptr && barometer_ == nullptr)
+      errors.ground_walk = kFloorWalk;
+  }
+  errors.longest_delay += 0.1;
 
   if (barometer_ != nullptr) {
     const auto& barometer = barometer_->GetBarometerSettings();
@@ -197,6 +250,13 @@ void SensorEstimator::Update(const Kinematics& truth) {
   ReadExternalPositions();
   if (barometer_ != nullptr) ReadBarometer();
   if (magnetometer_ != nullptr && !is_told_heading_) ReadMagnetometer();
+  if (flow_ != nullptr) {
+    ReadDistance();
+    ReadFlow();
+    if (source_ == PositionSource::kOpticalFlow && last_distance_time_ > 0 &&
+        last_flow_time_ > 0)
+      is_ready_ = true;
+  }
   NoticeRest(truth);
   WriteEstimate(false);
 }
@@ -343,6 +403,43 @@ void SensorEstimator::ReadMagnetometer() {
   const double error = std::remainder(
       magnetic_heading_ - std::atan2(seen.y(), seen.x()), 2 * M_PI);
   filter_.AddHeadingError(error, compass_noise_);
+}
+
+void SensorEstimator::ReadDistance() {
+  const DistanceSensorMessage reading = distance_->getOutput();
+  if (reading.GetTimeStamp() == last_distance_time_) return;
+  last_distance_time_ = reading.GetTimeStamp();
+  // It is 0 if the ground is too close, and infinite if it is too far away
+  const double distance = reading.GetCurrentDistance();
+  if (distance <= 0 || !std::isfinite(distance)) return;
+  const auto& settings = distance_->GetDistanceSensorSettings();
+  const double noise =
+      std::max<double>({kDistanceNoise, settings.range_noise_sigma,
+                        settings.range_noise_sigma_max});
+  filter_.AddDistance(last_distance_time_, ToMount(settings.origin),
+                      settings.beam_angle_deg / 2 * kDegrees, distance,
+                      std::hypot(noise, kUnevenGround * distance));
+}
+
+void SensorEstimator::ReadFlow() {
+  const OpticalFlowMessage reading = flow_->getOutput();
+  if (reading.GetTimeStamp() != last_flow_time_) {
+    last_flow_time_ = reading.GetTimeStamp();
+    flows_.push_back(reading);
+  }
+  const auto& settings = flow_->GetOpticalFlowSettings();
+  const double noise = std::max<double>(kFlowNoise, settings.flow_noise_sigma);
+  for (; !flows_.empty(); flows_.pop_front()) {
+    const OpticalFlowMessage& flow = flows_.front();
+    const TimeNano end = flow.GetTimeStamp();
+    // The IMU tells how much of the flow comes from turning
+    if (end > last_turn_time_) break;
+    if (flow.GetQuality() == 0) continue;
+    const TimeNano start = end - std::llround(flow.GetIntegrationTime() * 1e9);
+    filter_.AddFlow(start, end, ToMount(settings.origin),
+                    {flow.GetFlowX(), flow.GetFlowY()},
+                    noise * 255 / flow.GetQuality());
+  }
 }
 
 // Real flight controllers notice that they rest on the ground because nothing
