@@ -39,6 +39,7 @@ add_executable(
     gtest_sensor.cpp
     gtest_sensor_fault.cpp
     gtest_sky_view.cpp
+    gtest_stereo_errors.cpp
     gtest_camera.cpp
     gtest_camera_noise_settings.cpp
     gtest_camera_capture_settings.cpp

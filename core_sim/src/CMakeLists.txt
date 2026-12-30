@@ -133,6 +133,7 @@ add_library(
     sensors/gps.cpp
     sensors/sky_view.cpp
     sensors/radar.cpp
+    sensors/stereo_errors.cpp
     sensors/battery.cpp
     client_authorization.cpp
     clock.cpp
