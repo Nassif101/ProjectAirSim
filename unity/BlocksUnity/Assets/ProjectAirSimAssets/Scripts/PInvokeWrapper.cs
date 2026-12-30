@@ -211,6 +211,16 @@ namespace UnityProjectAirSim
 
         [DllImport(DLL_NAME)]
         [return: MarshalAs(UnmanagedType.U1)]
+        public static extern bool CameraGetChip(
+            Int32 actorIndex, Int32 sensorIndex, out InteropChip chip);
+
+        [DllImport(DLL_NAME)]
+        public static extern InteropExposure CameraGetExposure(
+            Int32 actorIndex, Int32 sensorIndex, Int64 time, [In] float[] brightness,
+            Int32 count);
+
+        [DllImport(DLL_NAME)]
+        [return: MarshalAs(UnmanagedType.U1)]
         public static extern bool CameraIsPoseUpdatePending(Int32 actorIndex, Int32 sensorIndex);
 
         [DllImport(DLL_NAME)]

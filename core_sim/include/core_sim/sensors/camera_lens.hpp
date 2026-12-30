@@ -80,8 +80,10 @@ class CameraLens {
   std::vector<Eigen::Vector3d> GetDirections(int border = 0) const;
 
   // The pictures to draw for these directions, which are those of
-  // GetDirections(). They show `margin` more on every side, measured on the
-  // plane that is 1 ahead. None if there is no light in the whole image.
+  // GetDirections(). They also show everything that is up to `margin` away from
+  // these directions, in rad and at most 0.3, so that the lens can still be
+  // looked up after it has turned a bit. None if there is no light in the whole
+  // image.
   std::vector<FlatView> GetFlatViews(
       const std::vector<Eigen::Vector3d>& directions, int border = 0,
       double margin = 0.0) const;

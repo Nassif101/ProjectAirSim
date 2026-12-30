@@ -209,10 +209,10 @@ Note that the new `"compress"` and `"pixels-as-float"` settings  in `"capture-se
 | Height | height |
 | FOV_Degrees | fov-degrees |
 | TargetGamma | target-gamma |
-| AutoExposureSpeed | Not implemented. |
-| AutoExposureBias | Not implemented. |
-| AutoExposureMaxBrightness | Not implemented. |
-| MotionBlurAmount | Not implemented. |
+| AutoExposureSpeed | auto-exposure-speed |
+| AutoExposureBias | auto-exposure-bias |
+| AutoExposureMaxBrightness | auto-exposure-max-brightness |
+| MotionBlurAmount | motion-blur-amount |
 | ProjectionMode | Not implemented. |
 | OrthoWidth | Not implemented. |
 | RandContrib | rand-contrib |

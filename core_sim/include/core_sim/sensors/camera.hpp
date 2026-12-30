@@ -20,6 +20,7 @@
 #include "core_sim/math_utils.hpp"
 #include "core_sim/message/camera_info_message.hpp"
 #include "core_sim/message/image_message.hpp"
+#include "core_sim/sensors/camera_exposure.hpp"
 #include "core_sim/sensors/camera_lens.hpp"
 #include "core_sim/sensors/sensor.hpp"
 #include "core_sim/transforms/transform.hpp"
@@ -87,6 +88,7 @@ struct CaptureSettings {
   bool pixels_as_float = false;
   bool compress = true;
 
+  bool has_auto_exposure = false;  // whether the configuration has a method
   int auto_exposure_method = static_cast<int>(ExposureMethod::kHistogram);
   float auto_exposure_speed =
       std::numeric_limits<float>::quiet_NaN();  // 100.0f;
@@ -133,6 +135,7 @@ struct CaptureSettings {
       std::numeric_limits<float>::quiet_NaN();
   // The share of the light that doesn't reach the corners of the image
   float vignetting = 0.0f;
+  ChipSettings chip;
 };  // struct CaptureSettings
 
 struct NoiseSettings {
@@ -254,12 +257,15 @@ class Camera : public Sensor {
   Pose GetRay(ImageType image_type, const Vector2& image_position) const;
 
   // To be called before the scene starts by a program whose images show what
-  // GetLens() tells. Without that they have no distortion, whatever the
-  // configuration says.
+  // GetLens() tells and are taken as GetExposure() decides. Without that they
+  // have no distortion, whatever the configuration says.
   void OfferLens();
 
   // Which direction every pixel of these images looks in
   CameraLens GetLens(ImageType image_type) const;
+
+  // How the image in color of this moment is taken, see CameraExposure
+  Exposure GetExposure(TimeNano time, const std::vector<float>& brightness);
 
   bool SetPose(const Transform& new_pose, bool wait_for_pose_update);
 

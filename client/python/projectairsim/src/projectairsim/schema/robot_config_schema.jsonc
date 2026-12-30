@@ -937,6 +937,20 @@
           "target-gamma": { "type": "number" },
           "chromatic-aberration-intensity": { "type": "number", "minimum": 0 },
           "vignetting": { "type": "number", "minimum": 0, "maximum": 1, "exclusiveMaximum": true },
+          "exposure-time": { "type": "number", "minimum": 0, "maximum": 1 },
+          "longest-exposure-time": { "type": "number", "minimum": 0, "maximum": 1 },
+          "highest-gain": { "type": "number", "minimum": 1 },
+          "readout-time": { "type": "number", "minimum": 0, "maximum": 1 },
+          "full-well": { "type": "number", "minimum": 0 },
+          "read-noise": { "type": "number", "minimum": 0 },
+          "motion-blur-amount": { "type": "number", "minimum": 0, "maximum": 1 },
+          "auto-exposure-method": { "enum": [ 0, 1, 2, 3 ] }, // 3 is what older docs called 2
+          "auto-exposure-speed": { "type": "number", "minimum": 0 },
+          "auto-exposure-bias": { "type": "number" },
+          "auto-exposure-min-brightness": { "type": "number", "minimum": 0 },
+          "auto-exposure-max-brightness": { "type": "number", "minimum": 0 },
+          "auto-exposure-low-percent": { "type": "number", "minimum": 0, "maximum": 100 },
+          "auto-exposure-high-percent": { "type": "number", "minimum": 0, "maximum": 100 },
           "lumen-gi-enabled": { "type": "boolean" },
           "lumen-reflections-enabled": { "type": "boolean" }
         }

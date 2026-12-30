@@ -4,6 +4,11 @@
 // MIT License. All rights reserved.
 // Tests for Camera Capture Settings
 
+#include <cmath>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "core_sim/config_json.hpp"
 #include "core_sim/error.hpp"
 #include "core_sim/logger.hpp"
@@ -382,5 +387,73 @@ TEST(CameraCaptureSettings, KnowsHowDarkTheCornersAre) {
   for (const double wrong : {-0.1, 1.0, 1.5}) {
     EXPECT_THROW(load({{"image-type", 0}, {"vignetting", wrong}}),
                  projectairsim::Error);
+  }
+}
+
+namespace {
+projectairsim::CaptureSettings LoadSceneSettings(json capture_setting) {
+  capture_setting["image-type"] = 0;
+  auto camera = projectairsim::Robot::MakeDefaultCamera();
+  auto camera_settings = projectairsim::Robot::GetDefaultCameraConfig();
+  camera_settings["capture-settings"] = {capture_setting};
+  projectairsim::Robot::LoadCamera(camera, camera_settings);
+  return camera.GetCameraSettings().capture_settings.at(0);
+}
+}  // namespace
+
+TEST(CameraCaptureSettings, KnowsTheChip) {
+  // Nothing of it is there if nobody asks for it.
+  const auto usual = LoadSceneSettings(json::object());
+  EXPECT_EQ(usual.chip.exposure_time, 0.0f);
+  EXPECT_TRUE(std::isnan(usual.chip.longest_exposure_time));
+  EXPECT_EQ(usual.chip.highest_gain, 16.0f);
+  EXPECT_EQ(usual.chip.readout_time, 0.0f);
+  EXPECT_EQ(usual.chip.full_well, 0.0f);
+  EXPECT_EQ(usual.chip.read_noise, 0.0f);
+  EXPECT_FALSE(usual.has_auto_exposure);
+
+  const auto real = LoadSceneSettings({{"exposure-time", 0.005},
+                                       {"longest-exposure-time", 0.02},
+                                       {"highest-gain", 8},
+                                       {"readout-time", 0.016},
+                                       {"full-well", 11000},
+                                       {"read-noise", 2.3},
+                                       {"auto-exposure-method", 0}});
+  EXPECT_EQ(real.chip.exposure_time, 0.005f);
+  EXPECT_EQ(real.chip.longest_exposure_time, 0.02f);
+  EXPECT_EQ(real.chip.highest_gain, 8.0f);
+  EXPECT_EQ(real.chip.readout_time, 0.016f);
+  EXPECT_EQ(real.chip.full_well, 11000.0f);
+  EXPECT_EQ(real.chip.read_noise, 2.3f);
+  EXPECT_TRUE(real.has_auto_exposure);
+}
+
+TEST(CameraCaptureSettings, TurnsMotionBlurIntoAnExposureTime) {
+  EXPECT_FLOAT_EQ(
+      LoadSceneSettings({{"motion-blur-amount", 0.5}}).chip.exposure_time,
+      1.0f / 60);
+  EXPECT_EQ(
+      LoadSceneSettings({{"motion-blur-amount", 0.5}, {"exposure-time", 0.01}})
+          .chip.exposure_time,
+      0.01f);
+}
+
+TEST(CameraCaptureSettings, RefusesChipsThatCantBeRight) {
+  const std::vector<std::pair<const char*, std::vector<double>>> all_wrong = {
+      {"exposure-time", {-0.001, 5}},  // someone thinks that it is in ms
+      {"longest-exposure-time", {-0.001, 20}},
+      {"readout-time", {-0.001, 16}},
+      {"highest-gain", {0, 0.9}},
+      {"full-well", {-1}},
+      {"read-noise", {-0.1}}};
+  for (const auto& [key, values] : all_wrong) {
+    for (const double wrong : values) {
+      try {
+        LoadSceneSettings({{key, wrong}});
+        ADD_FAILURE() << key << " can't be " << wrong;
+      } catch (const projectairsim::Error& error) {
+        EXPECT_NE(std::string(error.what()).find(key), std::string::npos);
+      }
+    }
   }
 }

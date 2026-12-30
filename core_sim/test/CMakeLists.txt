@@ -42,6 +42,7 @@ add_executable(
     gtest_camera.cpp
     gtest_camera_noise_settings.cpp
     gtest_camera_capture_settings.cpp
+    gtest_camera_exposure.cpp
     gtest_camera_lens.cpp
     gtest_imu.cpp
     gtest_imu_accelerometer.cpp

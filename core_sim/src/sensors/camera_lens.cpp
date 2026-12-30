@@ -14,6 +14,8 @@ namespace projectairsim {
 
 namespace {
 
+using Eigen::AlignedBox2d;
+using Eigen::Array2d;
 using Eigen::Matrix2d;
 using Eigen::Matrix3d;
 using Eigen::Vector2d;
@@ -25,7 +27,7 @@ constexpr double kInfinite = std::numeric_limits<double>::infinity();
 
 // One flat view is enough as long as it needs no more than this times the
 // pixels of the image. The wider the lens, the more of them it wastes.
-constexpr double kMostPixels = 3.0;
+constexpr double kMostPixels = 5.0;
 
 // Pixels of a flat view next to those that are looked up, to read between them.
 // With this number the pixels of a lens without distortion are exactly those of
@@ -39,6 +41,10 @@ constexpr double kFinest = 1.5;
 // Of a flat view. No graphics card draws much more.
 constexpr double kLongestSide = 8192.0;
 
+// How far one flat view that shows everything gets to each side, on a plane
+// that is 1 ahead. That are 85 degrees.
+constexpr double kWidest = 11.43;
+
 double ToRadians(double degrees) { return degrees * kPi / 180.0; }
 
 void Refuse(const std::string& reason) {
@@ -49,6 +55,20 @@ Matrix3d GetAxes(const Vector3d& ahead, const Vector3d& down) {
   Matrix3d axes;
   axes << down.cross(ahead).transpose(), down.transpose(), ahead.transpose();
   return axes;
+}
+
+// A ray meets a plane that is 1 ahead at `place`. Then it turns to anywhere by
+// up to the angle with this sine, which makes a cone of rays. The edges of the
+// result are where planes through the camera touch that cone.
+AlignedBox2d GetReach(const Vector2d& place, double sine) {
+  const double share = sine * sine * (1.0 + place.squaredNorm());
+  if (share >= 1.0) {
+    return {Vector2d::Constant(-kInfinite), Vector2d::Constant(kInfinite)};
+  }
+  const Array2d middle = place.array() / (1.0 - share);
+  const Array2d more =
+      (share * (1.0 + place.array().square() - share)).sqrt() / (1.0 - share);
+  return {(middle - more).matrix(), (middle + more).matrix()};
 }
 
 }  // namespace
@@ -269,48 +289,60 @@ std::vector<FlatView> CameraLens::GetFlatViews(
   const size_t columns = width_ + 2 * border;
   const double focal_length = std::max(matrix_[0], matrix_[4]);
 
-  // A picture with these axes, just large enough for the pixels that it shows
+  // A picture with these axes, just large enough for what it has to show
   const auto frame = [&](const Matrix3d& axes, bool is_side_of_cube) {
-    FlatView view;
-    view.axes = axes;
-    view.low.setConstant(kInfinite);
-    view.high.setConstant(-kInfinite);
+    const AlignedBox2d side(Vector2d::Constant(-1), Vector2d::Constant(1));
+    AlignedBox2d pixels, shown;
     double shortest_step = kInfinite;  // from one pixel to the next
     std::vector<Vector2d> above(columns, {kNaN, kNaN});
     Vector2d before(kNaN, kNaN);
     for (size_t i = 0; i < directions.size(); ++i) {
       if (i % columns == 0) before.setConstant(kNaN);
       const Vector3d direction = axes * directions[i];
-      const double farthest = direction.head<2>().cwiseAbs().maxCoeff();
       Vector2d place(kNaN, kNaN);
-      if (direction.z() > 0.0 &&
-          (!is_side_of_cube || farthest <= direction.z())) {
-        place = direction.head<2>() / direction.z();
-        view.low = view.low.cwiseMin(place);
-        view.high = view.high.cwiseMax(place);
-        for (const auto& next : {before, above[i % columns]}) {
-          const double step = (place - next).norm();
-          if (step < shortest_step) shortest_step = step;  // not if it is NaN
+      if (direction.z() > 0.0) {
+        const Vector2d here = direction.head<2>() / direction.z();
+        const auto reach = GetReach(here, std::sin(margin));
+        // It has no end for directions that are far away from this side
+        if (!is_side_of_cube ||
+            (reach.sizes().allFinite() && reach.intersects(side))) {
+          place = here;
+          pixels.extend(place);
+          shown.extend(reach);
+          for (const auto& next : {before, above[i % columns]}) {
+            const double step = (place - next).norm();
+            if (step < shortest_step) shortest_step = step;  // not if it is NaN
+          }
         }
       }
       before = above[i % columns] = place;
     }
-    if (!(view.low.x() <= view.high.x())) return view;
+
+    FlatView view;
+    view.axes = axes;
+    if (pixels.isEmpty()) return view;
+    // More than the margin beyond its side of the cube belongs to other views
+    const double widest =
+        is_side_of_cube ? std::tan(0.25 * kPi + margin) : kWidest;
+    shown = shown.intersection(
+        {Vector2d::Constant(-widest), Vector2d::Constant(widest)});
 
     double density = std::min(1.0 / shortest_step, kFinest * focal_length);
     if (!(density > 0.0)) density = focal_length;  // there is only one pixel
-    const Vector2d shown = view.high - view.low;
-    const double longest = shown.maxCoeff() + 2 * margin;
-    density =
-        std::min(density, (kLongestSide - 2 * kPixelsAround - 2) / longest);
-    const double around = kPixelsAround + std::ceil(margin * density);
+    density = std::min(density, (kLongestSide - 2 * kPixelsAround - 2) /
+                                    shown.sizes().maxCoeff());
+    // Whole pixels, so that those of the image stay in the middle of its own
     constexpr double kTiny = 1e-6;
-    view.width =
-        static_cast<int>(std::ceil(shown.x() * density + 2 * around - kTiny));
-    view.height =
-        static_cast<int>(std::ceil(shown.y() * density + 2 * around - kTiny));
-    view.low.array() -= around / density;
-    view.high = view.low + Vector2d(view.width, view.height) / density;
+    const Array2d around =
+        ((pixels.min() - shown.min()).array() * density - kTiny).ceil() +
+        kPixelsAround;
+    view.low = pixels.min().array() - around / density;
+    const Array2d size =
+        ((shown.max() - view.low).array() * density + kPixelsAround - kTiny)
+            .ceil();
+    view.width = static_cast<int>(size.x());
+    view.height = static_cast<int>(size.y());
+    view.high = view.low.array() + size / density;
     return view;
   };
 

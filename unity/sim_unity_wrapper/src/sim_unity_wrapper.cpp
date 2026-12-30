@@ -753,6 +753,33 @@ float CameraGetChromaticAberration(int actor_index, int sensor_index,
       .chromatic_aberration_intensity;
 }
 
+bool CameraGetChip(int actor_index, int sensor_index,
+                   UnityInterop::InteropChip* chip) {
+  *chip = {};
+  projectairsim::Camera camera;
+  if (!GetCameraByIndex(actor_index, sensor_index, camera)) return false;
+  const auto& settings = camera.GetCameraSettings().capture_settings.at(
+      static_cast<int>(projectairsim::ImageType::kScene));
+  const projectairsim::CameraExposure exposure(settings);
+  chip->longest_exposure_time = exposure.GetLongestTime();
+  chip->readout_time = settings.chip.readout_time;
+  chip->full_well = settings.chip.full_well;
+  chip->read_noise = settings.chip.read_noise;
+  chip->is_automatic = exposure.IsAutomatic();
+  return true;
+}
+
+UnityInterop::InteropExposure CameraGetExposure(int actor_index,
+                                                int sensor_index, int64_t time,
+                                                const float* brightness,
+                                                int count) {
+  projectairsim::Exposure exposure;
+  projectairsim::Camera camera;
+  if (GetCameraByIndex(actor_index, sensor_index, camera))
+    exposure = camera.GetExposure(time, {brightness, brightness + count});
+  return {exposure.time, exposure.light, exposure.gain};
+}
+
 int CameraGetLens(int actor_index, int sensor_index, int image_type, int width,
                   int height, int border, float margin, float* matrix,
                   float* directions, UnityInterop::InteropFlatView* views) {

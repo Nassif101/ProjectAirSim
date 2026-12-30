@@ -112,6 +112,26 @@ namespace UnityProjectAirSim
         public Int32 side;  // of a cube around the camera, or -1 if there is only one view
     }
 
+    /// <summary>What the chip of a camera is like, see ChipSettings in the simulator.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct InteropChip
+    {
+        public float longestExposureTime;  // s
+        public float readoutTime;  // s
+        public float fullWell;  // electrons, or 0 without noise
+        public float readNoise;  // electrons
+        public Int32 isAutomatic;  // whether the exposure depends on the brightness
+    }
+
+    /// <summary>How a camera takes one picture.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct InteropExposure
+    {
+        public float time;  // s
+        public float light;  // compared with the usual exposure
+        public float gain;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct InteropQuaternion
     {

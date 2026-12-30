@@ -229,13 +229,25 @@ extern "C" EXPORT float CameraGetChromaticAberration(int actor_index,
 // to pixels with only zeros. There are also `border` pixels more on each side.
 //
 // `views` gets up to 6 flat views in which all of these directions can be
-// looked up. `margin` is how much more they show on each side of a plane 1 m
-// ahead of them. Returns their number, or -1 if there are no such images.
+// looked up, also after a turn by up to `margin`, in rad and at most 0.3.
+// Returns their number, or -1 if there are no such images.
 extern "C" EXPORT int CameraGetLens(int actor_index, int sensor_index,
                                     int image_type, int width, int height,
                                     int border, float margin, float* matrix,
                                     float* directions,
                                     UnityInterop::InteropFlatView* views);
+
+// What it does with the light of an image in color. False if there is no such
+// camera.
+extern "C" EXPORT bool CameraGetChip(int actor_index, int sensor_index,
+                                     UnityInterop::InteropChip* chip);
+
+// How it takes the image in color of this moment. `brightness` tells how bright
+// `count` parts of the image are with the usual exposure, where 1 is white, or
+// -1 where no light gets. It isn't needed if the exposure is not automatic.
+extern "C" EXPORT UnityInterop::InteropExposure CameraGetExposure(
+    int actor_index, int sensor_index, int64_t time, const float* brightness,
+    int count);
 
 extern "C" EXPORT bool CameraIsPoseUpdatePending(int actor_index, int sensor_index);
 

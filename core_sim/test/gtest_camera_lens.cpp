@@ -285,6 +285,16 @@ TEST(CameraLens, IsTheSameAsAFlatViewWithoutDistortion) {
             1e-6);
   EXPECT_LT((GetPlace(view, directions.back()) - Vector2d(641.5, 481.5)).norm(),
             1e-6);
+
+  // That stays if it shows some more pixels around them.
+  const auto wide = lens.GetFlatViews(directions, 0, 0.05).at(0);
+  const Vector2d first = GetPlace(wide, directions.front());
+  EXPECT_LT(
+      (first.array() - 0.5 - (first.array() - 0.5).round()).matrix().norm(),
+      1e-6);
+  EXPECT_LT(
+      (GetPlace(wide, directions.back()) - first - Vector2d(639, 479)).norm(),
+      1e-6);
 }
 
 TEST(CameraLens, CanBeLookedUpInFlatViews) {
@@ -347,7 +357,7 @@ TEST(CameraLens, CanBeLookedUpInFlatViews) {
     }
     for (size_t i = 0; i < directions.size(); ++i)
       ASSERT_EQ(is_shown[i], IsLit(directions[i])) << i;
-    EXPECT_LT(pixels, (count == 1 ? 3.0 : 6.0) * directions.size());
+    EXPECT_LT(pixels, (count == 1 ? 5.0 : 6.0) * directions.size());
   }
 }
 
@@ -361,11 +371,61 @@ TEST(CameraLens, CanShowMoreThanTheImage) {
 
   const auto view = lens.GetFlatViews(directions, 3).at(0);
   EXPECT_TRUE(IsInside(view, GetPlace(view, directions.front())));
-  const auto wide = lens.GetFlatViews(directions, 3, 0.1).at(0);
-  EXPECT_LE(wide.low.x(), view.low.x() - 0.1);
-  EXPECT_LE(wide.low.y(), view.low.y() - 0.1);
-  EXPECT_GE(wide.high.x(), view.high.x() + 0.1);
-  EXPECT_GE(wide.high.y(), view.high.y() + 0.1);
+}
+
+// If a camera turns while it takes an image, its pixels get light from around
+// the image as well, and from other sides of the cube
+TEST(CameraLens, ShowsWhatItSeesAfterATurn) {
+  const std::vector<std::pair<CameraLens, size_t>> lenses = {
+      {CameraLens(640, 480, 90.0), 1},
+      {MakeLens(MakeEuroc()), 1},
+      {MakeLens(MakeFisheye()), 5}};
+  for (const auto& [lens, count] : lenses) {
+    const auto directions = lens.GetDirections();
+    for (const double margin : {0.02, 0.15}) {
+      const auto views = lens.GetFlatViews(directions, 0, margin);
+      ASSERT_EQ(views.size(), count);
+      std::vector<Vector2d> least_space(count, {1e9, 1e9});  // at the edges
+      for (size_t i = 0; i < directions.size(); i += 11) {
+        if (!IsLit(directions[i])) continue;
+        const Vector3d across = directions[i].unitOrthogonal();
+        for (int step = 0; step < 16; ++step) {
+          const Vector3d axis =
+              Eigen::AngleAxisd(step * EIGEN_PI / 8, directions[i]) * across;
+          const Vector3d turned =
+              Eigen::AngleAxisd(0.9999 * margin, axis) * directions[i];
+          const auto view =
+              std::find_if(views.begin(), views.end(), [&](const auto& view) {
+                return view.side < 0 || view.side == GetSide(turned);
+              });
+          ASSERT_NE(view, views.end());
+          const Vector2d place = GetPlace(*view, turned);
+          ASSERT_TRUE(IsInside(*view, place)) << margin << " " << i;
+          auto& space = least_space[view - views.begin()];
+          space = space.cwiseMin(place).cwiseMin(
+              Vector2d(view->width, view->height) - place);
+        }
+      }
+      // But not much more than that, because it costs time.
+      if (count == 1) {
+        EXPECT_LT(least_space[0].maxCoeff(), 8.0) << margin;
+      }
+    }
+  }
+}
+
+// What gets nearer can also move from one side of the cube to another
+TEST(CameraLens, LetsFlatViewsOverlap) {
+  const auto lens = MakeLens(MakeFisheye());
+  const auto directions = lens.GetDirections();
+  const auto views = lens.GetFlatViews(directions, 0, 0.1);
+  for (const auto& view : views) {
+    double farthest = 0.0;
+    for (const auto& corner : {view.low, view.high})
+      farthest = std::max(farthest, corner.cwiseAbs().maxCoeff());
+    EXPECT_GT(farthest, std::tan(EIGEN_PI / 4 + 0.1));
+    EXPECT_LT(farthest, std::tan(EIGEN_PI / 4 + 0.1) + 0.05);
+  }
 }
 
 TEST(CameraLens, NeedsNoFlatViewWithoutLight) {

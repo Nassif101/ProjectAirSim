@@ -88,15 +88,17 @@ A single camera can output multiple capture types. The following parameters desc
 | streaming-enabled               | True/False                        | Enable streaming a real-time video feed of this camera capture. See the [Camera Streaming](camera_streaming.md) page for more details. |
 | pixels-as-float                 | True/False                        | Use float for pixel data. Changes nothing in Unity.          |
 | compress                        | True/False                        | Apply PNG lossless compression to the captured image data sent to the client with `capture-enabled` set to True. *Note: Compressing/decompressing adds processing time that may slow down the image transfer rate.* |
-| auto-exposure-method            | 0: histogram, 1: basic, 3: manual | **Auto Exposure Histogram** constructs a 64 bin histogram enabling finer control over auto exposure with advanced settings.  **Auto Exposure Basic** is a faster method that computes single values by down sampling. **Manual** enables the use of **Camera** settings within the Post Process Volume to control exposure rather than the Exposure settings. |
-| auto-exposure-speed             |                                   | The speed at which the adaptation occurs from a dark environment to a bright environment. |
+| auto-exposure-method            | 0: histogram, 1: basic, 2: manual | **Auto Exposure Histogram** constructs a 64 bin histogram enabling finer control over auto exposure with advanced settings.  **Auto Exposure Basic** is a faster method that computes single values by down sampling. **Manual** enables the use of **Camera** settings within the Post Process Volume to control exposure rather than the Exposure settings. In Unity, see [A real chip](#a-real-chip) for this setting and those that follow. |
+| auto-exposure-speed             | >= 0                              | The speed at which the adaptation occurs from a dark environment to a bright environment, in f-stops per second. |
+| auto-exposure-bias              |                                   | How many f-stops brighter than usual the image gets, or darker if it is negative. Each f-stop doubles the light. |
 | auto-exposure-max-brightness    | x > 1.0 && x >= min-brightness    | The maximum brightness for auto exposure that limits the upper brightness the eye can adapt within. **NOTE**: If Min Brightness = Max Brightness, auto exposure is disabled |
 | auto-exposure-min-brightness    | 0.0 < x < max-brightness          | The minimum brightness for auto exposure that limits the lower brightness the eye can adapt within. **NOTE:** If Min Brightness = Max Brightness, auto exposure is disabled |
 | auto-exposure-low-percent       | [0, 100]                          | The eye adaptation will adapt to a value extracted from the luminance histogram of the scene color. The value defines the lower percentage of the histogram that is used to find the average scene luminance. **NOTE:** Values in the range 70-80 give the best results. |
-| auto-exposoure-high-percent     | [0, 100]                          | The eye adaptation will adapt to a value extracted from the luminance histogram of the scene color. The value defines the upper percentage of the histogram that is used to find the average scene luminance. ***NOTE:*** Values in the range 70-80 give the best results. |
+| auto-exposure-high-percent      | [0, 100]                          | The eye adaptation will adapt to a value extracted from the luminance histogram of the scene color. The value defines the upper percentage of the histogram that is used to find the average scene luminance. ***NOTE:*** Values in the range 70-80 give the best results. |
 | auto-exposure-histogram-log-min |                                   | Defines the lower bounds for the brightness range of the generated histogram when using the  HDR (Eye Adaptation) visualization mode;log-min value for histogram of scene colors; E.g.:0.8 ==> 80% of the screen pixels are darker than the luminance value A |
 | auto-exposure-histogram-log-max |                                   | log-max value for histogram of scene colors; E.g.:0.95 ==>  95% of the screen pixels are darker than the luminance value B. Current luminance value (C) = avg(A, B) |
-| motion-blur-amount              | [0, 1]                            | Blurs objects based on it's motion determined using velocity maps. A value of 0.25 - 0.5 looks reasonable. Avoid 1.0 |
+| motion-blur-amount              | [0, 1]                            | Blurs objects based on it's motion determined using velocity maps. A value of 0.25 - 0.5 looks reasonable. Avoid 1.0. In Unity, it is another way to give the `exposure-time`: as a share of 1/30 s. |
+| exposure-time, longest-exposure-time, highest-gain, readout-time, full-well, read-noise | | (Optional) What the chip of the camera is like. See [A real chip](#a-real-chip). Only for the image type Scene, and only in Unity. |
 | lumen-gi-enabled                | true/false (default: match project setting) | Controls Lumen dynamic global illumination for this capture. **When omitted**, RGB Scene captures mirror the project's default global illumination method (the `r.DynamicGlobalIlluminationMethod` project setting) — i.e. Lumen projects get Lumen captures by default — while non-Scene image types (depth, segmentation, ...) run with no dynamic GI, since their output is a replacement material and GI underneath only costs GPU/VRAM. Set `false` to force a capture back to no dynamic GI, or `true` to force Lumen regardless of the project default. **Note:** capture views never blend Post Process Volumes, so if your level selects or disables a GI method through a PPV (bounded or unbound) rather than the project setting, the default will not mirror that — set this explicitly. Requires UE 5.5+ (compiled out on older engines, which hard-disable Lumen for captures; legacy behavior is kept there); each Lumen-enabled capture maintains its own Lumen scene (GPU time + VRAM cost). |
 | lumen-reflections-enabled       | true/false (default: match project setting) | Same tri-state semantics and PPV caveat as `lumen-gi-enabled`, but for the reflection method (`r.ReflectionMethod`). |
 | chromatic-aberration-intensity  | >= 0                              | How far the colors come apart towards the edges of the image. With 1, the red picture is 1 % larger than the blue one. Only for the image type Scene. |
@@ -167,6 +169,54 @@ lens_calibration = {
 
 This works in Unity. Without it, the simulator logs a warning and the images have no distortion.
 
+## A real chip
+
+By default, a camera takes an image in no time, all pixels at once and without any noise. A real chip collects light for a while, often row by row, and counts it with small errors. So the images of a flying drone are blurred, bent and grainy, and software that finds its way by them has to cope with that. The settings for this belong to the image type Scene:
+
+```json
+{
+  "image-type": 0,
+  "width": 1280,
+  "height": 720,
+  ...
+  "exposure-time": 0.005,
+  "readout-time": 0.016,
+  "auto-exposure-method": 0,
+  "longest-exposure-time": 0.02,
+  "highest-gain": 16,
+  "full-well": 11000,
+  "read-noise": 2.3
+}
+```
+
+| Parameter | Description |
+| --------- | ----------- |
+| exposure-time | The seconds in which the chip collects light. What moves through the image meanwhile is blurred. This is the usual exposure: it takes this long until the scene looks as it does without this setting. 0 by default. |
+| readout-time | The seconds from the first row of the image to the last one, for cameras with a rolling shutter. The upper rows get their light first, so upright things lean when the camera moves sideways, and everything wobbles when it shakes. 0 by default, which means a global shutter: all rows at once. |
+| full-well | How many electrons a white pixel holds. Light comes in single portions, at random, so their number is off by about its square root: the less light, the more noise. It is in the data sheet of a camera as "saturation capacity". 0 by default, which means no noise at all. |
+| read-noise | By how many electrons the number that is read from a pixel is off. This is the noise that is left in the dark. 0 by default. |
+| auto-exposure-method | Without this setting, the exposure is always the usual one. With 0 or 1, the camera measures how bright the scene is and adapts to it, as if it were pointed at a grey card. With 0, only the parts of the image between `auto-exposure-low-percent` and `auto-exposure-high-percent` count, sorted by their brightness, 10 and 90 by default. With 1, all of it counts. With 2, the exposure is always the same, and `auto-exposure-bias` makes it brighter or darker. |
+| longest-exposure-time | In the dark, the camera first collects light for longer, up to this time. 1/30 s by default. |
+| highest-gain | If that isn't enough, it amplifies what it has by up to this factor, together with the noise. 16 by default. |
+| auto-exposure-speed | How fast it adapts, in f-stops per second. 3 by default. The first image already has the right exposure. |
+| auto-exposure-min-brightness, auto-exposure-max-brightness | It doesn't adapt to scenes that are darker or brighter than this on average. 1 is a white image. There are no limits by default. |
+
+The example is put together from two cameras. A DJI Mavic 3 reads its rows in [16 ms](https://www.pix-pro.com/blog/dji-mavic-3-rolling-shutter), and the last two numbers were [measured](https://softwareservices.flir.com/BFS-U3-50S5/latest/EMVA/EMVA.html) with an industrial camera that has the chip Sony IMX264. More readout times:
+
+| Camera | readout-time |
+| ------ | ------------ |
+| DJI Phantom 3 and 4, 3DR Solo, GoPro Hero 4 Black | [0.030 to 0.033](https://pix4d.com/rolling-shutter-correction) |
+| DJI Phantom 4 Pro with its electronic shutter | [0.041](https://www.pix-pro.com/blog/dji-mavic-3-rolling-shutter) |
+| DJI Mavic 2 Pro | [0.051](https://www.pix-pro.com/blog/dji-mavic-3-rolling-shutter) |
+
+- The time stamp and the pose of an image belong to the moment in the middle: when the middle row has got half of its light. All other image types show exactly this moment. So with a rolling shutter, colors and distances only fit in the middle row.
+- Only the movement of the camera counts, with everything that a gimbal does. People, vehicles and other drones are as sharp as if they stood still. The camera's own drone stays sharp too, because it moves along.
+- What is hidden behind something at this moment isn't known. At the edges of things that are very near, the image shows what is beside them instead.
+- Every pixel gets all three colors. Real chips have a filter for one color on each pixel and guess the other two.
+- Each image has other noise, but if you run the same flight again, it has the same noise again.
+
+This works in Unity. Without it, the simulator logs a warning and the images are perfect. In Unreal, `auto-exposure-*` and `motion-blur-amount` go to the effects of the engine, and the `noise-settings` of a camera are only used there.
+
 ## Sample config
 
 ```json
@@ -193,8 +243,8 @@ This works in Unity. Without it, the simulator logs a warning and the images hav
           "auto-exposure-bias": 0.0,
           "auto-exposure-max-brightness": 1.00,
           "auto-exposure-min-brightness": 0.7,
-          "auto-exposure-low-percent": 0.7,
-          "auto-exposure-high-percent": 0.9,
+          "auto-exposure-low-percent": 10,
+          "auto-exposure-high-percent": 90,
           "auto-exposure-histogram-log-min": -8,
           "auto-exposure-histogram-log-max": 4,
           "motion-blur-amount": 0.3

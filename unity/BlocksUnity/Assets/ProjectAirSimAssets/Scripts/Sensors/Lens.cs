@@ -29,7 +29,8 @@ namespace UnityProjectAirSim.Sensors
         public float FocalLength { get; }  // to the right, in pixels
         public float VerticalFov { get; }  // degrees, of a perfect camera with this focal length
 
-        public Lens(int robotIndex, int sensorIndex, CameraCaptureConfig settings,
+        /// <param name="margin">How much more its views show on each side, in rad</param>
+        public Lens(int robotIndex, int sensorIndex, CameraCaptureConfig settings, float margin,
                     MaterialPropertyBlock values)
         {
             int width = settings.Width, height = settings.Height;
@@ -49,7 +50,7 @@ namespace UnityProjectAirSim.Sensors
             var views = new InteropFlatView[6];
             int count = PInvokeWrapper.CameraGetLens(
                 robotIndex, sensorIndex, (int)settings.ImageType, width, height, border,
-                margin: 0, matrix, directions, views);
+                margin, matrix, directions, views);
             if (count < 0) throw new InvalidOperationException("There are no such images.");
             Array.Resize(ref views, count);
             Views = views;
@@ -73,7 +74,7 @@ namespace UnityProjectAirSim.Sensors
         }
 
         /// <summary>Points a camera at what one of the flat views shows</summary>
-        public void Use(int number, Camera camera, MaterialPropertyBlock values)
+        public void Point(Camera camera, int number)
         {
             var view = Views[number];
             camera.transform.localRotation = Quaternion.LookRotation(view.ahead, view.up);
@@ -81,7 +82,12 @@ namespace UnityProjectAirSim.Sensors
             camera.projectionMatrix = Matrix4x4.Frustum(
                 view.leftEdge * near, view.rightEdge * near, view.lowerEdge * near,
                 view.upperEdge * near, near, camera.farClipPlane);
+        }
 
+        /// <summary>Tells the shader which of the flat views it gets</summary>
+        public void Use(int number, MaterialPropertyBlock values)
+        {
+            var view = Views[number];
             var toPixels = new Vector2(view.width / (view.rightEdge - view.leftEdge),
                                        view.height / (view.upperEdge - view.lowerEdge));
             values.SetVector("_Right", view.right);

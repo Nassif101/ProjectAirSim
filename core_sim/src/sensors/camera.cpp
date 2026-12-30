@@ -46,6 +46,8 @@ class Camera::Loader {
   void InitializeCaptureSettings();
   void LoadCaptureSettings(const json& json);
   void LoadCaptureSetting(const json& json);
+  void LoadChipSettings(const json& json, CaptureSettings* setting);
+
   void LoadLensCalibration(const json& json);
   void InitializeNoiseSettings();
   void LoadNoiseSettings(const json& json);
@@ -120,6 +122,8 @@ class Camera::Impl : public SensorImpl {
   void OfferLens();
 
   CameraLens GetLens(int image_type) const;
+
+  Exposure GetExposure(TimeNano time, const std::vector<float>& brightness);
 
   bool HasRealLens() const;
 
@@ -285,6 +289,7 @@ class Camera::Impl : public SensorImpl {
   std::atomic<bool> settings_update_pending =
       false;  // If true, one or more camera settings have been changed
   bool offers_lens_ = false;  // Whether the program can draw a real lens
+  CameraExposure exposure_{CaptureSettings()};  // Of the images in color
 
  private:
   // Capture queue max size is used to throttle the number of image processing
@@ -384,6 +389,11 @@ const int Camera::GetFrustumCaptureType() const {
 
 void Camera::OfferLens() {
   static_cast<Camera::Impl*>(pimpl.get())->OfferLens();
+}
+
+Exposure Camera::GetExposure(TimeNano time,
+                             const std::vector<float>& brightness) {
+  return static_cast<Camera::Impl*>(pimpl.get())->GetExposure(time, brightness);
 }
 
 CameraLens Camera::GetLens(ImageType image_type) const {
@@ -953,6 +963,12 @@ CameraLens Camera::Impl::GetLens(int image_type) const {
   return CameraLens(setting.width, setting.height, setting.fov_degrees);
 }
 
+Exposure Camera::Impl::GetExposure(TimeNano time,
+                                   const std::vector<float>& brightness) {
+  std::lock_guard<std::mutex> lock(update_lock_);
+  return exposure_.GetNext(time, brightness);
+}
+
 Pose Camera::Impl::GetRay(ImageType image_type, const Vector2& image_position) {
   Pose ray;
   ray.position.setConstant(std::numeric_limits<float>::quiet_NaN());
@@ -1003,6 +1019,20 @@ void Camera::Impl::OnBeginUpdate() {
     logger_.LogWarning(name_,
                        "[%s] This program can't draw what a camera with a lens "
                        "calibration sees. The images have no distortion.",
+                       id_.c_str());
+  }
+  const auto& scene_setting =
+      camera_settings.capture_settings.at(static_cast<int>(ImageType::kScene));
+  const auto& chip = scene_setting.chip;
+  const bool has_exposure_time =
+      chip.exposure_time > 0.0f && std::isnan(scene_setting.motion_blur_amount);
+  if ((has_exposure_time || chip.readout_time > 0.0f ||
+       chip.full_well > 0.0f) &&
+      !offers_lens_) {
+    logger_.LogWarning(name_,
+                       "[%s] This program can't draw what the chip of a camera "
+                       "does. 'exposure-time', 'readout-time' and 'full-well' "
+                       "have no effect.",
                        id_.c_str());
   }
 
@@ -1385,6 +1415,8 @@ void Camera::Loader::LoadCaptureSettings(const json& json) {
     impl.camera_settings.capture_settings.clear();
     throw;
   }
+  impl.exposure_ = CameraExposure(impl.camera_settings.capture_settings.at(
+      static_cast<int>(ImageType::kScene)));
 
   impl.logger_.LogVerbose(impl.name_, "[%s] 'capture_settings' loaded.",
                           impl.id_.c_str());
@@ -1420,6 +1452,8 @@ void Camera::Loader::LoadCaptureSetting(const json& json) {
   setting.compress =
       JsonUtils::GetBoolean(json, Constant::Config::compress, setting.compress);
 
+  setting.has_auto_exposure =
+      JsonUtils::HasKey(json, Constant::Config::auto_exposure_method);
   setting.auto_exposure_method =
       JsonUtils::GetInteger(json, Constant::Config::auto_exposure_method,
                             setting.auto_exposure_method);
@@ -1483,9 +1517,40 @@ void Camera::Loader::LoadCaptureSetting(const json& json) {
                                             setting.vignetting);
   if (!(setting.vignetting >= 0.0f && setting.vignetting < 1.0f))
     throw Error("'vignetting' has to be at least 0 and less than 1.");
+  LoadChipSettings(json, &setting);
   // TODO: add other settings
 
   impl.camera_settings.capture_settings.at(id) = setting;
+}
+
+void Camera::Loader::LoadChipSettings(const json& json,
+                                      CaptureSettings* setting) {
+  constexpr int kNoEnd = std::numeric_limits<int>::max();
+  const auto load = [&json](const char* key, float* value, int lowest,
+                            int highest) {
+    *value = JsonUtils::GetNumber<float>(json, key, *value);
+    if (*value < lowest || *value > highest) {
+      auto reason = "'" + std::string(key) + "' has to be at least " +
+                    std::to_string(lowest);
+      if (highest != kNoEnd)
+        reason += " and at most " + std::to_string(highest);
+      throw Error(reason + ".");
+    }
+  };
+
+  auto& chip = setting->chip;
+  // This is another way to say it: which part of the time from one image to the
+  // next one, if there are 30 in a second
+  if (!std::isnan(setting->motion_blur_amount))
+    chip.exposure_time = setting->motion_blur_amount / 30.0f;
+  // Nobody means minutes, but someone could think of milliseconds
+  load(Constant::Config::exposure_time, &chip.exposure_time, 0, 1);
+  load(Constant::Config::longest_exposure_time, &chip.longest_exposure_time, 0,
+       1);
+  load(Constant::Config::readout_time, &chip.readout_time, 0, 1);
+  load(Constant::Config::highest_gain, &chip.highest_gain, 1, kNoEnd);
+  load(Constant::Config::full_well, &chip.full_well, 0, kNoEnd);
+  load(Constant::Config::read_noise, &chip.read_noise, 0, kNoEnd);
 }
 
 void Camera::Loader::LoadLensCalibration(const json& json) {

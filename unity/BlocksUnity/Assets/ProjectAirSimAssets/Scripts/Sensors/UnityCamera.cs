@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Unity.Collections;
 using UnityProjectAirSim;
 using UnityProjectAirSim.Config;
+using UnityProjectAirSim.Robot;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -165,16 +166,20 @@ namespace UnityProjectAirSim.Sensors
             camObj.hideFlags = HideFlags.HideAndDontSave;
             camObj.transform.SetParent(transform, false);
 
-            // Only images in colour can have fringes and dark corners
+            // Only images in colour can have fringes and dark corners, or movement in them
             var scene = captureSettings.FirstOrDefault(cs => cs.ImageType == ImageType.Scene);
+            var chip = scene == null ? null : new Chip(_simRobotIndex, _simSensorIndex);
             bool isPerfect = !_hasLensCalibration &&
-                             !(scene?.ChromaticAberration > 0 || scene?.Vignetting > 0);
+                             !(scene?.ChromaticAberration > 0 || scene?.Vignetting > 0) &&
+                             !(chip?.HasShutter ?? false);
             Lens MakeLens(MaterialPropertyBlock values) => isPerfect
                 ? null
-                : new Lens(_simRobotIndex, _simSensorIndex, scene ?? captureSettings[0], values);
+                : new Lens(_simRobotIndex, _simSensorIndex, scene ?? captureSettings[0],
+                           chip?.Margin ?? 0, values);
 
             var pictures = camObj.GetComponent<SensorPictures>();
-            pictures.Open(captureSettings, VerticalFov(captureSettings[0]), _hidden, MakeLens);
+            pictures.Open(
+                captureSettings, VerticalFov(captureSettings[0]), _hidden, MakeLens, chip);
             return pictures;
         }
 
@@ -234,8 +239,12 @@ namespace UnityProjectAirSim.Sensors
         public void Capture(Int64 simTime, Int64 requests, Action published)
         {
             // The robot was just moved, so point the camera again
-            transform.parent.GetComponent<UnityCameraGimbal>().Level();
+            var gimbal = transform.parent.GetComponent<UnityCameraGimbal>();
+            gimbal.Level();
             ApplyChanges();
+            var movement = _pictures.Any(pictures => pictures.HasShutter)
+                ? GetComponentInParent<UnityRobot>().GetMovementOf(transform, gimbal.Level)
+                : default;
             _imagePackingThreads.RemoveAll(thread => !thread.IsAlive);
 
             PInvokeWrapper.AddCameraRequestToCaptureQueue(
@@ -258,7 +267,7 @@ namespace UnityProjectAirSim.Sensors
             {
                 foreach (var pictures in _pictures)
                 {
-                    pictures.Draw();
+                    pictures.Draw(simTime, movement);
                     foreach (var captureSettings in pictures.Settings)
                     {
                         var capture = new CaptureResults(captureSettings);

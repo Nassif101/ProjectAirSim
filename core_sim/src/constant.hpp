@@ -216,6 +216,13 @@ class Constant {
     static constexpr const char* chromatic_aberration_intensity =
         "chromatic-aberration-intensity";
     static constexpr const char* vignetting = "vignetting";
+    static constexpr const char* exposure_time = "exposure-time";
+    static constexpr const char* longest_exposure_time =
+        "longest-exposure-time";
+    static constexpr const char* highest_gain = "highest-gain";
+    static constexpr const char* readout_time = "readout-time";
+    static constexpr const char* full_well = "full-well";
+    static constexpr const char* read_noise = "read-noise";
     static constexpr const char* depth_of_field_focal_region =
         "depth-of-field-focal-region";
     static constexpr const char* depth_of_field_transition_region =

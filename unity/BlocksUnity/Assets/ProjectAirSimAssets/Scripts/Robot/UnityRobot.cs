@@ -33,8 +33,10 @@ namespace UnityProjectAirSim.Robot
         private class State
         {
             public InteropPose Pose;
+            public InteropTwist Twist;
             public Dictionary<string, InteropActuatedTransform> ActuatedTransforms;
         }
+        private InteropTwist _twist;  // at the moment to which it was put
         InteropCollisionInfo CollisionInfo;
         Mutex UpdateMutex = new Mutex();
 
@@ -82,6 +84,7 @@ namespace UnityProjectAirSim.Robot
             var state = new State
             {
                 Pose = RobotKinematics.pose,
+                Twist = RobotKinematics.twist,
                 ActuatedTransforms =
                     new Dictionary<string, InteropActuatedTransform>(RobotActuatedTransforms)
             };
@@ -92,6 +95,7 @@ namespace UnityProjectAirSim.Robot
         // Moves the robot and its links to where they are in the state
         private void Place(State state)
         {
+            _twist = state.Twist;
             transform.position = UnityTransform.NEDToUnityEUN(state.Pose.position);
             transform.rotation = UnityTransform.NEDToUnityEUN(state.Pose.orientation);
 
@@ -108,6 +112,71 @@ namespace UnityProjectAirSim.Robot
                 }
             }
             IndoorLight.LightUp(this);
+        }
+
+        /// <summary>How a camera on this robot moves at the moment to which it was put</summary>
+        /// <param name="level">Points the camera again after the robot was moved</param>
+        public Movement GetMovementOf(Transform camera, Action level)
+        {
+            // See how it gets here from where it was a little earlier. So what a gimbal doesn't
+            // let through is missing. All this happens around 0, because numbers get less exact
+            // far away from it.
+            const float seconds = 0.001f;
+            var (position, rotation) = (transform.position, transform.rotation);
+            Pose PutTo(Vector3 place, Quaternion direction)
+            {
+                transform.SetPositionAndRotation(place, direction);
+                level();
+                return new Pose(camera.position, camera.rotation);
+            }
+
+            var speed = UnityTransform.NEDToUnityEUN(_twist.linear);
+            var rates = _twist.angular;  // around the axes of the robot
+            var turnRate = new Vector3(-rates.y, rates.z, -rates.x);
+            var turn = Quaternion.AngleAxis(
+                turnRate.magnitude * seconds * Mathf.Rad2Deg, turnRate.normalized);
+            var before = PutTo(-seconds * speed, rotation * Quaternion.Inverse(turn));
+            var now = PutTo(Vector3.zero, rotation);
+            transform.SetPositionAndRotation(position, rotation);
+            level();
+
+            var turned = Quaternion.Inverse(before.rotation) * now.rotation;
+            return new Movement
+            {
+                Speed = Quaternion.Inverse(now.rotation) * (now.position - before.position) /
+                        seconds,
+                // Twice the sine of half of such a small angle is the angle
+                TurnRate = 2 / seconds * Mathf.Sign(turned.w) *
+                           new Vector3(turned.x, turned.y, turned.z),
+                ToRobot = GetWayToBody() * transform.worldToLocalMatrix *
+                          camera.localToWorldMatrix
+            };
+        }
+
+        // From the robot to a box around everything that is drawn of it, from -1 to 1
+        private Matrix4x4 GetWayToBody()
+        {
+            Bounds? body = null;
+            foreach (var part in GetComponentsInChildren<MeshRenderer>())
+            {
+                var toRobot = transform.worldToLocalMatrix * part.localToWorldMatrix;
+                var bounds = part.localBounds;
+                for (int corner = 0; corner < 8; ++corner)
+                {
+                    var share = new Vector3(corner % 2, corner / 2 % 2, corner / 4);
+                    var point = toRobot.MultiplyPoint3x4(
+                        bounds.min + Vector3.Scale(bounds.size, share));
+                    var grown = body ?? new Bounds(point, Vector3.zero);
+                    grown.Encapsulate(point);
+                    body = grown;
+                }
+            }
+            if (body is not Bounds box)  // then everything is outside
+                return new Matrix4x4(default, default, default, new Vector4(2, 2, 2, 1));
+            box.Expand(0.04f);
+            return Matrix4x4.Scale(new Vector3(
+                       1 / box.extents.x, 1 / box.extents.y, 1 / box.extents.z)) *
+                   Matrix4x4.Translate(-box.center);
         }
 
         public void Initialize(RobotConfig robotConfig, string robotName,

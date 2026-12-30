@@ -429,6 +429,60 @@ TEST(Camera, TakesItsTopicsAlongWhenItStops) {
   EXPECT_EQ(count_topics(), 0);
 }
 
+TEST(Camera, DecidesHowItsImagesAreTaken) {
+  // Arrange
+  constexpr TimeNano kSecond = 1000000000;
+  auto camera = projectairsim::Robot::MakeCamera("Eye", true, "ParentLink");
+  auto camera_json = projectairsim::Robot::GetBasicCameraConfig();
+  camera_json["capture-settings"] = R"([
+      { "image-type": 1, "exposure-time": 0.5 },
+      { "image-type": 0, "exposure-time": 0.01, "auto-exposure-method": 1,
+        "auto-exposure-speed": 1 } ])"_json;
+
+  // Act and assert: before it knows its settings, all images are the same.
+  EXPECT_EQ(camera.GetExposure(0, {0.045f}).time, 0.0f);
+  EXPECT_EQ(camera.GetExposure(0, {0.045f}).gain, 1.0f);
+  // Then it adapts to the light, from one image to the next.
+  projectairsim::Robot::LoadCamera(camera, camera_json);
+  EXPECT_NEAR(camera.GetExposure(0, {0.18f}).time, 0.01f, 1e-6f);
+  EXPECT_NEAR(camera.GetExposure(kSecond, {1.8f}).time, 0.005f, 1e-6f);
+  EXPECT_NEAR(camera.GetExposure(2 * kSecond, {1.8f}).time, 0.0025f, 1e-6f);
+}
+
+TEST(Camera, WarnsIfItsImagesDontShowWhatTheChipDoes) {
+  const auto count_warnings = [](const json& settings, bool is_drawn) {
+    int warnings = 0;
+    projectairsim::Logger logger([&](const std::string&,
+                                     projectairsim::LogLevel level,
+                                     const std::string& text) {
+      if (level == projectairsim::LogLevel::kWarning &&
+          text.find("the chip of a camera") != std::string::npos)
+        ++warnings;
+    });
+    logger.SetLogLevel(projectairsim::LogLevel::kWarning);
+    projectairsim::TopicManager topic_manager(logger);
+    CameraServer server(logger);
+    auto camera = projectairsim::Robot::MakeCamera(
+        "Eye", true, "ParentLink", topic_manager, server.GetServices(), logger);
+    auto camera_json = projectairsim::Robot::GetBasicCameraConfig();
+    camera_json["capture-settings"] = {settings};
+    camera_json["capture-settings"][0]["image-type"] = 0;
+    projectairsim::Robot::LoadCamera(camera, camera_json);
+    if (is_drawn) camera.OfferLens();
+    projectairsim::Robot::BeginUpdate(camera);
+    projectairsim::Robot::EndUpdate(camera);
+    return warnings;
+  };
+
+  for (const auto* key : {"exposure-time", "readout-time", "full-well"}) {
+    EXPECT_EQ(count_warnings({{key, 0.01}}, false), 1) << key;
+    EXPECT_EQ(count_warnings({{key, 0.01}}, true), 0) << key;
+  }
+  EXPECT_EQ(count_warnings(json::object(), false), 0);
+  // The Unreal version blurs in its own way.
+  EXPECT_EQ(count_warnings({{"motion-blur-amount", 0.5}}, false), 0);
+}
+
 TEST(Camera, DescribesTheLensOfARealCamera) {
   int warnings = 0;
   projectairsim::Logger logger([&](const std::string&,

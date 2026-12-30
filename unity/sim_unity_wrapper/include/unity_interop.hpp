@@ -70,6 +70,22 @@ struct InteropFlatView {
   int side;
 };
 
+// What the chip of a camera is like, see projectairsim::ChipSettings
+struct InteropChip {
+  float longest_exposure_time;  // s
+  float readout_time;           // s
+  float full_well;              // electrons, or 0 without noise
+  float read_noise;             // electrons
+  int is_automatic;  // whether the exposure depends on the brightness
+};
+
+// See projectairsim::Exposure
+struct InteropExposure {
+  float time;  // s
+  float light;
+  float gain;
+};
+
 struct InteropQuaternion {
   float x;
   float y;

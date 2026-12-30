@@ -24,7 +24,12 @@ namespace UnityProjectAirSim.Sensors
         private const int ColourRenderer = 0;
         private const int DataRenderer = 1;  // draws no light, no shadows and no sky
 
-        private const int LensPass = (int)ImageType.Count;  // of the shader
+        // Passes of the shader. The first ones have the numbers of the image types.
+        private const int LensPass = (int)ImageType.Count;
+        public const int DistancePass = LensPass + 1;
+        private const int BrightnessPass = LensPass + 2;
+
+        private const int Columns = 64, Rows = 48;  // in which the brightness is measured
 
         public const float NearClipPlane = 0.01f;  // TODO Confirm if this matches Unreal default
         public const float FarClipPlane = 10000.0f;  // TODO Confirm if this matches Unreal default
@@ -41,8 +46,11 @@ namespace UnityProjectAirSim.Sensors
         private readonly RTHandle[] _pictures = new RTHandle[(int)ImageType.Count];
         private Camera _camera;
         private Lens _lens;  // null if it is perfect
-        private RenderTexture[] _views;  // what its flat views show
+        private Chip _chip;  // null without a picture in colour
+        private RenderTexture[] _views;  // drawn by URP: the picture, or flat views for the lens
+        private RTHandle[] _distances;  // in the views, if the camera moves while it takes one
         private RenderTexture _light;  // what falls onto the chip, as linear light
+        private RenderTexture _brightness;  // of large parts of it
         private HiddenObjects _hidden;
 
         public CameraCaptureConfig[] Settings { get; private set; }
@@ -50,9 +58,11 @@ namespace UnityProjectAirSim.Sensors
         public bool HasData { get; private set; }
         public Material Material { get; private set; }
         public float VerticalFov { get; private set; }  // degrees
+        public RTHandle Distance { get; private set; }  // of the view that is drawn now, or null
 
         public bool Has(ImageType type) => _pictures[(int)type] != null;
         public RTHandle Picture(ImageType type) => _pictures[(int)type];
+        public bool HasShutter => _distances != null;
 
         // Always 4 bytes for a pixel
         public static GraphicsFormat FormatOf(ImageType type) => type switch
@@ -81,14 +91,16 @@ namespace UnityProjectAirSim.Sensors
             };
 
         /// <param name="fov">Vertical, in degrees. It does not count for a real lens.</param>
-        /// <param name="makeLens">Without it the camera has a perfect lens</param>
+        /// <param name="makeLens">Its result is null for a perfect lens</param>
+        /// <param name="chip">For pictures in colour</param>
         public void Open(CameraCaptureConfig[] settings, float fov, HiddenObjects hidden,
-                         Func<MaterialPropertyBlock, Lens> makeLens = null)
+                         Func<MaterialPropertyBlock, Lens> makeLens, Chip chip)
         {
             Settings = settings;
             _hidden = hidden;
+            _chip = chip;
             Values = new MaterialPropertyBlock();
-            _lens = makeLens?.Invoke(Values);
+            _lens = makeLens(Values);
             if (_lens == null)
             {
                 Material = _perfectMaterial ? _perfectMaterial : _perfectMaterial = MakeMaterial();
@@ -110,7 +122,8 @@ namespace UnityProjectAirSim.Sensors
             bool hasColour = Has(ImageType.Scene);
             if (_lens == null)
             {
-                _light = MakeTarget(width, height, hasColour);
+                _views = new[] { MakeTarget(width, height, hasColour) };
+                _light = _views[0];
             }
             else
             {
@@ -118,6 +131,21 @@ namespace UnityProjectAirSim.Sensors
                     .Select(view => MakeTarget(view.width, view.height, hasColour)).ToArray();
                 if (hasColour)
                     _light = new RenderTexture(width, height, Light, GraphicsFormat.None);
+                Values.SetTexture("_Distance", Texture2D.blackTexture);
+            }
+            if (chip != null && chip.IsAutomatic)
+            {
+                _brightness = new RenderTexture(Columns, Rows, Light, GraphicsFormat.None);
+                Values.SetVector("_Part", new Vector4(
+                    (float)width / Columns, (float)height / Rows));
+            }
+            if (chip != null && chip.HasShutter)
+            {
+                _distances = _views.Select(view => RTHandles.Alloc(
+                    new RenderTexture(view.width, view.height, GraphicsFormat.R32_SFloat,
+                                      GraphicsFormat.None),
+                    transferOwnership: true)).ToArray();
+                HasData = true;
             }
 
             _camera = GetComponent<Camera>();
@@ -143,7 +171,11 @@ namespace UnityProjectAirSim.Sensors
             Values.SetFloat("_MaxDepth", settings.FirstOrDefault(
                 s => s.ImageType == ImageType.DepthVis)?.MaxDepthMeters ?? 1);
 
-            Draw();  // the first time takes long, so not while someone waits for an image
+            // The first time takes long, so not while someone waits for an image
+            DrawViews();
+            if (!hasColour) return;
+            if (chip.IsAutomatic) MeasureBrightness();
+            MakeColours(Chip.UsualExposure, simTime: 0);
         }
 
         private const GraphicsFormat Light = GraphicsFormat.R16G16B16A16_SFloat;
@@ -162,45 +194,71 @@ namespace UnityProjectAirSim.Sensors
         /// Draws all pictures as everything stands now. The graphics card may still be busy
         /// with them afterwards, but nothing that moves later changes them.
         /// </summary>
-        public void Draw()
+        public void Draw(Int64 simTime, Movement movement)
+        {
+            DrawViews();
+            if (!Has(ImageType.Scene)) return;
+
+            Chip.Hold(Values);
+            var brightness = _chip.IsAutomatic ? MeasureBrightness() : Array.Empty<float>();
+            var exposure = _chip.GetExposure(simTime, brightness);
+            if (HasShutter)
+            {
+                _chip.Move(movement, exposure.time, _light.height, _lens.FocalLength, Values);
+            }
+            MakeColours(exposure, simTime);
+        }
+
+        // Also makes the pictures of depth, labels and so on, see SensorPicturesFeature
+        private void DrawViews()
         {
             Labels.Update();
             Values.SetVector("_NoLabel", (Vector4)Labels.NoLabel);
             _hidden.Hide();
-            if (_lens == null) DrawScene(_light);
-            else DrawThroughLens();
-            _hidden.ShowAgain();
-
-            if (Has(ImageType.Scene))
+            if (_lens != null)  // every flat view adds the pixels that it shows
             {
-                Run("Scene", commands =>
-                    Apply(commands, (int)ImageType.Scene, _light, Picture(ImageType.Scene)));
+                foreach (var type in Settings.Select(settings => settings.ImageType))
+                    Clear(Picture(type), WithoutLight(type));
             }
-        }
-
-        // Also makes the pictures of depth, labels and so on, see SensorPicturesFeature
-        private void DrawScene(RenderTexture target) => RenderPipeline.SubmitRenderRequest(
-            _camera, new RenderPipeline.StandardRequest { destination = target });
-
-        // Every flat view adds the pixels that it shows
-        private void DrawThroughLens()
-        {
-            Run("No light", commands =>
-            {
-                foreach (var settings in Settings)
-                {
-                    commands.SetRenderTarget(Picture(settings.ImageType));
-                    commands.ClearRenderTarget(false, true, WithoutLight(settings.ImageType));
-                }
-                if (!_light) return;
-                commands.SetRenderTarget(_light);
-                commands.ClearRenderTarget(false, true, Color.clear);
-            });
             for (int i = 0; i < _views.Length; ++i)
             {
-                _lens.Use(i, _camera, Values);
-                DrawScene(_views[i]);
-                if (_light) Run("Lens", commands => Apply(commands, LensPass, _views[i], _light));
+                _lens?.Point(_camera, i);
+                _lens?.Use(i, Values);
+                Distance = _distances?[i];
+                RenderPipeline.SubmitRenderRequest(
+                    _camera, new RenderPipeline.StandardRequest { destination = _views[i] });
+            }
+            _hidden.ShowAgain();
+        }
+
+        private void MakeColours(InteropExposure exposure, Int64 simTime)
+        {
+            if (_lens != null) AddUp(LensPass, _light);
+            _chip.Use(exposure, simTime, Values);
+            Apply((int)ImageType.Scene, _light, Picture(ImageType.Scene));
+        }
+
+        // How bright parts of the picture are, or -1 where no light gets
+        private float[] MeasureBrightness()
+        {
+            AddUp(BrightnessPass, _brightness);
+            var request = AsyncGPUReadback.Request(_brightness, 0, TextureFormat.RGBAFloat);
+            request.WaitForCompletion();
+            return request.hasError
+                ? Array.Empty<float>()
+                : request.GetData<Vector4>()
+                    .Select(part => part.y > 0 ? part.x / part.y : -1).ToArray();
+        }
+
+        // What each view knows about the light
+        private void AddUp(int pass, RenderTexture sum)
+        {
+            Clear(sum, Color.clear);
+            for (int i = 0; i < _views.Length; ++i)
+            {
+                _lens?.Use(i, Values);
+                if (HasShutter) Values.SetTexture("_Distance", _distances[i]);
+                Apply(pass, _views[i], sum);
             }
         }
 
@@ -212,20 +270,29 @@ namespace UnityProjectAirSim.Sensors
             CommandBufferPool.Release(commands);
         }
 
-        private void Apply(CommandBuffer commands, int pass, RenderTexture source,
-                           RenderTargetIdentifier target)
-        {
-            Values.SetTexture(SourceId, source);
-            commands.SetRenderTarget(target);
-            commands.DrawProcedural(Matrix4x4.identity, Material, pass, MeshTopology.Triangles,
-                                    3, 1, Values);
-        }
+        private static void Clear(RenderTargetIdentifier target, Color colour) =>
+            Run("Clear", commands =>
+            {
+                commands.SetRenderTarget(target);
+                commands.ClearRenderTarget(false, true, colour);
+            });
+
+        private void Apply(int pass, RenderTexture source, RenderTargetIdentifier target) =>
+            Run("Apply", commands =>
+            {
+                Values.SetTexture(SourceId, source);
+                commands.SetRenderTarget(target);
+                commands.DrawProcedural(
+                    Matrix4x4.identity, Material, pass, MeshTopology.Triangles, 3, 1, Values);
+            });
 
         private void OnDestroy()
         {
             foreach (var picture in _pictures) picture?.Release();
+            foreach (var distance in _distances ?? Array.Empty<RTHandle>()) distance.Release();
             foreach (var view in _views ?? Array.Empty<RenderTexture>()) Destroy(view);
-            Destroy(_light);
+            if (_lens != null) Destroy(_light);
+            Destroy(_brightness);
             _lens?.Close();
         }
     }

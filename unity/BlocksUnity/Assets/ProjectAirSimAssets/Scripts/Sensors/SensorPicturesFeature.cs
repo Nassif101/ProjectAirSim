@@ -57,7 +57,7 @@ namespace UnityProjectAirSim.Sensors
         private class PictureData
         {
             public SensorPictures Pictures;
-            public ImageType Type;
+            public int Pass;  // of the shader
             public TextureHandle Source, Depth;
         }
 
@@ -77,23 +77,37 @@ namespace UnityProjectAirSim.Sensors
                     _ => drawn.cameraDepthTexture
                 };
 
-                using var builder = graph.AddRasterRenderPass<PictureData>(type.ToString(), out var data);
-                data.Pictures = pictures;
-                data.Type = type;
-                data.Source = source;
-                data.Depth = drawn.cameraDepthTexture;
-                builder.UseTexture(data.Source);
-                builder.UseTexture(data.Depth);
-                builder.SetRenderAttachment(graph.ImportTexture(pictures.Picture(type)), 0);
-                builder.SetRenderFunc(static (PictureData data, RasterGraphContext context) =>
-                {
-                    var values = data.Pictures.Values;
-                    values.SetTexture(SensorPictures.SourceId, data.Source);
-                    values.SetTexture(SensorPictures.DepthId, data.Depth);
-                    context.cmd.DrawProcedural(Matrix4x4.identity, data.Pictures.Material, (int)data.Type,
-                                               MeshTopology.Triangles, 3, 1, values);
-                });
+                AddPass(graph, pictures, (int)type, source, drawn.cameraDepthTexture,
+                        pictures.Picture(type));
             }
+            if (pictures.Distance != null)
+            {
+                AddPass(graph, pictures, SensorPictures.DistancePass, drawn.cameraDepthTexture,
+                        drawn.cameraDepthTexture, pictures.Distance);
+            }
+        }
+
+        // Makes a picture out of what was drawn
+        private static void AddPass(RenderGraph graph, SensorPictures pictures, int number,
+                                    TextureHandle source, TextureHandle depth, RTHandle target)
+        {
+            using var builder = graph.AddRasterRenderPass<PictureData>(
+                $"Picture {number}", out var data);
+            data.Pictures = pictures;
+            data.Pass = number;
+            data.Source = source;
+            data.Depth = depth;
+            builder.UseTexture(data.Source);
+            builder.UseTexture(data.Depth);
+            builder.SetRenderAttachment(graph.ImportTexture(target), 0);
+            builder.SetRenderFunc(static (PictureData data, RasterGraphContext context) =>
+            {
+                var values = data.Pictures.Values;
+                values.SetTexture(SensorPictures.SourceId, data.Source);
+                values.SetTexture(SensorPictures.DepthId, data.Depth);
+                context.cmd.DrawProcedural(Matrix4x4.identity, data.Pictures.Material, data.Pass,
+                                           MeshTopology.Triangles, 3, 1, values);
+            });
         }
 
         // Draws the label of every object. Where it is 0 there is the sky, or something that
