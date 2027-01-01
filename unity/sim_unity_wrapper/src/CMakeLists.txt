@@ -95,3 +95,11 @@ add_custom_command(TARGET ${TARGET_NAME}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${UNITY_WRAPPER_DLL_DIR}
     COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE_DIR:${TARGET_NAME}>/$<TARGET_FILE_NAME:${TARGET_NAME}> ${UNITY_WRAPPER_DLL_DIR}
 )
+
+# On Windows, JSBSim is a library of its own, and Unity looks for it beside the plugin
+if(WIN32)
+    add_custom_command(TARGET ${TARGET_NAME}
+        POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${JSBSIM_SHARED_LIB} ${UNITY_WRAPPER_DLL_DIR}
+    )
+endif()
