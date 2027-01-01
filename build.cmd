@@ -28,8 +28,10 @@ if "%VisualStudioVersion%"=="16.0" (
   echo Detected Visual Studio environment: VS 2019
 ) else if "%VisualStudioVersion%"=="17.0" (
   echo Detected Visual Studio environment: VS 2022
+) else if "%VisualStudioVersion%"=="18.0" (
+  echo Detected Visual Studio environment: VS 2026
 ) else (
-  echo Visual Studio developer environment not detected. Initializing VS 2022 build tools.
+  echo Visual Studio developer environment not detected. Initializing the build tools.
 )
 
 REM =====================================================
@@ -121,12 +123,15 @@ call :check_vs_install "%SystemDrive%\Progra~2\Microsoft Visual Studio\2022\Buil
 if defined VS_INSTALL_DIR goto :vs_install_found
 if not exist "!VSWHERE!" goto :vs_install_found
 for /f "tokens=*" %%I in ('call "!VSWHERE!" -version "[17.0,18.0)" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath') do set "VS_INSTALL_DIR=%%I"
+if defined VS_INSTALL_DIR goto :vs_install_found
+REM Without VS 2022, take VS 2026
+for /f "tokens=*" %%I in ('call "!VSWHERE!" -version "[18.0,19.0)" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath') do set "VS_INSTALL_DIR=%%I"
 
 :vs_install_found
 
 if not defined VS_INSTALL_DIR (
   echo:
-  echo [ERROR] Visual Studio 2022 with C++ build tools was not found.
+  echo [ERROR] Visual Studio 2022 or 2026 with C++ build tools was not found.
   goto :buildfailed_nomsg
 )
 

@@ -52,11 +52,16 @@ if not defined VS_INSTALL_DIR call :check_vs_install "%ProgramFiles%\Microsoft V
 if not defined VS_INSTALL_DIR call :check_vs_install "%SystemDrive%\Progra~2\Microsoft Visual Studio\2022\BuildTools"
 
 if not defined VS_INSTALL_DIR if exist "%SystemDrive%\Progra~2\Microsoft Visual Studio\Installer\vswhere.exe" (
-  for /f "tokens=*" %%I in ('"%SystemDrive%\Progra~2\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath') do set "VS_INSTALL_DIR=%%I"
+  for /f "tokens=*" %%I in ('call "%SystemDrive%\Progra~2\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath') do set "VS_INSTALL_DIR=%%I"
+)
+
+REM Without VS 2022, take VS 2026
+if not defined VS_INSTALL_DIR if exist "%SystemDrive%\Progra~2\Microsoft Visual Studio\Installer\vswhere.exe" (
+  for /f "tokens=*" %%I in ('call "%SystemDrive%\Progra~2\Microsoft Visual Studio\Installer\vswhere.exe" -version "[18.0,19.0)" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath') do set "VS_INSTALL_DIR=%%I"
 )
 
 if not defined VS_INSTALL_DIR (
-  echo [ERROR] MSVC was not found. Install Visual Studio 2022 Build Tools with
+  echo [ERROR] MSVC was not found. Install Visual Studio 2022 or 2026 Build Tools with
   echo         the Desktop development with C++ workload.
   exit /b 1
 )

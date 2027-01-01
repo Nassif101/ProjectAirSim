@@ -84,7 +84,7 @@ MSVC toolset prefixes:
 
 The script searches standard Visual Studio 2022 Community, Professional,
 Enterprise, and Build Tools locations and chooses the first matching installed
-toolset. There is no need to select the compiler manually when `UE_ROOT` points
+toolset. Without Visual Studio 2022, it uses Visual Studio 2026. There is no need to select the compiler manually when `UE_ROOT` points
 to a supported Unreal Engine installation.
 
 On Linux, run the `build.sh` shell script.
