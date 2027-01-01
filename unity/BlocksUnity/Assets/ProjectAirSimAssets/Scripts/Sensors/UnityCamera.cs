@@ -54,7 +54,7 @@ namespace UnityProjectAirSim.Sensors
         private void ApplyChanges()
         {
             IntPtr strPtr = PInvokeWrapper.CameraGetLookAtObject(_simRobotIndex, _simSensorIndex);
-            string lookAtObjectName = Marshal.PtrToStringAuto(strPtr);
+            string lookAtObjectName = Marshal.PtrToStringAnsi(strPtr);
             if (lookAtObjectName.Length > 0)
             {
                 GameObject lookAtObject = GameObject.Find(lookAtObjectName);
