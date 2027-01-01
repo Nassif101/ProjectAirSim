@@ -48,6 +48,15 @@ class TimerResolutionGuard {
   TimerResolutionGuard() {
 #ifdef _WIN32
     active_ = timeBeginPeriod(1) == TIMERR_NOERROR;
+#ifdef PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
+    // Windows 11 ignores that request while a process has no visible window,
+    // for example when a script starts Runtime. Ask it not to.
+    PROCESS_POWER_THROTTLING_STATE state = {};
+    state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    state.ControlMask = PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state,
+                          sizeof(state));
+#endif
 #endif
   }
   ~TimerResolutionGuard() {
