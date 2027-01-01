@@ -502,14 +502,32 @@ message("Setting up [NNG] dependency as an external project...")
 set(NNG_BUILD_TYPE $<IF:$<CONFIG:Debug>,Relwithdebinfo,Release>)
 if(WIN32)
     set(NNG_CMAKE_LINKER_MANIFEST_FLAG "/MANIFEST:NO")
+    # On Windows, NNG gives its threads a stack of 16 KB. Requests of clients are
+    # answered on them, and Unity compiles and runs its C# code there, which
+    # crashed. Give them the 1 MB that threads usually have on Windows.
+    set(NNG_PATCH_SCRIPT ${CMAKE_BINARY_DIR}/cmake/PatchNng.cmake)
+    file(WRITE ${NNG_PATCH_SCRIPT} [=[
+file(READ "${SOURCE_FILE}" SOURCE_CONTENT)
+string(REPLACE "_beginthreadex(NULL, 16384," "_beginthreadex(NULL, 1048576,"
+       SOURCE_CONTENT "${SOURCE_CONTENT}")
+if(NOT SOURCE_CONTENT MATCHES "_beginthreadex\\(NULL, 1048576,")
+    message(FATAL_ERROR "Could not set the stack size of NNG's threads in ${SOURCE_FILE}")
+endif()
+file(WRITE "${SOURCE_FILE}" "${SOURCE_CONTENT}")
+]=])
+    set(NNG_PATCH_COMMAND ${CMAKE_COMMAND}
+        -DSOURCE_FILE=<SOURCE_DIR>/src/platform/windows/win_thread.c
+        -P ${NNG_PATCH_SCRIPT})
 else()
     set(NNG_CMAKE_LINKER_MANIFEST_FLAG "")
+    set(NNG_PATCH_COMMAND "")
 endif()
 ExternalProject_Add(nng-external
     GIT_REPOSITORY          https://github.com/nanomsg/nng.git
     GIT_TAG                 v1.11
     GIT_CONFIG              "advice.detachedHead=false"
     PREFIX                  ${CMAKE_BINARY_DIR}/_deps/nng
+    PATCH_COMMAND           ${NNG_PATCH_COMMAND}
     # Use Update step override to delete unused /etc/ folder of NNG development support files that list a lot of Go reference packages
     UPDATE_COMMAND          ${CMAKE_COMMAND} -E remove_directory "${CMAKE_BINARY_DIR}/_deps/nng/src/nng-external/etc"
     BUILD_COMMAND           ${CMAKE_COMMAND} --build <BINARY_DIR> --config ${NNG_BUILD_TYPE}
