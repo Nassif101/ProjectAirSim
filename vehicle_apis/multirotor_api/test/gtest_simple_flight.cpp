@@ -109,7 +109,7 @@ TEST(SimpleFlight, GoalAndModeChangeTogether) {
 // The API and the simulation run on different threads, and both write messages
 TEST(SimpleFlightCommLink, KeepsAllMessagesOfTwoThreads) {
   projectairsim::AirSimSimpleFlightCommLink comm_link;
-  constexpr size_t kMessages = 100000;
+  static constexpr size_t kMessages = 100000;
   const auto write = [&comm_link] {
     for (size_t i = 0; i < kMessages; ++i) comm_link.Log("Vehicle is armed");
   };

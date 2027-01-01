@@ -1,6 +1,10 @@
 // Copyright (C) 2026 IAMAI CONSULTING CORP
 // MIT License. All rights reserved.
 
+#ifndef _USE_MATH_DEFINES
+#define _USE_MATH_DEFINES  // M_PI on Windows
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <random>

@@ -32,7 +32,7 @@ TEST(MavLinkSemaphore, StopsWaitingWhenTheTimeIsUp) {
 // PX4 can be stopped at any time. We only notice when we send something, and
 // this must not end the whole simulator, as writing to a broken pipe does.
 TEST(MavLinkConnection, ReportsThatTheOtherSideIsGone) {
-  constexpr int kPort = 14596;
+  static constexpr int kPort = 14596;
   auto px4 = std::async(std::launch::async, [] {
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     return MavLinkConnection::connectTcp("px4", "127.0.0.1", "127.0.0.1",
