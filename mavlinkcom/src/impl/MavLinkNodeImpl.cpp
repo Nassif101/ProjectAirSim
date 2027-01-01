@@ -26,8 +26,8 @@ MavLinkNodeImpl::~MavLinkNodeImpl() { close(); }
 // start listening to this connection
 void MavLinkNodeImpl::connect(std::shared_ptr<MavLinkConnection> connection) {
   has_cap_ = false;
-  connection_ = connection;
-  subscription_ = connection_->subscribe(
+  std::atomic_store(&connection_, connection);
+  subscription_ = connection->subscribe(
       [=](std::shared_ptr<MavLinkConnection> con, const MavLinkMessage& msg) {
         handleMessage(con, msg);
       });
@@ -81,8 +81,9 @@ void MavLinkNodeImpl::handleMessage(
 
 // stop listening to the connection.
 void MavLinkNodeImpl::close() {
-  if (subscription_ != 0 && connection_ != nullptr) {
-    connection_->unsubscribe(subscription_);
+  const auto connection = getConnection();
+  if (subscription_ != 0 && connection != nullptr) {
+    connection->unsubscribe(subscription_);
     subscription_ = 0;
   }
   if (heartbeat_running_) {
@@ -91,10 +92,10 @@ void MavLinkNodeImpl::close() {
       heartbeat_thread_.join();
     }
   }
-  if (connection_ != nullptr) {
-    connection_->close();
+  if (connection != nullptr) {
+    connection->close();
   }
-  connection_ = nullptr;
+  std::atomic_store(&connection_, std::shared_ptr<MavLinkConnection>());
 }
 
 AsyncResult<MavLinkAutopilotVersion> MavLinkNodeImpl::getCapabilities() {

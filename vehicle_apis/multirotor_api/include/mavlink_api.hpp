@@ -274,7 +274,8 @@ class MavLinkApi : public VTOLFWApiBase {
   void CreateMavSerialConnection(const std::string& port_name, int baud_rate);
   void CreateMavEthernetConnection(
       const MavLinkConnectionInfo& connection_info);
-  void ConnectVehicle();
+  void ConnectVehicle(
+      const std::shared_ptr<mavlinkcom::MavLinkVehicle>& vehicle);
 
   bool ConnectToQGC();
   // bool ConnectToLogViewer();
@@ -326,7 +327,7 @@ class MavLinkApi : public VTOLFWApiBase {
   void EnsureSafeMode();
   void NormalizeRotorControls();
   bool SendTestMessage(std::shared_ptr<mavlinkcom::MavLinkNode> node);
-  void SendParams();
+  void SendParams(const std::shared_ptr<mavlinkcom::MavLinkVehicle>& vehicle);
   void MonitorGroundAltitude();
   int TimeoutToMilliseconds(float timeout_sec);
 

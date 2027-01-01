@@ -37,15 +37,19 @@ class MavLinkNodeImpl {
   AsyncResult<MavLinkAutopilotVersion> getCapabilities();
 
   // get the connection
-  std::shared_ptr<MavLinkConnection> getConnection() { return connection_; }
+  // One thread may close the node while another one sends or waits
+  std::shared_ptr<MavLinkConnection> getConnection() {
+    return std::atomic_load(&connection_);
+  }
 
   std::shared_ptr<MavLinkConnection> ensureConnection() {
-    if (connection_ == nullptr) {
+    const auto connection = getConnection();
+    if (connection == nullptr) {
       throw std::runtime_error(
           "Cannot perform operation as there is no connection, did you forget "
           "to call connect() ?");
     }
-    return connection_;
+    return connection;
   }
 
   int getLocalSystemId() { return local_system_id; }

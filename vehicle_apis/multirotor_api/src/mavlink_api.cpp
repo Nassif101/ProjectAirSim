@@ -1141,6 +1141,7 @@ void MavLinkApi::Disconnect() {
   // Serialize against Update()'s send path so we never null these while the
   // tick thread is mid-send.
   std::lock_guard<std::mutex> lock(connection_mutex_);
+  connected_ = false;  // ConnectVehicle() may have set it in the meantime
 
   if (connection_ != nullptr) {
     if (is_hil_mode_set_ && mav_vehicle_ != nullptr) {
@@ -1200,7 +1201,7 @@ void MavLinkApi::ConnectThread() {
   while (true) {
     AddStatusMessage("Waiting for mavlink vehicle...");
     CreateMavConnection(connection_info_);
-    if (mav_vehicle_ != nullptr) {
+    if (!HasLostConnection()) {
       // ConnectToLogViewer();
       ConnectToQGC();
     }
@@ -1431,8 +1432,15 @@ void MavLinkApi::CreateMavEthernetConnection(
     AddStatusMessage(std::string("Connected to SITL over UDP."));
   }
 
-  mav_vehicle_ = std::make_shared<mavlinkcom::MavLinkVehicle>(
+  // PX4 can end at any time. Disconnect() then closes and clears mav_vehicle_ in
+  // another thread, so this one keeps the vehicle that it works with.
+  const auto vehicle = std::make_shared<mavlinkcom::MavLinkVehicle>(
       connection_info_.vehicle_sysid, connection_info_.vehicle_compid);
+  {
+    std::lock_guard<std::mutex> lock(connection_mutex_);
+    if (stopping_ || connection_ == nullptr) return;
+    mav_vehicle_ = vehicle;
+  }
 
   if (connection_info_.control_ip_address != "") {
     if (connection_info_.control_port_local == 0) {
@@ -1471,10 +1479,19 @@ void MavLinkApi::CreateMavEthernetConnection(
               "gcs", connection_info_.local_host_ip, remoteIpAddr,
               connection_info_.control_port_remote);
         }
-        mav_vehicle_->connect(gcsConnection);
+        {
+          // Nobody would close a connection that the vehicle gets after
+          // Disconnect(), and its port would stay taken.
+          std::lock_guard<std::mutex> lock(connection_mutex_);
+          if (mav_vehicle_ != vehicle) {
+            gcsConnection->close();
+            return;
+          }
+          vehicle->connect(gcsConnection);
+        }
         // need to try and send something to make sure the connection is good.
-        mav_vehicle_->setMessageInterval(
-            mavlinkcom::MavLinkHomePosition::kMessageId, 1);
+        vehicle->setMessageInterval(mavlinkcom::MavLinkHomePosition::kMessageId,
+                                    1);
         break;
       } catch (std::exception& e) {
         AddStatusMessage("Error connecting UDP port: ");
@@ -1488,12 +1505,9 @@ void MavLinkApi::CreateMavEthernetConnection(
       }
     }
 
-    if (mav_vehicle_ == nullptr) {
-      // play was stopped!
-      return;
-    }
+    if (HasLostConnection()) return;
 
-    if (mav_vehicle_->getConnection() != nullptr) {
+    if (vehicle->getConnection() != nullptr) {
       AddStatusMessage(std::string("Ground control connected over UDP."));
     } else {
       AddStatusMessage(
@@ -1503,7 +1517,7 @@ void MavLinkApi::CreateMavEthernetConnection(
   }
 
   try {
-    ConnectVehicle();
+    ConnectVehicle(vehicle);
   } catch (std::exception& e) {
     AddStatusMessage("Error connecting vehicle:");
     AddStatusMessage(e.what());
@@ -1518,8 +1532,13 @@ void MavLinkApi::SetupGimbalConnection(const std::string& remoteIpAddr) {
     return;
   }
 
-  gimbal_node_ = std::make_shared<mavlinkcom::MavLinkNode>(
+  const auto node = std::make_shared<mavlinkcom::MavLinkNode>(
       1, static_cast<int>(mavlinkcom::MAV_COMPONENT::MAV_COMP_ID_GIMBAL));
+  {
+    std::lock_guard<std::mutex> lock(connection_mutex_);
+    if (stopping_ || connection_ == nullptr) return;
+    gimbal_node_ = node;
+  }
   std::shared_ptr<mavlinkcom::MavLinkConnection> gimbalConnection;
   AddStatusMessage("Creating connection for gimbal");
   for (int retries = 60; retries >= 0; retries--) {
@@ -1536,7 +1555,15 @@ void MavLinkApi::SetupGimbalConnection(const std::string& remoteIpAddr) {
             "gimbal", connection_info_.local_host_ip, remoteIpAddr,
             connection_info_.gimbal_port_remote);
       }
-      gimbal_node_->connect(gimbalConnection);
+      {
+        // as for the vehicle in CreateMavEthernetConnection()
+        std::lock_guard<std::mutex> lock(connection_mutex_);
+        if (gimbal_node_ != node) {
+          gimbalConnection->close();
+          return;
+        }
+        node->connect(gimbalConnection);
+      }
 
       mavlinkcom::MavLinkHeartbeat heartbeat;
       heartbeat.autopilot = static_cast<uint8_t>(
@@ -1548,7 +1575,7 @@ void MavLinkApi::SetupGimbalConnection(const std::string& remoteIpAddr) {
       heartbeat.custom_mode = 0;
       heartbeat.system_status =
           static_cast<uint8_t>(mavlinkcom::MAV_STATE::MAV_STATE_UNINIT);
-      gimbal_node_->startHeartbeat(heartbeat);
+      node->startHeartbeat(heartbeat);
 
       AddStatusMessage("Got Connection");
       // need to try and send something to make sure the connection is good.
@@ -1638,10 +1665,17 @@ void MavLinkApi::HandleGimbalMessages(const mavlinkcom::MavLinkMessage& msg) {
   }
 }
 
-void MavLinkApi::ConnectVehicle() {
+void MavLinkApi::ConnectVehicle(
+    const std::shared_ptr<mavlinkcom::MavLinkVehicle>& vehicle) {
   // listen to this UDP mavlink connection also
-  auto mavcon = mav_vehicle_->getConnection();
-  if (mavcon != connection_) {
+  auto mavcon = vehicle->getConnection();
+  std::shared_ptr<mavlinkcom::MavLinkConnection> simulator_connection;
+  {
+    std::lock_guard<std::mutex> lock(connection_mutex_);
+    if (mav_vehicle_ != vehicle) return;  // PX4 has ended again
+    simulator_connection = connection_;
+  }
+  if (mavcon != nullptr && mavcon != simulator_connection) {
     GetLogger().LogTrace(
         GetControllerName(),
         "connectVehicle: Subscribing processMavMessages for messages on "
@@ -1653,14 +1687,17 @@ void MavLinkApi::ConnectVehicle() {
           ProcessMavMessages(msg);
         });
   } else {
-    mav_vehicle_->connect(connection_);
+    vehicle->connect(simulator_connection);
   }
 
-  connected_ = true;
+  {
+    std::lock_guard<std::mutex> lock(connection_mutex_);
+    if (mav_vehicle_ != vehicle) return;
+    connected_ = true;
+  }
 
   // Also request home position messages
-  mav_vehicle_->setMessageInterval(mavlinkcom::MavLinkHomePosition::kMessageId,
-                                   1);
+  vehicle->setMessageInterval(mavlinkcom::MavLinkHomePosition::kMessageId, 1);
 
   // now we can start our heartbeats.
   GetLogger().LogTrace(GetControllerName(), "Starting heartbeat");
@@ -1682,7 +1719,7 @@ void MavLinkApi::ConnectVehicle() {
     sim_time_heartbeat_sent_ = false;
     sim_time_heartbeat_ = true;
   } else {
-    mav_vehicle_->startHeartbeat(heartbeat);
+    vehicle->startHeartbeat(heartbeat);
   }
 
   // wait for px4 to connect so we can safely send any configured parameters
@@ -1694,7 +1731,7 @@ void MavLinkApi::ConnectVehicle() {
     if (send_params_) {
       // GetLogger().LogTrace(GetControllerName(), "Sending params");
       send_params_ = false;
-      SendParams();
+      SendParams(vehicle);
     }
 
     connected_vehicle_ = true;
@@ -1794,14 +1831,27 @@ void MavLinkApi::CreateMavSerialConnection(const std::string& port_name,
 bool MavLinkApi::ConnectToQGC() {
   if (connection_info_.qgc_ip_address.size() > 0) {
     std::shared_ptr<mavlinkcom::MavLinkConnection> connection;
-    CreateProxy("QGC", connection_info_.qgc_ip_address,
-                connection_info_.qgc_ip_port, connection_info_.local_host_ip,
-                qgc_proxy_, connection);
-    if (!SendTestMessage(qgc_proxy_)) {
-      // error talking to QGC, so don't keep trying, and close the connection
-      // also.
-      qgc_proxy_->getConnection()->close();
-      qgc_proxy_ = nullptr;
+    std::shared_ptr<mavlinkcom::MavLinkNode> proxy;
+    try {
+      CreateProxy("QGC", connection_info_.qgc_ip_address,
+                  connection_info_.qgc_ip_port, connection_info_.local_host_ip,
+                  proxy, connection);
+    } catch (std::exception& e) {
+      AddStatusMessage("Error connecting to QGC:");
+      AddStatusMessage(e.what());
+      return false;
+    }
+    bool is_good = SendTestMessage(proxy);
+    if (is_good) {
+      std::lock_guard<std::mutex> lock(connection_mutex_);
+      is_good = connection_ != nullptr && !stopping_;
+      if (is_good) qgc_proxy_ = proxy;
+    }
+    if (!is_good) {
+      // error talking to QGC, or PX4 has ended, so don't keep trying, and close
+      // the connection also.
+      proxy->close();
+      return false;
     } else {
       connection->subscribe(
           [=](std::shared_ptr<mavlinkcom::MavLinkConnection> connection_val,
@@ -1811,7 +1861,7 @@ bool MavLinkApi::ConnectToQGC() {
           });
     }
   }
-  return qgc_proxy_ != nullptr;
+  return true;
 }
 
 // bool MavLinkApi::ConnectToLogViewer() {
@@ -1852,7 +1902,13 @@ void MavLinkApi::CreateProxy(
     std::string name, std::string ip, int port, std::string local_host_ip,
     std::shared_ptr<mavlinkcom::MavLinkNode>& node,
     std::shared_ptr<mavlinkcom::MavLinkConnection>& connection) {
-  if (connection_ == nullptr)
+  std::shared_ptr<mavlinkcom::MavLinkConnection> px4, vehicle;
+  {
+    std::lock_guard<std::mutex> lock(connection_mutex_);
+    px4 = connection_;
+    if (mav_vehicle_ != nullptr) vehicle = mav_vehicle_->getConnection();
+  }
+  if (px4 == nullptr)
     throw std::domain_error(
         "MavLinkMultirotorApi requires connection object to be set before "
         "createProxy call");
@@ -1871,11 +1927,10 @@ void MavLinkApi::CreateProxy(
   // now join the main connection to this one, this causes all PX4 messages to
   // be sent to the proxy and all messages from the proxy will be send directly
   // to the PX4 (using whatever sysid/compid comes from that remote node).
-  connection_->join(connection);
+  px4->join(connection);
 
-  auto mavcon = mav_vehicle_->getConnection();
-  if (mavcon != connection_) {
-    mavcon->join(connection);
+  if (vehicle != nullptr && vehicle != px4) {
+    vehicle->join(connection);
   }
 }
 
@@ -2698,10 +2753,11 @@ bool MavLinkApi::SendTestMessage(
   }
 }
 
-void MavLinkApi::SendParams() {
+void MavLinkApi::SendParams(
+    const std::shared_ptr<mavlinkcom::MavLinkVehicle>& vehicle) {
   // send any mavlink parameters from drone config through to the connected
   // vehicle.
-  if ((mav_vehicle_ != nullptr) && (connection_info_.params.size() > 0)) {
+  if (connection_info_.params.size() > 0) {
     GetLogger().LogTrace(GetControllerName(), "Sending params");
     // The autopilot version may not define every parameter in the config (for
     // example PX4 v1.18 has no COM_OBL_ACT), and one unknown name must not skip
@@ -2716,7 +2772,7 @@ void MavLinkApi::SendParams() {
         p.name = key;
         p.value = iter.second;
         bool result = false;
-        mav_vehicle_->setParameter(p).wait(1000, &result);
+        vehicle->setParameter(p).wait(1000, &result);
         if (!result) {
           GetLogger().LogError(GetControllerName(),
                                "Failed to set mavlink parameter '%s'",
