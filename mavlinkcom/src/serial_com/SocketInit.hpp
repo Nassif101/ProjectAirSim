@@ -7,7 +7,6 @@
 #define SERIAL_COM_SOCKETINIT_HPP
 
 class SocketInit {
-  static bool socket_initialized_;
 
  public:
   SocketInit();

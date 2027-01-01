@@ -22,6 +22,7 @@ using namespace mavlink_utils;
 #include <windows.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mswsock.h>
 // Need to link with Ws2_32.lib
 #pragma comment(lib, "Ws2_32.lib")
 
@@ -128,11 +129,25 @@ class UdpClientPort::UdpSocketImpl {
     // This timeout is important as it allows the MavLinkConnection readPackets
     // thread to iterate and notice the connection is now closed. This allows
     // AirSim to shutdown properly when drone is not connected.
+#ifdef _WIN32
+    DWORD tv = 1000;  // ms
+#else
     struct timeval tv;
     tv.tv_sec = 1;
     tv.tv_usec = 0;
+#endif
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&tv),
                sizeof(tv));
+
+#ifdef _WIN32
+    // While nobody listens on the other side, for example because PX4 has not
+    // started yet, Windows would let the next receive fail. checkerror() would
+    // then open another port, where PX4 does not look for us.
+    BOOL report_reset = FALSE;
+    DWORD unused_size = 0;
+    WSAIoctl(sock, SIO_UDP_CONNRESET, &report_reset, sizeof(report_reset),
+             nullptr, 0, &unused_size, nullptr, nullptr);
+#endif
 
     // bind socket to local address.
     socklen_t addrlen = sizeof(sockaddr_in);
